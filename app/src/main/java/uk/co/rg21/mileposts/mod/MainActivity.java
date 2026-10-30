@@ -200,6 +200,14 @@ public class MainActivity extends Activity implements LocationListener {
         root.addView(lineView, new FrameLayout.LayoutParams(-1, -1));
         root.addView(mapView, new FrameLayout.LayoutParams(-1, -1));
         mapView.setHeadingUp(prefs.getBoolean("headingUp", false));
+        // Following again (by chip or by the idle rule) is the cue to restore the
+        // heading-up view a search result temporarily turned off.
+        mapView.setFollowListener(following -> {
+            if (following && temporaryNorthUp) {
+                temporaryNorthUp = false;
+                mapView.setHeadingUpQuiet(prefs.getBoolean("headingUp", false));
+            }
+        });
         mapView.setLocationTapListener((tx, ty) -> showLocationSheet(tx, ty));
 
         header = new TextView(this);
@@ -652,6 +660,13 @@ public class MainActivity extends Activity implements LocationListener {
         }
         if (local.isEmpty()) local.add(w);
 
+        // Browsing a place is far easier north-up: while the map is not following, its
+        // rotation has nothing to do with our direction of travel. The preference is
+        // untouched and heading-up comes back when following resumes.
+        if (mapView.isHeadingUp()) {
+            mapView.setHeadingUpQuiet(false);
+            temporaryNorthUp = true;
+        }
         mapView.centreOn(w.x, w.y, 1.2f);
         mapView.setCandidates(local, false);
         searchStatus.setText(local.size() == 1
@@ -2776,6 +2791,8 @@ public class MainActivity extends Activity implements LocationListener {
     /** Metres along the route to the station returned by nextStationOnRoute(). */
     private float nextStationAlongM;
     private String lastPickName;
+    /** True while the map is temporarily north-up because a searched location was picked. */
+    private boolean temporaryNorthUp;
     /** Station currently being counted down to; held until we are past it. */
     private RailData.Wpt stickyPick;
     /** Fixed along-route position of the held station, captured when it was chosen. */
@@ -3163,6 +3180,7 @@ public class MainActivity extends Activity implements LocationListener {
             boolean up = mapView != null && !mapView.isHeadingUp();
             if (mapView != null) mapView.setHeadingUp(up);
             prefs.edit().putBoolean("headingUp", up).apply();
+            temporaryNorthUp = false;   // an explicit choice wins over the temporary one
             invalidateOptionsMenu();
             return true;
         }

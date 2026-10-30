@@ -368,6 +368,21 @@ public class MapView extends View {
         invalidate();
     }
 
+    /**
+     * Switch rotation only: no re-centring and no change to following.
+     *
+     * <p>Used when the map is temporarily shown north-up, for instance while browsing
+     * a search result. Restoring heading-up is then a decision for the caller rather
+     * than a side effect of this call.
+     */
+    public void setHeadingUpQuiet(boolean v) {
+        if (v != headingUp) {
+            headingUp = v;
+            anchorY = 0f;
+            invalidate();
+        }
+    }
+
     /** Rotate the map so the direction of travel points up the screen. */
     public void setHeadingUp(boolean v) {
         if (v != headingUp) {
