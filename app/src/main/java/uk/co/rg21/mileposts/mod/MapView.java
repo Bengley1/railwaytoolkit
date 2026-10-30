@@ -495,6 +495,34 @@ public class MapView extends View {
      * outline so station and junction names stay readable over pale ground,
      * water and bright satellite imagery.
      */
+    /**
+     * Map-space point to final screen point, undoing the heading rotation and the tilt.
+     * Labels are drawn with an identity canvas at the result, so they stay square to the
+     * screen instead of lying on the tilted ground.
+     */
+    private void screenPoint(float[] p) {
+        if (!headingUp) return;
+        float cx = getWidth() / 2f, cy = getHeight() / 2f;
+        double b = Math.toRadians(-bearing);
+        double cosb = Math.cos(b), sinb = Math.sin(b);
+        float dx = p[0] - cx, dy = p[1] - cy;
+        float rx = (float) (dx * cosb - dy * sinb) + cx;
+        float ry = (float) (dx * sinb + dy * cosb) + cy + anchorY;
+        if (tiltActive) {
+            float px = cx, py = cy + anchorY;
+            float u = rx - px, v = ry - py;
+            double th = Math.toRadians(TILT_DEG);
+            float s = (float) Math.sin(th), c = (float) Math.cos(th);
+            // same homography applyTilt installs on the canvas
+            float den = TILT_EYE_PX - s * v;
+            if (Math.abs(den) < 1f) den = den < 0 ? -1f : 1f;
+            rx = px + TILT_EYE_PX * u / den;
+            ry = py + c * TILT_EYE_PX * v / den;
+        }
+        p[0] = rx;
+        p[1] = ry;
+    }
+
     private void drawTextUpright(Canvas c, String s, float x, float y, Paint p) {
         drawTextUpright(c, s, x, y, p, pTextHalo);
     }
@@ -506,15 +534,12 @@ public class MapView extends View {
         // same typeface as the fill, or the outline traces different glyph shapes
         halo.setTypeface(p.getTypeface());
         halo.setStrokeWidth(p.getTextSize() * HALO_STROKE_RATIO);
-        if (!headingUp) {
-            c.drawText(s, x, y, halo);
-            c.drawText(s, x, y, p);
-            return;
-        }
+        float[] pos = {x, y};
+        screenPoint(pos);
         c.save();
-        c.rotate(bearing, x, y);
-        c.drawText(s, x, y, halo);
-        c.drawText(s, x, y, p);
+        c.setMatrix(null);
+        c.drawText(s, pos[0], pos[1], halo);
+        c.drawText(s, pos[0], pos[1], p);
         c.restore();
     }
 
@@ -702,12 +727,13 @@ public class MapView extends View {
         float minY = centreY - reach, maxY = centreY + reach;
 
         if (satellite && tiles != null && data != null) {
-            // tiles are fetched over the network, so they get a much smaller reach
-            // increase than the vector layers: asking for the full tilted footprint
-            // means hundreds of tiles, and the ones that miss leave black holes
+            // Tiles are fetched over the network, so this reach is set by what the
+            // tilted view actually needs rather than by the vector cull: at 40 degrees
+            // the top of the screen sits several screen-heights above the train, and
+            // anything short of this leaves the black wedge at the top.
             tiles.draw(canvas, data.projection, centreX, centreY, mpp,
                     getWidth(), getHeight(), headingUp ? anchorY : 0f,
-                    tiltActive ? 1.3f : 1f);
+                    tiltActive ? 1.55f : 1f);
         }
         for (RailData.Part p : data.parts) {
             if (p.maxX < minX || p.minX > maxX || p.maxY < minY || p.minY > maxY) continue;
@@ -805,12 +831,15 @@ public class MapView extends View {
             if (Math.abs(ly - lastLabelY) < 36f) ly = lastLabelY + 36f;
             lastLabelY = ly;
             float tw = pText.measureText(label);
-            // The chip backs upright text, so it has to be drawn in the same
-            // counter-rotated frame. Drawn in map space it swung away from its label
-            // in heading-up and appeared as a black bar somewhere else entirely.
+            // The chip backs upright text, so it is drawn in the same screen frame as
+            // the label; in map space it swung away in heading-up and showed up as a
+            // black bar somewhere else entirely.
+            float[] chip = {cx + 22f, ly};
+            screenPoint(chip);
             canvas.save();
-            if (headingUp) canvas.rotate(bearing, cx + 22f, ly);
-            canvas.drawRect(cx + 16f, ly - 26f, cx + 28f + tw, ly + 8f, pLabelBg);
+            canvas.setMatrix(null);
+            canvas.drawRect(chip[0] - 6f, chip[1] - 26f, chip[0] + tw + 6f, chip[1] + 8f,
+                    pLabelBg);
             canvas.restore();
             drawTextUpright(canvas, label, cx + 22f, ly, pText);
             labelRects.add(new android.graphics.RectF(cx + 12f, ly - 34f, cx + 34f + tw, ly + 14f));

@@ -31,7 +31,11 @@ public final class TileLayer {
                     + "/MapServer/tile/%d/%d/%d";
     public static final String ATTRIBUTION = "Imagery \u00a9 Esri, Maxar, Earthstar Geographics";
 
-    private final LruCache<String, Bitmap> cache = new LruCache<String, Bitmap>(1024) {
+    // The tilted view holds far more tiles than a flat one: the ground ahead is
+    // compressed into a thin band at the top but still needs real tiles. With the old
+    // 1024-entry cache the visible set no longer fitted, so tiles were evicted and
+    // re-requested every frame, which showed up as constant flicker.
+    private final LruCache<String, Bitmap> cache = new LruCache<String, Bitmap>(4096) {
         @Override
         protected int sizeOf(String key, Bitmap value) {
             return 1;
