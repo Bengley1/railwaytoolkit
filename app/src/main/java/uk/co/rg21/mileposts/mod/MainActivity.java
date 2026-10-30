@@ -383,10 +383,14 @@ public class MainActivity extends Activity implements LocationListener {
         // height, sitting directly above it. Sized from the speedo once it is measured,
         // since its width depends on the numbers it happens to be showing.
         destBox = new TextView(this);
-        destBox.setTextSize(15);
+        destBox.setTextSize(14);
         destBox.setTextColor(0xFFFFFFFF);
         destBox.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         destBox.setGravity(Gravity.CENTER);
+        destBox.setSingleLine(true);
+        // chequered flag, so the box reads as "distance to go" at a glance
+        destBox.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_flag_chequered, 0, 0, 0);
+        destBox.setCompoundDrawablePadding((int) (5 * dens));
         android.graphics.drawable.GradientDrawable destBg =
                 new android.graphics.drawable.GradientDrawable();
         destBg.setColor(0xE6101214);
