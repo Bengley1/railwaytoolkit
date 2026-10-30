@@ -291,6 +291,8 @@ public class MainActivity extends Activity implements LocationListener {
 
         // speed / limit badge, bottom-left, always visible while moving
         int sp = (int) (10 * getResources().getDisplayMetrics().density);
+        // shared with the ELR readout: these footers all sit on the same line
+        int bottomInset = (int) MapView.readoutBottomInsetPx(this);
         speedOverlay = new android.widget.LinearLayout(this);
         speedOverlay.setOrientation(android.widget.LinearLayout.HORIZONTAL);
         speedOverlay.setGravity(Gravity.CENTER_VERTICAL);
@@ -357,7 +359,7 @@ public class MainActivity extends Activity implements LocationListener {
         FrameLayout.LayoutParams speedLp = new FrameLayout.LayoutParams(-2, -2,
                 Gravity.BOTTOM | Gravity.START);
         speedLp.leftMargin = sp * 2;
-        speedLp.bottomMargin = sp * 3;
+        speedLp.bottomMargin = bottomInset;
         root.addView(speedOverlay, speedLp);
 
         // icon shown only when the map has been panned away from the train
@@ -410,7 +412,7 @@ public class MainActivity extends Activity implements LocationListener {
         FrameLayout.LayoutParams trainLp = new FrameLayout.LayoutParams(trainSize, trainSize,
                 Gravity.BOTTOM | Gravity.END);
         trainLp.rightMargin = sp * 3;
-        trainLp.bottomMargin = sp * 3;
+        trainLp.bottomMargin = bottomInset;
         root.addView(trainBtn, trainLp);
         trainLengthM = prefs.getFloat("trainLengthM", 0f);
         updateTrainBtn();
@@ -425,7 +427,7 @@ public class MainActivity extends Activity implements LocationListener {
         FrameLayout.LayoutParams offLp = new FrameLayout.LayoutParams(-2, -2,
                 Gravity.BOTTOM | Gravity.END);
         offLp.rightMargin = sp * 3;
-        offLp.bottomMargin = sp * 3 + trainSize + sp;
+        offLp.bottomMargin = bottomInset + trainSize + sp;
         root.addView(offsetText, offLp);
 
         // "which line?" prompt: a slim bar that asks the driver instead of guessing
@@ -3604,7 +3606,12 @@ public class MainActivity extends Activity implements LocationListener {
             String ap = approachAhead();
             if (ap != null) sb.append("\n").append(ap);
         }
-        header.setText(sb.toString().trim());
+        // With the ELR line gone the bar can be genuinely empty - when moving, so "At"
+        // does not apply, and with no route to guide. Hide it rather than leave a band
+        // of dead space above the map.
+        String text = sb.toString().trim();
+        header.setText(text);
+        header.setVisibility(text.isEmpty() ? View.GONE : View.VISIBLE);
     }
 
     @Override

@@ -633,6 +633,13 @@ public class MapView extends View {
         invalidate();
     }
 
+    /**
+     * Distance from the bottom of the map to the foot of the readout box, in pixels. The
+     * speedo and TL button use the same inset so their bottoms line up with it.
+     */
+    public static float readoutBottomInsetPx(android.content.Context c) {
+        return 14f * c.getResources().getDisplayMetrics().density;
+    }
     /** ELR and mileage line shown at the foot of the map; null hides it. */
     public void setReadout(String s) {
         if (s == null ? readout == null : s.equals(readout)) return;
@@ -949,11 +956,12 @@ public class MapView extends View {
         // an outline did.
         if (readout != null && !readout.isEmpty()) {
             float density = getResources().getDisplayMetrics().density;
-            float tw = pReadout.measureText(readout);
-            float rx = (w - tw) / 2f;
-            float ry = h - 26f * density;
             float padH = 14f * density, padV = 6f * density;
             float radius = 10f * density;
+            float tw = pReadout.measureText(readout);
+            float rx = (w - tw) / 2f;
+            // baseline placed so the foot of the box lands on the shared bottom inset
+            float ry = h - readoutBottomInsetPx(getContext()) - pReadout.descent() - padV;
             canvas.drawRoundRect(rx - padH, ry + pReadout.ascent() - padV,
                     rx + tw + padH, ry + pReadout.descent() + padV,
                     radius, radius, pReadoutBg);
