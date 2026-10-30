@@ -186,7 +186,12 @@ public class MainActivity extends Activity implements LocationListener {
     private Locator.Pos pos;
     private LineView lineView;
     private MapView mapView;
-    private TextView header;
+    /** Stack of info badges at the top of the map. */
+    private android.widget.LinearLayout infoBar;
+    private final java.util.ArrayList<android.widget.TextView> infoViews = new java.util.ArrayList<>();
+    private int[] badgePad;
+    private int badgeGap;
+    private int badgeMaxWidth;
     private SharedPreferences prefs;
     private String dataset;
     private Location lastFix;
@@ -225,11 +230,16 @@ public class MainActivity extends Activity implements LocationListener {
         });
         mapView.setLocationTapListener((tx, ty) -> showLocationSheet(tx, ty));
 
-        header = new TextView(this);
-        header.setTextSize(15f);
-        header.setPadding(28, 20, 28, 20);
-        header.setBackgroundColor(0xCC000000);
-        header.setTextColor(0xFFFFFFFF);
+        // Info badges: one rounded box per piece of information, stacked at the top.
+        // They wrap like the old bar did, so long guidance text is never truncated.
+        infoBar = new android.widget.LinearLayout(this);
+        infoBar.setOrientation(android.widget.LinearLayout.VERTICAL);
+        infoBar.setGravity(Gravity.CENTER_HORIZONTAL);
+        float density = getResources().getDisplayMetrics().density;
+        int badgePadH = (int) (12 * density), badgePadV = (int) (5 * density);
+        badgePad = new int[]{badgePadH, badgePadV};
+        badgeGap = (int) (6 * density);
+        badgeMaxWidth = getResources().getDisplayMetrics().widthPixels - (int) (40 * density);
 
         // targetSdk 35 enforces edge-to-edge: keep content clear of the system bars.
         // The theme supplies a real ActionBar, and the decor already lays content below
@@ -240,19 +250,22 @@ public class MainActivity extends Activity implements LocationListener {
             v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
             return insets;
         });
-        root.addView(header, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
-        // the info bar wraps to several lines, so measure it once it is laid out
-        header.addOnLayoutChangeListener((hv, hl, ht, hr, hb, hol, hot, hor, hob) -> {
-            lineView.setTopInset((hb - ht) + 14);
-            if (followChip != null && followChip.getLayoutParams()
-                    instanceof FrameLayout.LayoutParams) {
-                FrameLayout.LayoutParams flp =
-                        (FrameLayout.LayoutParams) followChip.getLayoutParams();
-                flp.topMargin = (hb - ht) + (int) (10 * getResources().getDisplayMetrics().density);
+        FrameLayout.LayoutParams infoLp = new FrameLayout.LayoutParams(-2, -2,
+                Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        infoLp.topMargin = (int) (8 * density);
+        root.addView(infoBar, infoLp);
+        lineView.setTopInset(14);
+        // keep the follow chip clear of however tall the badge stack happens to be
+        infoBar.addOnLayoutChangeListener((hv, hl, ht, hr, hb, hol, hot, hor, hob) -> {
+            if (followChip == null || !(followChip.getLayoutParams()
+                    instanceof FrameLayout.LayoutParams)) return;
+            FrameLayout.LayoutParams flp = (FrameLayout.LayoutParams) followChip.getLayoutParams();
+            int wanted = (hb - ht) + infoLp.topMargin + (int) (10 * density);
+            if (flp.topMargin != wanted) {
+                flp.topMargin = wanted;
                 followChip.setLayoutParams(flp);
             }
         });
-        header.post(() -> lineView.setTopInset(header.getHeight() + 14));
 
         searchBar = new android.widget.LinearLayout(this);
         searchBar.setOrientation(android.widget.LinearLayout.VERTICAL);
@@ -679,7 +692,7 @@ public class MainActivity extends Activity implements LocationListener {
         android.view.inputmethod.InputMethodManager imm =
                 (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
         if (imm != null) imm.showSoftInput(searchBox, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
-        header.setVisibility(View.GONE);
+        if (infoBar != null) infoBar.setVisibility(View.GONE);
         searchStatus.setText("Type a station name");
         mapView.clearCandidates();
     }
@@ -690,7 +703,6 @@ public class MainActivity extends Activity implements LocationListener {
         android.view.inputmethod.InputMethodManager imm =
                 (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
         if (imm != null && searchBox != null) imm.hideSoftInputFromWindow(searchBox.getWindowToken(), 0);
-        header.setVisibility(View.VISIBLE);
         updateHeader();
     }
 
@@ -1708,14 +1720,14 @@ public class MainActivity extends Activity implements LocationListener {
         final RailData.Wpt dest = RouteHolder.destination;
         final RouteGraph g = RouteHolder.graph;
         if (dest == null) return;
-        if (g == null || data == null) { header.setText("Route network still loading"); return; }
-        if (!RouteHolder.hasPos) { header.setText("Waiting for a GPS fix"); return; }
+        if (g == null || data == null) { showMessage("Route network still loading"); return; }
+        if (!RouteHolder.hasPos) { showMessage("Waiting for a GPS fix"); return; }
         double[] xy = RouteHolder.simulating
                 ? new double[]{RouteHolder.simX, RouteHolder.simY}
                 : Projection.toGrid(data.projection, RouteHolder.lastLon, RouteHolder.lastLat);
-        if (xy == null) { header.setText("Projection not supported for this dataset"); return; }
+        if (xy == null) { showMessage("Projection not supported for this dataset"); return; }
 
-        header.setText(RouteHolder.vias.isEmpty()
+        showMessage(RouteHolder.vias.isEmpty()
                 ? "Routing to " + dest.name + "..."
                 : "Routing via " + RouteHolder.vias.size() + " stop(s) to " + dest.name + "...");
 
@@ -1765,7 +1777,7 @@ public class MainActivity extends Activity implements LocationListener {
     private void chooseRoute(RouteGraph g, java.util.ArrayList<RailData.Wpt> chain,
                              RouteGraph.Route strict, RouteGraph.Route direct, RailData.Wpt dest) {
         if (strict == null && direct == null) {
-            header.setText("No route to " + dest.name);
+            showMessage("No route to " + dest.name);
             return;
         }
 
@@ -1827,7 +1839,7 @@ public class MainActivity extends Activity implements LocationListener {
 
     private void loadData() {
         final String file = dataset;
-        header.setText("Loading " + file + " ...");
+        showMessage("Loading " + file + " ...");
         new Thread(() -> {
             try {
                 final RailData d = RailData.load(MainActivity.this, file);
@@ -1868,7 +1880,7 @@ public class MainActivity extends Activity implements LocationListener {
                     }, "graph-builder").start();
                 });
             } catch (Exception e) {
-                runOnUiThread(() -> header.setText("Failed to load " + file + ": " + e));
+                runOnUiThread(() -> showMessage("Failed to load " + file + ": " + e));
             }
         }, "dataset-loader").start();
     }
@@ -3529,35 +3541,91 @@ public class MainActivity extends Activity implements LocationListener {
                 && Math.hypot(a.x - w.x, a.y - w.y) < 250f;
     }
 
+    /** Build or reuse the badge views, one rounded box per line of information. */
+    private void setInfoLines(java.util.List<String> lines) {
+        if (infoBar == null) return;
+        boolean show = lines != null && !lines.isEmpty() && mapMode;
+        infoBar.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (!show) return;
+        float density = getResources().getDisplayMetrics().density;
+        while (infoViews.size() < lines.size()) {
+            android.widget.TextView tv = new android.widget.TextView(this);
+            tv.setTextSize(15f);
+            tv.setTextColor(0xFFFFFFFF);
+            tv.setTypeface(android.graphics.Typeface.create("sans-serif-medium",
+                    android.graphics.Typeface.NORMAL));
+            tv.setGravity(Gravity.CENTER);
+            android.graphics.drawable.GradientDrawable bg =
+                    new android.graphics.drawable.GradientDrawable();
+            bg.setColor(0xCC202327);
+            bg.setCornerRadius(9 * density);
+            tv.setBackground(bg);
+            tv.setPadding(badgePad[0], badgePad[1], badgePad[0], badgePad[1]);
+            // wrap rather than run off the screen: guidance lines are long
+            tv.setMaxWidth(badgeMaxWidth);
+            android.widget.LinearLayout.LayoutParams lp =
+                    new android.widget.LinearLayout.LayoutParams(
+                            android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+                            android.widget.LinearLayout.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = infoViews.isEmpty() ? 0 : badgeGap;
+            infoBar.addView(tv, lp);
+            infoViews.add(tv);
+        }
+        for (int i = 0; i < infoViews.size(); i++) {
+            android.widget.TextView tv = infoViews.get(i);
+            if (i < lines.size()) {
+                tv.setText(lines.get(i));
+                tv.setVisibility(View.VISIBLE);
+            } else {
+                tv.setVisibility(View.GONE);
+            }
+        }
+    }
+
+    /** One-off message in place of the usual badges. */
+    private void showMessage(String msg) {
+        java.util.ArrayList<String> one = new java.util.ArrayList<>();
+        if (msg != null && !msg.isEmpty()) one.add(msg);
+        setInfoLines(one);
+    }
+
     private void updateHeader() {
         if (mapView != null) mapView.setReadout(null);
+        java.util.ArrayList<String> info = new java.util.ArrayList<>();
         if (data == null) {
-            header.setText("No dataset loaded");
+            info.add("No dataset loaded");
+            setInfoLines(info);
             return;
         }
         if (!Projection.supported(data.projection)) {
-            header.setText("Projection not supported yet: " + data.projection);
+            info.add("Projection not supported yet: " + data.projection);
+            setInfoLines(info);
             return;
         }
         if (pos == null) {
-            header.setText("Waiting for location...");
+            info.add("Waiting for location...");
+            setInfoLines(info);
             return;
         }
         if (!pos.inBounds) {
-            header.setText("Invalid location - outside " + dataset);
+            info.add("Invalid location - outside " + dataset);
+            setInfoLines(info);
             return;
         }
         if (!pos.valid) {
-            header.setText("No matching line code\n" + dataset);
+            info.add("No matching line code");
+            info.add(dataset);
+            setInfoLines(info);
             return;
         }
-        StringBuilder sb = new StringBuilder();
         // ELR and mileage moved to the readout drawn at the foot of the map
         if (mapView != null) {
             mapView.setReadout(mapMode ? pos.line + "   " + mileageText(pos.dist) : null);
         }
+        // inside a tunnel that cue comes first: it is the one that matters
+        String inTunnel = tunnelNow();
+        if (inTunnel != null) info.add("In " + inTunnel);
         String atStation = atStationName();
-        if (atStation != null) sb.append("At ").append(atStation);
         RailData.Wpt next;
         float metresAhead = -1f;
         if (RouteHolder.route != null) {
@@ -3578,12 +3646,12 @@ public class MainActivity extends Activity implements LocationListener {
             if (metresAhead <= 0f && RouteHolder.route == null) {
                 metresAhead = Math.abs(next.dist - pos.dist) * 1609.344f;
             }
-            // with a route, only the along-route distance is meaningful: chainages on
-            // different ELRs cannot be subtracted, which is what produced 200+ miles
-            if (metresAhead > 0f) {
-                sb.append("\nNext: ").append(next.name)
-                        .append("   ").append(dist(metresAhead));
-            }
+        }
+        // one badge, either where we are stopped or what we are running up to
+        if (atStation != null) {
+            info.add("At " + atStation);
+        } else if (next != null && metresAhead > 0f) {
+            info.add("Next: " + next.name + "   " + dist(metresAhead));
         }
         if (offsetText != null && !markRunning) {
             if (lastFix != null) {
@@ -3594,24 +3662,18 @@ public class MainActivity extends Activity implements LocationListener {
                 offsetText.setVisibility(View.GONE);
             }
         }
-        // inside a tunnel the "approaching" countdown has nothing left to count down
-        String inTunnel = tunnelNow();
-        if (inTunnel != null) sb.append("\nIn ").append(inTunnel);
-        // route guidance is added below the position lines, never instead of them
+        // route guidance keeps every line it produced, one badge each
         String guidance = guidanceText();
         if (guidance != null && !guidance.isEmpty()) {
-            sb.append("\n").append(guidance);
+            for (String line : guidance.split("\n")) {
+                if (!line.trim().isEmpty()) info.add(line.trim());
+            }
         } else if (inTunnel == null) {
             // no route: still call out what we are coming up on
             String ap = approachAhead();
-            if (ap != null) sb.append("\n").append(ap);
+            if (ap != null) info.add(ap);
         }
-        // With the ELR line gone the bar can be genuinely empty - when moving, so "At"
-        // does not apply, and with no route to guide. Hide it rather than leave a band
-        // of dead space above the map.
-        String text = sb.toString().trim();
-        header.setText(text);
-        header.setVisibility(text.isEmpty() ? View.GONE : View.VISIBLE);
+        setInfoLines(info);
     }
 
     @Override
