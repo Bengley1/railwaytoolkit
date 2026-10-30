@@ -71,14 +71,22 @@ public class MainActivity extends Activity implements LocationListener {
     private final FixSmoother smoother = new FixSmoother();
     private final Locator.Pos renderPos = new Locator.Pos();
     private boolean frameScheduled;
-    /** True while fixes have stopped arriving, which in practice means a tunnel. */
+    /** True while fixes have stopped arriving. */
     private boolean gpsLost;
+    /** Tunnel marker on our current ELR within the arming window, if any. */
+    private RailFeatures.Feature armedTunnel;
+    /** Set when a GPS loss is attributed to the armed tunnel; cleared by the next fix. */
+    private String inTunnelName;
     private long lastFixClockMs;
     private long lastLostHeaderMs;
     /** No fix for this long (ms) counts as losing GPS. */
-    private static final long GPS_LOST_MS = 3000L;
+    private static final long GPS_LOST_MS = 2000L;
     /** Being within this many metres of a tunnel feature counts as being in it. */
     private static final float IN_TUNNEL_RADIUS_M = 300f;
+    /** A tunnel this far ahead on our ELR arms the GPS-loss check (miles). */
+    private static final float TUNNEL_ARM_MILES = 3.0f;
+    /** Also stay armed just after passing the marker, where the loss often starts. */
+    private static final float TUNNEL_ARM_BEHIND_MILES = 0.5f;
     private final android.view.Choreographer.FrameCallback frameTick =
             new android.view.Choreographer.FrameCallback() {
                 @Override
@@ -87,7 +95,20 @@ public class MainActivity extends Activity implements LocationListener {
                     if (pos == null || lineView == null || mapView == null) return;
                     long now = android.os.SystemClock.elapsedRealtime();
                     gpsLost = lastFixClockMs > 0L && now - lastFixClockMs > GPS_LOST_MS;
-                    smoother.setGpsLost(gpsLost);
+                    // Entering a tunnel is judged by the loss itself, but only when a
+                    // tunnel on this line is due: a loss anywhere else is just a loss.
+                    if (!gpsLost) {
+                        inTunnelName = null;
+                    } else if (inTunnelName == null) {
+                        if (armedTunnel != null) {
+                            inTunnelName = tunnelLabel(armedTunnel);
+                        } else {
+                            String near = tunnelProximityName();
+                            if (near != null) inTunnelName = near;
+                        }
+                    }
+                    // hold the estimate only for a loss we can explain by a tunnel
+                    smoother.setGpsLost(gpsLost && inTunnelName != null);
                     boolean more = smoother.step(now, renderPos);
                     lineView.setPos(renderPos);
                     mapView.setPos(renderPos);
@@ -1622,6 +1643,8 @@ public class MainActivity extends Activity implements LocationListener {
         lastFixClockMs = nowMs;
         gpsLost = false;
         applyPosition((float) xy[0], (float) xy[1]);
+        // re-arm on the next tunnel on this ELR while we still have a real position
+        armedTunnel = tunnelAheadOnLine();
     }
 
     /** Single place where a position (in dataset grid coordinates) updates the UI. */
@@ -2622,10 +2645,15 @@ public class MainActivity extends Activity implements LocationListener {
      * Tunnel we are inside, or null. Only while GPS is lost: a tunnel is exactly
      * where fixes stop, and the estimate is what tells us we have reached one.
      */
-    private String tunnelNow() {
-        if (!gpsLost || features == null || !features.loaded || pos == null || !pos.valid) {
-            return null;
-        }
+    private static String tunnelLabel(RailFeatures.Feature f) {
+        String label = f.name.isEmpty() ? "a tunnel" : f.name;
+        if (!label.toLowerCase().contains("tunnel")) label = label + " Tunnel";
+        return label;
+    }
+
+    /** Fallback: a tunnel marker right next to the estimated position. */
+    private String tunnelProximityName() {
+        if (features == null || !features.loaded || pos == null || !pos.valid) return null;
         RailFeatures.Feature best = null;
         float bestD = IN_TUNNEL_RADIUS_M;
         for (RailFeatures.Feature f : features.items) {
@@ -2636,10 +2664,41 @@ public class MainActivity extends Activity implements LocationListener {
                 best = f;
             }
         }
-        if (best == null) return null;
-        String label = best.name.isEmpty() ? "a tunnel" : best.name;
-        if (!label.toLowerCase().contains("tunnel")) label = label + " Tunnel";
-        return label;
+        return best == null ? null : tunnelLabel(best);
+    }
+
+    /**
+     * Tunnel marker on the ELR we are on, within the arming window ahead or just
+     * behind. Once one of these is in range, a loss of GPS means we are in it.
+     *
+     * <p>Called once per real fix: snapping every tunnel to the network is far too
+     * expensive to repeat per frame, and the window does not change that quickly.
+     */
+    private RailFeatures.Feature tunnelAheadOnLine() {
+        if (features == null || !features.loaded || data == null) return null;
+        if (pos == null || !pos.valid || pos.line == null || pos.line.isEmpty()) return null;
+        float reach = TUNNEL_ARM_MILES * 1609.344f + 200f;
+        RailFeatures.Feature best = null;
+        float bestAhead = Float.MAX_VALUE;
+        for (RailFeatures.Feature f : features.items) {
+            if (f.type != RailFeatures.TUNNEL) continue;
+            if ((float) Math.hypot(f.x - pos.x, f.y - pos.y) > reach) continue;
+            Locator.Pos own = Locator.locateXY(data, f.x, f.y);
+            if (!own.valid || !pos.line.equals(own.line) || own.offset > 30f) continue;
+            float ahead = own.dist - pos.dist;
+            if (!lastIncreasing) ahead = -ahead;
+            if (ahead > TUNNEL_ARM_MILES || ahead < -TUNNEL_ARM_BEHIND_MILES) continue;
+            if (ahead < bestAhead) {
+                bestAhead = ahead;
+                best = f;
+            }
+        }
+        return best;
+    }
+
+    /** Tunnel we are inside, or null. */
+    private String tunnelNow() {
+        return gpsLost ? inTunnelName : null;
     }
 
     private String approachAhead() {
