@@ -376,7 +376,7 @@ public class LineView extends View {
                 if (drawn >= 100) break;
                 if (wp.dist < start) continue;
                 if (wp.dist > end) break;
-                if (!groupFilter.isEmpty() && !groupFilter.equals(wp.group)) continue;
+                if (!wp.added && !groupFilter.isEmpty() && !groupFilter.equals(wp.group)) continue;
                 float yy = y(wp.dist, start, pxPerMile, bottom);
                 canvas.drawRect(axisX - 2f, yy - 3f, axisX + 22f, yy + 3f, pDim);
                 String label = wp.name;

@@ -55,6 +55,8 @@ public final class RailData {
         public float dist, x, y;
         /** Set when the user has explicitly allowed a change of ends at this stop. */
         public boolean allowReversal;
+        /** Added by the user, so it gets a label ahead of the dataset's own waypoints. */
+        public boolean added;
     }
 
     public final ArrayList<Part> parts = new ArrayList<>();

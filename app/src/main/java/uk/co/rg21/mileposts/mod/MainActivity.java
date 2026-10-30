@@ -733,6 +733,7 @@ public class MainActivity extends Activity implements LocationListener {
         java.util.HashMap<String, String> featRenamed = new java.util.HashMap<>();
         java.util.HashMap<String, String> renamed = new java.util.HashMap<>();
         java.util.ArrayList<RailData.Wpt> added = new java.util.ArrayList<>();
+        java.util.ArrayList<RailFeatures.Feature> addedFeatures = new java.util.ArrayList<>();
         for (String ln : locEdits()) {
             String[] p = ln.split("\t", -1);
             if (p.length >= 3 && p[0].equals("DEL")) {
@@ -743,6 +744,19 @@ public class MainActivity extends Activity implements LocationListener {
                 featGone.add(p[1] + "|" + p[2]);
             } else if (p.length >= 4 && p[0].equals("FREN")) {
                 featRenamed.put(p[1] + "|" + p[2], p[3]);
+            } else if (p.length >= 5 && p[0].equals("FADD")) {
+                // junctions, tunnels and level crossings are map features, not stations
+                RailFeatures.Feature nf = new RailFeatures.Feature();
+                nf.type = p[1].isEmpty() ? RailFeatures.JUNCTION : p[1].charAt(0);
+                nf.name = p[2];
+                try {
+                    nf.x = Float.parseFloat(p[3]);
+                    nf.y = Float.parseFloat(p[4]);
+                } catch (NumberFormatException e) {
+                    continue;
+                }
+                nf.added = true;
+                addedFeatures.add(nf);
             } else if (p.length >= 7 && p[0].equals("ADD")) {
                 RailData.Wpt nw = new RailData.Wpt();
                 nw.line = p[1];
@@ -752,7 +766,14 @@ public class MainActivity extends Activity implements LocationListener {
                     nw.x = Float.parseFloat(p[4]);
                     nw.y = Float.parseFloat(p[5]);
                 } catch (Exception e) { continue; }
-                nw.group = p.length > 6 ? p[6] : "G01";
+                // an entry with no group field predates the station question: treat it as
+                // a plain location rather than silently making a station of it
+                nw.group = p.length > 6 ? p[6] : ADDED_GROUP;
+                nw.added = true;
+                if (ADDED_GROUP.equals(nw.group) && data != null
+                        && !data.groups.containsKey(ADDED_GROUP)) {
+                    data.groups.put(ADDED_GROUP, "Added locations");
+                }
                 added.add(nw);
             }
         }
@@ -767,6 +788,7 @@ public class MainActivity extends Activity implements LocationListener {
                     if (nn != null) f.name = nn;
                 }
             }
+            for (RailFeatures.Feature nf : addedFeatures) features.add(nf);
             if (mapView != null) mapView.invalidate();
         }
         for (int i = data.wpts.size() - 1; i >= 0; i--) {
@@ -888,12 +910,43 @@ public class MainActivity extends Activity implements LocationListener {
                 .show();
     }
 
+    /** Group for locations the user adds that are not stations. */
+    private static final String ADDED_GROUP = "G99";
+
     private void addLocationAt(final float x, final float y) {
         final android.widget.EditText box = new android.widget.EditText(this);
         box.setHint("Location name");
+        // What the user is adding decides both how it is drawn and whether it counts as
+        // a station, so ask. Stations feed the stops and "At ..."; junctions, tunnels and
+        // level crossings are map features with their own symbols and never a stop; a
+        // plain location is just a name on the map.
+        final android.widget.RadioGroup kinds = new android.widget.RadioGroup(this);
+        kinds.setOrientation(android.widget.RadioGroup.VERTICAL);
+        final String[] kindNames = {"Station", "Junction", "Tunnel", "Level crossing",
+                "Other location"};
+        for (int i = 0; i < kindNames.length; i++) {
+            android.widget.RadioButton rb = new android.widget.RadioButton(this);
+            rb.setId(i + 1);
+            rb.setText(kindNames[i]);
+            rb.setTextSize(16f);
+            kinds.addView(rb);
+        }
+        kinds.check(kindNames.length);   // default: not a station
+        float density = getResources().getDisplayMetrics().density;
+        int pad = (int) (density * 12f);
+        android.widget.LinearLayout col = new android.widget.LinearLayout(this);
+        col.setOrientation(android.widget.LinearLayout.VERTICAL);
+        col.setPadding(pad, pad / 2, pad, pad / 2);
+        col.addView(box);
+        android.widget.TextView prompt = new android.widget.TextView(this);
+        prompt.setText("What is it?");
+        prompt.setTextSize(14f);
+        prompt.setPadding(0, pad, 0, 0);
+        col.addView(prompt);
+        col.addView(kinds);
         new android.app.AlertDialog.Builder(this)
                 .setTitle("Add a location")
-                .setView(box)
+                .setView(col)
                 .setPositiveButton("Add", (dlg, id) -> {
                     String name = box.getText().toString().trim();
                     if (name.isEmpty()) return;
@@ -907,11 +960,21 @@ public class MainActivity extends Activity implements LocationListener {
                             ay = sn.y;
                         }
                     }
-                    Locator.Pos at = Locator.locateXY(data, ax, ay);
+                    int kind = kinds.getCheckedRadioButtonId();
                     java.util.List<String> edits = locEdits();
-                    edits.add("ADD\t" + (at.valid ? at.line : "") + "\t"
-                            + (at.valid ? at.dist : 0f) + "\t" + name
-                            + "\t" + ax + "\t" + ay + "\tG01");
+                    char featureType = kind == 2 ? RailFeatures.JUNCTION
+                            : kind == 3 ? RailFeatures.TUNNEL
+                            : kind == 4 ? RailFeatures.CROSSING : 0;
+                    if (featureType != 0) {
+                        edits.add("FADD\t" + featureType + "\t" + name
+                                + "\t" + ax + "\t" + ay);
+                    } else {
+                        Locator.Pos at = Locator.locateXY(data, ax, ay);
+                        edits.add("ADD\t" + (at.valid ? at.line : "") + "\t"
+                                + (at.valid ? at.dist : 0f) + "\t" + name
+                                + "\t" + ax + "\t" + ay + "\t"
+                                + (kind == 1 ? "G01" : ADDED_GROUP));
+                    }
                     saveLocEdits(edits);
                     applyLocationEdits();
                     refreshAfterEdit();
@@ -923,7 +986,10 @@ public class MainActivity extends Activity implements LocationListener {
     private void refreshAfterEdit() {
         stationCells = null;
         RouteHolder.data = data;
-        if (mapView != null) mapView.setData(data);
+        if (mapView != null) {
+            mapView.setData(data);
+            if (features != null) mapView.setFeatures(features);
+        }
         if (lineView != null) lineView.setData(data);
         if (pos != null && pos.valid) updateHeader();
     }
@@ -956,6 +1022,20 @@ public class MainActivity extends Activity implements LocationListener {
                 .setMessage("This removes the name from the map permanently.")
                 .setPositiveButton("Delete", (dlg, id) -> {
                     java.util.List<String> edits = locEdits();
+                    // Drop any FADD for the same spot first: leaving it in makes the
+                    // overlay recreate the location immediately after the FDEL, so
+                    // deleting a feature the user added looked like it did nothing.
+                    for (int i = edits.size() - 1; i >= 0; i--) {
+                        String[] p = edits.get(i).split("\t", -1);
+                        if (p.length < 5 || !p[0].equals("FADD")) continue;
+                        try {
+                            float ex = Float.parseFloat(p[3]);
+                            float ey = Float.parseFloat(p[4]);
+                            if (Math.hypot(ex - f.x, ey - f.y) < 2f) edits.remove(i);
+                        } catch (NumberFormatException ignored) {
+                            // a malformed line is not ours to delete
+                        }
+                    }
                     edits.add("FDEL\t" + Math.round(f.x) + "\t" + Math.round(f.y)
                             + "\t" + f.name);
                     saveLocEdits(edits);

@@ -636,7 +636,9 @@ public class MapView extends View {
         int labels = 0;
         java.util.HashSet<String> seenNames = new java.util.HashSet<>();
         for (RailData.Wpt wp : data.wpts) {
-            if (!groupFilter.isEmpty() && !groupFilter.equals(wp.group)) continue;
+            // a location the user added is always shown: it is not part of the dataset's
+            // group scheme, so a group filter is not a reason to hide it
+            if (!wp.added && !groupFilter.isEmpty() && !groupFilter.equals(wp.group)) continue;
             if (wp.x < minX || wp.x > maxX || wp.y < minY || wp.y > maxY) continue;
             float wre = (float) Math.hypot(w, h) / 2f + 40f + anchorReach;
             float wsx0 = halfW + (wp.x - centreX) / mpp;
@@ -644,10 +646,13 @@ public class MapView extends View {
             if (Math.abs(wsx0 - halfW) > wre || Math.abs(wsy0 - halfH) > wre) continue;
             float sx = halfW + (wp.x - centreX) / mpp;
             float sy = halfH - (wp.y - centreY) / mpp;
-            canvas.drawCircle(sx, sy, 6.5f, pWpt);
+            // A location the user added is drawn larger and labelled regardless of the
+            // label budget: added waypoints sort last in the list, so the 25-label cap
+            // meant a new location showed as a bare dot and looked missing.
+            canvas.drawCircle(sx, sy, wp.added ? 9f : 6.5f, pWpt);
             // the same station can exist on more than one line: label it once
             boolean dup = !seenNames.add(wp.name);
-            if (labels < 25 && !wp.name.isEmpty() && !dup && candidates.isEmpty()) {
+            if ((wp.added || labels < 25) && !wp.name.isEmpty() && !dup && candidates.isEmpty()) {
                 float wox = labelOffsetX(18f) / mpp, woy = labelOffsetY(18f) / mpp;
                 drawTextUpright(canvas, wp.name,
                         sx + 18f + wox, sy - 12f - woy, pText);
@@ -687,22 +692,31 @@ public class MapView extends View {
                 float reachPx = (float) Math.hypot(w, h) / 2f + 40f + anchorReach;
                 if (Math.abs(fx - halfW) > reachPx || Math.abs(fy - halfH) > reachPx) continue;
                 if (ft.type == RailFeatures.CROSSING) {
-                    if (mpp > 40) continue;
+                    if (mpp > 40 && !ft.added) continue;
                     canvas.drawLine(fx - 7, fy - 7, fx + 7, fy + 7, pCross);
                     canvas.drawLine(fx - 7, fy + 7, fx + 7, fy - 7, pCross);
+                    // a crossing the user named should read as a name, not just a cross
+                    if (!ft.name.isEmpty() && (ft.added || named < 26)) {
+                        if (!ft.added) named++;
+                        drawTextUpright(canvas, ft.name, fx + 16f, fy - 15f, pText);
+                    }
                 } else if (ft.type == RailFeatures.TUNNEL) {
-                    if (mpp > 25) continue;
+                    if (mpp > 25 && !ft.added) continue;
                     canvas.drawRect(fx - 7, fy - 3, fx + 7, fy + 3, pJunc);
                     canvas.drawRect(fx - 7, fy - 8, fx + 7, fy + 8, pCross);
+                    if (!ft.name.isEmpty() && (ft.added || named < 26)) {
+                        if (!ft.added) named++;
+                        drawTextUpright(canvas, ft.name, fx + 16f, fy - 15f, pText);
+                    }
                 } else if (ft.type == RailFeatures.SIGNAL_BOX) {
-                    if (mpp > 30) continue;
+                    if (mpp > 30 && !ft.added) continue;
                     canvas.drawRect(fx - 6, fy - 6, fx + 6, fy + 6, pCross);
-                    if (mpp < 20 && !ft.name.isEmpty() && named < 26) {
+                    if ((ft.added || mpp < 20) && !ft.name.isEmpty() && named < 26) {
                         named++;
                         drawTextUpright(canvas, ft.name, fx + 16f, fy - 15f, pText);
                     }
                 } else {
-                    if (mpp > 70) continue;
+                    if (mpp > 70 && !ft.added) continue;
                     Path dia = new Path();
                     dia.moveTo(fx, fy - 9);
                     dia.lineTo(fx + 9, fy);
@@ -710,8 +724,8 @@ public class MapView extends View {
                     dia.lineTo(fx - 9, fy);
                     dia.close();
                     canvas.drawPath(dia, pJunc);
-                    if (mpp < 45 && !ft.name.isEmpty() && named < 26) {
-                        named++;
+                    if (!ft.name.isEmpty() && (ft.added || (mpp < 45 && named < 26))) {
+                        if (!ft.added) named++;
                         drawTextUpright(canvas, ft.name, fx + 16f, fy - 15f, pText);
                     }
                 }

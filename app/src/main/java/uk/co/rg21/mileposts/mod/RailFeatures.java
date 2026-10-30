@@ -21,6 +21,24 @@ public final class RailFeatures {
         public char type;
         public String name = "";
         public float x, y;
+        /** Added by the user rather than loaded from the asset. */
+        public boolean added;
+    }
+
+    /**
+     * Add a feature at runtime, from a user-added location. Goes into the spatial cells
+     * as well, so a tap on it finds it just like a loaded junction or crossing.
+     */
+    public void add(Feature f) {
+        items.add(f);
+        int cx = (int) Math.floor(f.x / CELL), cy = (int) Math.floor(f.y / CELL);
+        long k = cellKey(cx, cy);
+        ArrayList<Feature> bucket = cells.get(k);
+        if (bucket == null) {
+            bucket = new ArrayList<>();
+            cells.put(k, bucket);
+        }
+        bucket.add(f);
     }
 
     public final ArrayList<Feature> items = new ArrayList<>();
