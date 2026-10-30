@@ -61,7 +61,10 @@ public final class TileLayer {
         // heading-up translates the canvas, so the world point at the centre of the
         // screen is anchorY*mpp north of centreY
         float fetchY = centreY + anchorY * mpp;
-        float radius = (float) (0.5 * Math.hypot(w, h)) * 1.4f;
+        // The visible area is the screen diagonal, but the anchor translate moves the
+        // whole map away from the fetch centre: without adding |anchorY| the corners
+        // in the direction of travel fall outside the fetched square and stay blank.
+        float radius = (0.5f * (float) Math.hypot(w, h) + Math.abs(anchorY)) * 1.25f;
 
         double[] nw = toLatLon(projection, centreX - radius * mpp, fetchY + radius * mpp);
         double[] se = toLatLon(projection, centreX + radius * mpp, fetchY - radius * mpp);

@@ -543,8 +543,10 @@ public class MapView extends View {
         final int w = getWidth(), h = getHeight();
         final float halfW = w / 2f, halfH = h / 2f;
 
-        // when rotated, the visible area is the diagonal of the screen
-        float reach = (float) Math.hypot(halfW, halfH) * mpp + 200f;
+        // when rotated, the visible area is the diagonal of the screen; the anchor
+        // translate in heading-up pushes it a further |anchorY| off centre
+        float anchorReach = headingUp ? Math.abs(anchorY) : 0f;
+        float reach = ((float) Math.hypot(halfW, halfH) + anchorReach) * mpp + 200f;
         float minX = centreX - reach, maxX = centreX + reach;
         float minY = centreY - reach, maxY = centreY + reach;
 
@@ -581,7 +583,7 @@ public class MapView extends View {
         for (RailData.Wpt wp : data.wpts) {
             if (!groupFilter.isEmpty() && !groupFilter.equals(wp.group)) continue;
             if (wp.x < minX || wp.x > maxX || wp.y < minY || wp.y > maxY) continue;
-            float wre = (float) Math.hypot(w, h) / 2f + 40f;
+            float wre = (float) Math.hypot(w, h) / 2f + 40f + anchorReach;
             float wsx0 = halfW + (wp.x - centreX) / mpp;
             float wsy0 = halfH - (wp.y - centreY) / mpp;
             if (Math.abs(wsx0 - halfW) > wre || Math.abs(wsy0 - halfH) > wre) continue;
@@ -621,7 +623,7 @@ public class MapView extends View {
             for (RailFeatures.Feature ft : features.items) {
                 float fx = halfW + (ft.x - centreX) / mpp;
                 float fy = halfH - (ft.y - centreY) / mpp;
-                float reachPx = (float) Math.hypot(w, h) / 2f + 40f;
+                float reachPx = (float) Math.hypot(w, h) / 2f + 40f + anchorReach;
                 if (Math.abs(fx - halfW) > reachPx || Math.abs(fy - halfH) > reachPx) continue;
                 if (ft.type == RailFeatures.CROSSING) {
                     if (mpp > 40) continue;
