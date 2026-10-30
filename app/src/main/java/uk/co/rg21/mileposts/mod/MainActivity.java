@@ -162,8 +162,6 @@ public class MainActivity extends Activity implements LocationListener {
     private android.widget.ImageView followChip;
     /** Yellow train-length control: tap to start the rear-clears countdown. */
     private android.widget.TextView trainBtn;
-    /** ELR and mileage, drawn large at the foot of the map. */
-    private android.widget.TextView posReadout;
     /** Configured train length in metres; 0 until the user sets one. */
     private float trainLengthM;
     private boolean markRunning;
@@ -417,22 +415,6 @@ public class MainActivity extends Activity implements LocationListener {
         trainLengthM = prefs.getFloat("trainLengthM", 0f);
         updateTrainBtn();
 
-        // ELR and mileage read out at the bottom, between the speedo and the TL button:
-        // it is the position line a driver glances at, so it gets larger type and the
-        // same black edging the map labels use
-        posReadout = new HaloText(this);
-        posReadout.setTextColor(0xFFEDEDED);
-        posReadout.setTextSize(21f);
-        posReadout.setTypeface(android.graphics.Typeface
-                .create("sans-serif-medium", android.graphics.Typeface.BOLD));
-        posReadout.setGravity(Gravity.CENTER);
-        posReadout.setSingleLine(true);
-        posReadout.setVisibility(View.GONE);
-        FrameLayout.LayoutParams readoutLp = new FrameLayout.LayoutParams(-2, -2,
-                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        readoutLp.bottomMargin = sp * 3;
-        root.addView(posReadout, readoutLp);
-
         // offset readout sits just above the TL button; while a countdown runs it shows
         // that instead, which is why the button can stay small
         offsetText = new android.widget.TextView(this);
@@ -539,42 +521,9 @@ public class MainActivity extends Activity implements LocationListener {
         mapView.setVisibility(mapMode ? View.VISIBLE : View.GONE);
         if (trainBtn != null) trainBtn.setVisibility(mapMode ? View.VISIBLE : View.GONE);
         // the readout only belongs on the map; the line view has its own position marks
-        if (posReadout != null && !mapMode) posReadout.setVisibility(View.GONE);
+        if (mapView != null && !mapMode) mapView.setReadout(null);
     }
 
-    /**
-     * Text with a crisp black outline, matching the labels drawn on the map. A shadow
-     * layer blurs; stroke-then-fill keeps the edging as sharp as the map labels'.
-     */
-    private static final class HaloText extends android.widget.TextView {
-        private final android.text.TextPaint outline = new android.text.TextPaint();
-
-        HaloText(android.content.Context c) {
-            super(c);
-        }
-
-        @Override
-        protected void onDraw(android.graphics.Canvas canvas) {
-            CharSequence cs = getText();
-            if (cs == null || cs.length() == 0) {
-                super.onDraw(canvas);
-                return;
-            }
-            String s = cs.toString();
-            outline.set(getPaint());
-            outline.setStyle(android.graphics.Paint.Style.STROKE);
-            outline.setStrokeWidth(getTextSize() * 0.16f);
-            outline.setStrokeJoin(android.graphics.Paint.Join.ROUND);
-            outline.setStrokeCap(android.graphics.Paint.Cap.ROUND);
-            outline.setColor(0xFF000000);
-            outline.setTypeface(getTypeface());
-            outline.setTextAlign(android.graphics.Paint.Align.LEFT);
-            // the view centres its own text, so centre the outline the same way
-            float tw = outline.measureText(s);
-            canvas.drawText(s, (getWidth() - tw) / 2f, getBaseline(), outline);
-            super.onDraw(canvas);
-        }
-    }
 
     // ------------------------------------------------- train-length countdown
 
@@ -3579,7 +3528,7 @@ public class MainActivity extends Activity implements LocationListener {
     }
 
     private void updateHeader() {
-        if (posReadout != null) posReadout.setVisibility(View.GONE);
+        if (mapView != null) mapView.setReadout(null);
         if (data == null) {
             header.setText("No dataset loaded");
             return;
@@ -3601,10 +3550,9 @@ public class MainActivity extends Activity implements LocationListener {
             return;
         }
         StringBuilder sb = new StringBuilder();
-        // ELR and mileage moved to the large readout at the foot of the map
-        if (posReadout != null) {
-            posReadout.setText(pos.line + "   " + mileageText(pos.dist));
-            posReadout.setVisibility(mapMode ? View.VISIBLE : View.GONE);
+        // ELR and mileage moved to the readout drawn at the foot of the map
+        if (mapView != null) {
+            mapView.setReadout(mapMode ? pos.line + "   " + mileageText(pos.dist) : null);
         }
         String atStation = atStationName();
         if (atStation != null) sb.append("At ").append(atStation);

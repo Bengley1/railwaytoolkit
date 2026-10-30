@@ -90,6 +90,10 @@ public class MapView extends View {
     private final Paint pPlace = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint pPlaceMark = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint pPlaceHalo = new Paint(Paint.ANTI_ALIAS_FLAG);
+    /** ELR and mileage, drawn large at the foot of the map. */
+    private final Paint pReadout = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint pReadoutBg = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private String readout;
     private final Paint pMark = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path = new Path();
 
@@ -132,6 +136,13 @@ public class MapView extends View {
         pPlaceMark.setStrokeWidth(2.5f);
         pPlaceHalo.setColor(0xE6000000);
         pPlaceHalo.setStyle(Paint.Style.STROKE);
+        pReadout.setColor(0xFFFFFFFF);
+        pReadout.setTextSize(44f);
+        pReadout.setTypeface(android.graphics.Typeface.create("sans-serif-medium",
+                android.graphics.Typeface.BOLD));
+        // same dark translucent family as the speedo badge
+        pReadoutBg.setColor(0xCC202327);
+        pReadoutBg.setStyle(Paint.Style.FILL);
         pPlaceHalo.setStrokeJoin(Paint.Join.ROUND);
         pPlaceHalo.setStrokeCap(Paint.Cap.ROUND);
         pMark.setColor(0xFFF2E8A2);
@@ -622,6 +633,13 @@ public class MapView extends View {
         invalidate();
     }
 
+    /** ELR and mileage line shown at the foot of the map; null hides it. */
+    public void setReadout(String s) {
+        if (s == null ? readout == null : s.equals(readout)) return;
+        readout = s;
+        invalidate();
+    }
+
     public boolean isSatellite() {
         return satellite;
     }
@@ -925,6 +943,22 @@ public class MapView extends View {
         }
 
             if (headingUp) canvas.restore();
+        // ELR and mileage: drawn here rather than in a TextView because the map canvas
+        // already draws text, and a TextView clipped anything drawn outside its bounds.
+        // A translucent box behind it, like the speedo, reads better over imagery than
+        // an outline did.
+        if (readout != null && !readout.isEmpty()) {
+            float density = getResources().getDisplayMetrics().density;
+            float tw = pReadout.measureText(readout);
+            float rx = (w - tw) / 2f;
+            float ry = h - 26f * density;
+            float padH = 14f * density, padV = 6f * density;
+            float radius = 10f * density;
+            canvas.drawRoundRect(rx - padH, ry + pReadout.ascent() - padV,
+                    rx + tw + padH, ry + pReadout.descent() + padV,
+                    radius, radius, pReadoutBg);
+            canvas.drawText(readout, rx, ry, pReadout);
+        }
         // attribution is fixed to the screen, never rotated with the map
         canvas.drawText(satellite ? TileLayer.ATTRIBUTION
                     : "\u00a9 OpenStreetMap contributors", 16f, h - 18f, pAttr);
