@@ -684,6 +684,9 @@ public class MainActivity extends Activity implements LocationListener {
             RouteHolder.vias.clear();
         }
         searchMode = 0;
+        // The search is finished once a pin has been chosen, so close the bar and drop
+        // the pins rather than leaving the user to dismiss them.
+        hideSearch();
         buildRoute();
     }
 

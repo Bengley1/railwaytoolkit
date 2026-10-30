@@ -150,31 +150,33 @@ public class MapView extends View {
 
             @Override
             public boolean onSingleTapUp(MotionEvent e) {
+                // Search pins take precedence while they are up: the user has been told to
+                // tap one. This has to be checked before the general location listener,
+                // which is always installed and used to swallow every tap.
+                if (!candidates.isEmpty() && candidateListener != null) {
+                    for (int i = 0; i < labelRects.size() && i < candidates.size(); i++) {
+                        if (labelRects.get(i).contains(e.getX(), e.getY())) {
+                            candidateListener.onCandidate(candidates.get(i));
+                            return true;
+                        }
+                    }
+                    float[] tw2 = new float[2];
+                    screenToWorld(e.getX(), e.getY(), tw2);
+                    RailData.Wpt best = null;
+                    float bestD = Float.MAX_VALUE;
+                    for (RailData.Wpt w : candidates) {
+                        float d = (float) Math.hypot(w.x - tw2[0], w.y - tw2[1]);
+                        if (d < bestD) { bestD = d; best = w; }
+                    }
+                    if (best != null && bestD / mpp < 60f) {
+                        candidateListener.onCandidate(best);
+                        return true;
+                    }
+                }
                 if (locationTapListener != null) {
                     float[] tw = new float[2];
                     screenToWorld(e.getX(), e.getY(), tw);
                     locationTapListener.onLocationTap(tw[0], tw[1]);
-                    return true;
-                }
-                if (candidates.isEmpty() || candidateListener == null) return false;
-                for (int i = 0; i < labelRects.size() && i < candidates.size(); i++) {
-                    if (labelRects.get(i).contains(e.getX(), e.getY())) {
-                        candidateListener.onCandidate(candidates.get(i));
-                        return true;
-                    }
-                }
-                float[] tw2 = new float[2];
-                screenToWorld(e.getX(), e.getY(), tw2);
-                float wx = tw2[0];
-                float wy = tw2[1];
-                RailData.Wpt best = null;
-                float bestD = Float.MAX_VALUE;
-                for (RailData.Wpt w : candidates) {
-                    float d = (float) Math.hypot(w.x - wx, w.y - wy);
-                    if (d < bestD) { bestD = d; best = w; }
-                }
-                if (best != null && bestD / mpp < 60f) {
-                    candidateListener.onCandidate(best);
                     return true;
                 }
                 return false;
