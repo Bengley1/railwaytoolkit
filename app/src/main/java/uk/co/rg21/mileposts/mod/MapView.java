@@ -40,66 +40,6 @@ public class MapView extends View {
     private final android.graphics.Matrix tiltMatrix = new android.graphics.Matrix();
     private final android.graphics.Matrix tiltInverse = new android.graphics.Matrix();
     private boolean tiltActive;
-    /**
-     * Per-location label nudges, in <b>screen pixels</b>, keyed by {@link #wptKey} /
-     * {@link #featKey}. Pixels rather than grid metres because the nudge is added after
-     * projection: stored in metres it rotated with the map, so the same label sat in a
-     * different place in north-up than in heading-up.
-     */
-    private java.util.HashMap<String, float[]> labelOffsets = new java.util.HashMap<>();
-    private boolean draggingLabel;
-    private String labelDragKey;
-    private String labelDragName;
-    private float labelDragX, labelDragY;
-    /** Projected position of the label's default anchor, with no nudge applied. */
-    private float labelBaseX, labelBaseY;
-
-    /** Called when the user lets go of a repositioned label; dx/dy are in grid metres. */
-    public interface LabelDragListener {
-        void onLabelDragEnd(String key, float dx, float dy);
-    }
-
-    private LabelDragListener labelDragListener;
-
-    public void setLabelDragListener(LabelDragListener l) {
-        labelDragListener = l;
-    }
-
-    public void setLabelOffsets(java.util.HashMap<String, float[]> offsets) {
-        labelOffsets = offsets == null ? new java.util.HashMap<>() : offsets;
-        invalidate();
-    }
-
-    public static String wptKey(RailData.Wpt w) {
-        return "W|" + w.line + "|" + w.dist;
-    }
-
-    public static String featKey(RailFeatures.Feature f) {
-        return "F|" + Math.round(f.x) + "|" + Math.round(f.y);
-    }
-
-    /** Start dragging the label of one location; the node itself never moves. */
-    public void startLabelDrag(String key, String name, float nodeX, float nodeY) {
-        draggingLabel = true;
-        labelDragKey = key;
-        labelDragName = name;
-        // the label's default spot, in the same screen-offset terms drawLabel uses
-        float[] base = {getWidth() / 2f + (nodeX - centreX) / mpp,
-                getHeight() / 2f - (nodeY - centreY) / mpp};
-        screenPoint(base);
-        labelBaseX = base[0] + 18f;
-        labelBaseY = base[1] - 12f;
-        float[] off = labelOffsets.get(key);
-        labelDragX = labelBaseX + (off == null ? 0f : off[0]);
-        labelDragY = labelBaseY + (off == null ? 0f : off[1]);
-        invalidate();
-    }
-
-    public void stopLabelDrag() {
-        draggingLabel = false;
-        labelDragName = null;
-        invalidate();
-    }
     private long lastInteraction = 0L;
     private long movingSince = 0L;
     private float speedMps = 0f;
@@ -616,39 +556,9 @@ public class MapView extends View {
         c.restore();
     }
 
-    /**
-     * Draw a label at a fixed <b>screen</b> offset from its node, plus the user's nudge.
-     * Both the default offset and the nudge are applied after projection, so a label
-     * sits in exactly the same place relative to its marker in north-up and heading-up.
-     */
-    private void drawLabel(Canvas c, String name, float nodeX, float nodeY,
-                           float defDx, float defDy, Paint p, Paint halo, String key) {
-        float[] pos = {nodeX, nodeY};
-        screenPoint(pos);
-        pos[0] += defDx;
-        pos[1] += defDy;
-        float[] off = key == null ? null : labelOffsets.get(key);
-        if (off != null) {
-            pos[0] += off[0];
-            pos[1] += off[1];
-        }
-        drawTextScreen(c, name, pos[0], pos[1], p, halo);
-    }
-
-    /** Railway feature label, honouring a nudge the user has given it. */
-    private void drawFeatureLabel(Canvas c, RailFeatures.Feature ft, float fx, float fy) {
-        drawLabel(c, ft.name, fx, fy, 16f, -15f, pText, pTextHalo, featKey(ft));
-    }
-
-    /** Town or village label, honouring a nudge the user has given it. */
-    private void drawPlaceLabel(Canvas c, RailFeatures.Feature ft, float fx, float fy,
-                                float dx, float dy) {
-        drawLabel(c, ft.name, fx, fy, dx, dy, pPlace, pPlaceHalo, featKey(ft));
-    }
-
     @Override
     public boolean onTouchEvent(MotionEvent e) {
-        if (tiltActive && !draggingLabel) {
+        if (tiltActive) {
             // The map is drawn through a perspective transform, so a touch has to be
             // mapped back onto the flat map before hit-testing. MotionEvent.transform
             // ignores the perspective terms, so the point is mapped explicitly and the
@@ -667,30 +577,6 @@ public class MapView extends View {
     private boolean handleTouch(MotionEvent e) {
         if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
             lastInteraction = android.os.SystemClock.uptimeMillis();
-        }
-        if (draggingLabel) {
-            if (e.getActionMasked() == MotionEvent.ACTION_MOVE) {
-                labelDragX = e.getX();
-                labelDragY = e.getY();
-                invalidate();
-                return true;
-            }
-            if (e.getActionMasked() == MotionEvent.ACTION_UP
-                    || e.getActionMasked() == MotionEvent.ACTION_CANCEL) {
-                labelDragX = e.getX();
-                labelDragY = e.getY();
-                draggingLabel = false;
-                // the nudge is a screen offset from the label's default spot, so it
-                // means the same thing in north-up and heading-up
-                if (labelDragListener != null) {
-                    labelDragListener.onLabelDragEnd(labelDragKey,
-                            labelDragX - labelBaseX, labelDragY - labelBaseY);
-                }
-                labelDragName = null;
-                invalidate();
-                return true;
-            }
-            return true;
         }
         if (draggingRoute) {
             if (e.getActionMasked() == MotionEvent.ACTION_MOVE) {
@@ -906,14 +792,14 @@ public class MapView extends View {
                     canvas.drawCircle(fx, fy, 5f, pPlaceMark);
                     if (!ft.name.isEmpty() && (ft.added || townLabels < 16)) {
                         if (!ft.added) townLabels++;
-                        drawPlaceLabel(canvas, ft, fx, fy, 12f, -9f);
+                        drawTextUpright(canvas, ft.name, fx + 12f, fy - 9f, pPlace, pPlaceHalo);
                     }
                 } else {
                     if (mpp > 18f && !ft.added) continue;
                     canvas.drawCircle(fx, fy, 2.5f, pPlaceMark);
                     if (!ft.name.isEmpty() && (ft.added || villageLabels < 14)) {
                         if (!ft.added) villageLabels++;
-                        drawPlaceLabel(canvas, ft, fx, fy, 10f, -8f);
+                        drawTextUpright(canvas, ft.name, fx + 10f, fy - 8f, pPlace, pPlaceHalo);
                     }
                 }
             }
@@ -939,7 +825,9 @@ public class MapView extends View {
             // the same station can exist on more than one line: label it once
             boolean dup = !seenNames.add(wp.name);
             if ((wp.added || labels < 25) && !wp.name.isEmpty() && !dup && candidates.isEmpty()) {
-                drawLabel(canvas, wp.name, sx, sy, 18f, -12f, pText, pTextHalo, wptKey(wp));
+                float wox = labelOffsetX(18f) / mpp, woy = labelOffsetY(18f) / mpp;
+                drawTextUpright(canvas, wp.name,
+                        sx + 18f + wox, sy - 12f - woy, pText);
                 labels++;
             }
         }
@@ -987,7 +875,7 @@ public class MapView extends View {
                     // a crossing the user named should read as a name, not just a cross
                     if (!ft.name.isEmpty() && (ft.added || named < 26)) {
                         if (!ft.added) named++;
-                        drawFeatureLabel(canvas, ft, fx, fy);
+                        drawTextUpright(canvas, ft.name, fx + 16f, fy - 15f, pText);
                     }
                 } else if (ft.type == RailFeatures.TUNNEL) {
                     if (mpp > 25 && !ft.added) continue;
@@ -995,14 +883,14 @@ public class MapView extends View {
                     canvas.drawRect(fx - 7, fy - 8, fx + 7, fy + 8, pCross);
                     if (!ft.name.isEmpty() && (ft.added || named < 26)) {
                         if (!ft.added) named++;
-                        drawFeatureLabel(canvas, ft, fx, fy);
+                        drawTextUpright(canvas, ft.name, fx + 16f, fy - 15f, pText);
                     }
                 } else if (ft.type == RailFeatures.SIGNAL_BOX) {
                     if (mpp > 30 && !ft.added) continue;
                     canvas.drawRect(fx - 6, fy - 6, fx + 6, fy + 6, pCross);
                     if ((ft.added || mpp < 20) && !ft.name.isEmpty() && named < 26) {
                         named++;
-                        drawFeatureLabel(canvas, ft, fx, fy);
+                        drawTextUpright(canvas, ft.name, fx + 16f, fy - 15f, pText);
                     }
                 } else {
                     if (mpp > 70 && !ft.added) continue;
@@ -1015,7 +903,7 @@ public class MapView extends View {
                     canvas.drawPath(dia, pJunc);
                     if (!ft.name.isEmpty() && (ft.added || (mpp < 45 && named < 26))) {
                         if (!ft.added) named++;
-                        drawFeatureLabel(canvas, ft, fx, fy);
+                        drawTextUpright(canvas, ft.name, fx + 16f, fy - 15f, pText);
                     }
                 }
             }
@@ -1036,11 +924,6 @@ public class MapView extends View {
             canvas.drawCircle(sx, sy, 16f, pWpt);
         }
 
-        // the label being repositioned follows the finger, drawn last so it is never
-        // hidden behind anything, and in screen space so it stays upright
-        if (draggingLabel && labelDragName != null) {
-            drawTextScreen(canvas, labelDragName, labelDragX, labelDragY, pText, pTextHalo);
-        }
             if (headingUp) canvas.restore();
         // attribution is fixed to the screen, never rotated with the map
         canvas.drawText(satellite ? TileLayer.ATTRIBUTION
