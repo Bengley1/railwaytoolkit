@@ -165,7 +165,8 @@ public class MainActivity extends Activity implements LocationListener {
     /** Yellow train-length control: tap to start the rear-clears countdown. */
     private android.widget.TextView trainBtn;
     /** Remaining distance to the destination, above the speedo. */
-    private android.widget.TextView destBox;
+    private android.widget.LinearLayout destBox;
+    private TextView destText;
     /** Configured train length in metres; 0 until the user sets one. */
     private float trainLengthM;
     private boolean markRunning;
@@ -382,21 +383,35 @@ public class MainActivity extends Activity implements LocationListener {
         // Remaining distance, in a box matched to the speedo: same width, half the
         // height, sitting directly above it. Sized from the speedo once it is measured,
         // since its width depends on the numbers it happens to be showing.
-        destBox = new TextView(this);
-        destBox.setTextSize(14);
-        destBox.setTextColor(0xFFFFFFFF);
-        destBox.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        destBox.setGravity(Gravity.CENTER);
-        destBox.setSingleLine(true);
-        // chequered flag, so the box reads as "distance to go" at a glance
-        destBox.setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_flag_chequered, 0, 0, 0);
-        destBox.setCompoundDrawablePadding((int) (5 * dens));
+        // The flag gets its own weighted slot so it is centred in the space to the left
+        // of the figure, rather than hugging the edge of the box.
+        destBox = new android.widget.LinearLayout(this);
+        destBox.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+        destBox.setGravity(Gravity.CENTER_VERTICAL);
+        int destPadH = (int) (7 * dens);
+        destBox.setPadding(destPadH, 0, destPadH, 0);
         android.graphics.drawable.GradientDrawable destBg =
                 new android.graphics.drawable.GradientDrawable();
         destBg.setColor(0xE6101214);
         destBg.setCornerRadius(10 * dens);
         destBox.setBackground(destBg);
         destBox.setVisibility(View.GONE);
+
+        android.widget.ImageView destFlag = new android.widget.ImageView(this);
+        destFlag.setImageResource(R.drawable.ic_flag_chequered);
+        destFlag.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        android.widget.LinearLayout.LayoutParams flagLp =
+                new android.widget.LinearLayout.LayoutParams(0,
+                        android.widget.LinearLayout.LayoutParams.MATCH_PARENT, 1f);
+        destBox.addView(destFlag, flagLp);
+
+        destText = new TextView(this);
+        destText.setTextSize(14);
+        destText.setTextColor(0xFFFFFFFF);
+        destText.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        destText.setSingleLine(true);
+        destText.setGravity(Gravity.CENTER);
+        destBox.addView(destText, new android.widget.LinearLayout.LayoutParams(-2, -2));
         FrameLayout.LayoutParams destLp = new FrameLayout.LayoutParams(-2, -2,
                 Gravity.BOTTOM | Gravity.START);
         destLp.leftMargin = sp * 2;
@@ -3763,7 +3778,7 @@ public class MainActivity extends Activity implements LocationListener {
         // remaining distance, in its own small box above the speedo
         if (destBox != null) {
             String dl = mapMode ? destinationLine() : null;
-            destBox.setText(dl == null ? "" : dl);
+            destText.setText(dl == null ? "" : dl);
             destBox.setVisibility(dl == null ? View.GONE : View.VISIBLE);
         }
         // The navigation instruction is the one line that must never be pushed down, so
