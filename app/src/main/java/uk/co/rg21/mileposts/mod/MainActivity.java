@@ -1250,6 +1250,15 @@ public class MainActivity extends Activity implements LocationListener {
 
     private void refreshAfterEdit() {
         stationCells = null;
+        // Everything below holds direct references to Wpt objects resolved from the old
+        // waypoint set. Without clearing them, a location the user has just deleted keeps
+        // being announced: the route's resolved stop list, the held pick, and the station
+        // we thought we were standing at.
+        routeStopsCache = null;
+        stickyPick = null;
+        stickyAlong = 0f;
+        lastPickName = null;
+        atStationWpt = null;
         RouteHolder.data = data;
         if (mapView != null) {
             mapView.setData(data);
@@ -1305,6 +1314,13 @@ public class MainActivity extends Activity implements LocationListener {
                             + "\t" + f.name);
                     saveLocEdits(edits);
                     applyFeatureEdits();
+                    // a feature can be a route destination too ("Navigate here" wraps
+                    // one as a waypoint), so the route has to let go of it as well
+                    RailData.Wpt gone = new RailData.Wpt();
+                    gone.name = f.name;
+                    gone.x = f.x;
+                    gone.y = f.y;
+                    dropDeletedFromRoute(gone);
                     if (mapView != null) mapView.invalidate();
                 })
                 .setNegativeButton("Cancel", null)
@@ -1387,6 +1403,7 @@ public class MainActivity extends Activity implements LocationListener {
                     edits.add("DEL\t" + w.line + "\t" + w.dist);
                     saveLocEdits(edits);
                     applyLocationEdits();
+                    dropDeletedFromRoute(w);
                     refreshAfterEdit();
                 })
                 .setNegativeButton("Cancel", null)
@@ -2833,6 +2850,40 @@ public class MainActivity extends Activity implements LocationListener {
                 "Simulating route at " + Math.round(simMph) + " mph",
                 android.widget.Toast.LENGTH_SHORT).show();
         simHandler.post(simTick);
+    }
+
+    /**
+     * A route built to a location that has just been deleted must not survive it: the
+     * destination name would keep appearing in the title and the guidance would keep
+     * pointing at a place that is no longer on the map. A deleted via is simply dropped
+     * and the route rebuilt through the rest.
+     */
+    private void dropDeletedFromRoute(RailData.Wpt gone) {
+        if (gone == null) return;
+        boolean wasDest = sameSpot(RouteHolder.destination, gone);
+        boolean viaGone = false;
+        for (int i = RouteHolder.vias.size() - 1; i >= 0; i--) {
+            if (sameSpot(RouteHolder.vias.get(i), gone)) {
+                RouteHolder.vias.remove(i);
+                viaGone = true;
+            }
+        }
+        if (wasDest) {
+            clearRouteNow();
+        } else if (viaGone && RouteHolder.destination != null) {
+            RouteHolder.snapshot();
+            buildRoute();
+        }
+    }
+
+    /** Same place on the railway: identical chainage on the same line. */
+    private boolean sameSpot(RailData.Wpt a, RailData.Wpt b) {
+        if (a == null || b == null) return false;
+        if (a == b) return true;
+        if (Math.hypot(a.x - b.x, a.y - b.y) > 15f) return false;
+        String an = a.name == null ? "" : a.name;
+        String bn = b.name == null ? "" : b.name;
+        return an.equalsIgnoreCase(bn);
     }
 
     /** Drop the live route and reset anything that showed it. */
