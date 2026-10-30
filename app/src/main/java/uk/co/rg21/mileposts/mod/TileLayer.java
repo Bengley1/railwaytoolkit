@@ -1,0 +1,241 @@
+package uk.co.rg21.mileposts.mod;
+
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Matrix;
+import android.graphics.Paint;
+import android.graphics.RectF;
+import android.util.LruCache;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.HashSet;
+import java.util.Locale;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * Satellite imagery background. Tiles come from Esri World Imagery over Web
+ * Mercator; they are cached in memory and on disk so panning is cheap.
+ */
+public final class TileLayer {
+
+    private static final String URL_FMT =
+            "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery"
+                    + "/MapServer/tile/%d/%d/%d";
+    public static final String ATTRIBUTION = "Imagery \u00a9 Esri, Maxar, Earthstar Geographics";
+
+    private final LruCache<String, Bitmap> cache = new LruCache<String, Bitmap>(1024) {
+        @Override
+        protected int sizeOf(String key, Bitmap value) {
+            return 1;
+        }
+    };
+    private final Set<String> pending = new HashSet<String>();
+    private final ExecutorService pool = Executors.newFixedThreadPool(4);
+    private final File dir;
+    private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
+    private volatile Runnable onLoaded;
+    private int lastZ = -1;
+    private int lastDrawCount = 0;
+
+    public TileLayer(File cacheDir) {
+        dir = new File(cacheDir, "tiles");
+        if (!dir.exists()) dir.mkdirs();
+    }
+
+    public void setOnLoaded(Runnable r) {
+        onLoaded = r;
+    }
+
+    public void draw(Canvas canvas, String projection, float centreX, float centreY,
+                     float mpp, int w, int h, float anchorY) {
+        if (mpp <= 0) return;
+
+        // heading-up translates the canvas, so the world point at the centre of the
+        // screen is anchorY*mpp north of centreY
+        float fetchY = centreY + anchorY * mpp;
+        float radius = (float) (0.5 * Math.hypot(w, h)) * 1.4f;
+
+        double[] nw = toLatLon(projection, centreX - radius * mpp, fetchY + radius * mpp);
+        double[] se = toLatLon(projection, centreX + radius * mpp, fetchY - radius * mpp);
+        if (nw == null || se == null) return;
+
+        double lat = (nw[0] + se[0]) / 2;
+        double groundRes = 156543.03392 * Math.cos(Math.toRadians(lat));
+        int z = (int) Math.round(Math.log(groundRes / mpp) / Math.log(2));
+        z = Math.max(3, Math.min(19, z));
+
+        int x0 = lon2tile(Math.min(nw[1], se[1]), z);
+        int x1 = lon2tile(Math.max(nw[1], se[1]), z);
+        int y0 = lat2tile(Math.max(nw[0], se[0]), z);
+        int y1 = lat2tile(Math.min(nw[0], se[0]), z);
+        int maxTile = (1 << z) - 1;
+        x0 = Math.max(0, x0 - 1);
+        y0 = Math.max(0, y0 - 1);
+        x1 = Math.min(maxTile, x1 + 1);
+        y1 = Math.min(maxTile, y1 + 1);
+
+        int drawn = 0;
+        int requested = 0;
+        // generous margin: in heading-up the canvas is rotated and translated, so a
+        // tile can appear on screen from well outside its un-rotated position
+        float margin = Math.max(w, h) * 1.5f;
+
+        for (int tx = x0; tx <= x1; tx++) {
+            for (int ty = y0; ty <= y1; ty++) {
+                // all four corners: the grid projection skews a tile slightly, and
+                // drawing it as an axis-aligned rectangle made neighbouring tiles
+                // disagree by a few pixels (visible as kinks in straight roads)
+                double[] tl = tileToLatLon(tx, ty, z);
+                double[] tr = tileToLatLon(tx + 1, ty, z);
+                double[] br = tileToLatLon(tx + 1, ty + 1, z);
+                double[] bl = tileToLatLon(tx, ty + 1, z);
+                float[] p0 = toScreen(projection, tl[1], tl[0], centreX, centreY, mpp, w, h);
+                float[] p1 = toScreen(projection, tr[1], tr[0], centreX, centreY, mpp, w, h);
+                float[] p2 = toScreen(projection, br[1], br[0], centreX, centreY, mpp, w, h);
+                float[] p3 = toScreen(projection, bl[1], bl[0], centreX, centreY, mpp, w, h);
+                if (p0 == null || p1 == null || p2 == null || p3 == null) continue;
+
+                float left = Math.min(Math.min(p0[0], p1[0]), Math.min(p2[0], p3[0]));
+                float right = Math.max(Math.max(p0[0], p1[0]), Math.max(p2[0], p3[0]));
+                float top = Math.min(Math.min(p0[1], p1[1]), Math.min(p2[1], p3[1]));
+                float bottom = Math.max(Math.max(p0[1], p1[1]), Math.max(p2[1], p3[1]));
+
+                // skip anything that cannot appear on screen: a zoomed-out view used to
+                // queue hundreds of tiles across many zoom levels
+                if (right < -margin || left > w + margin
+                        || bottom < -margin || top > h + margin) {
+                    continue;
+                }
+
+                Bitmap bmp = cache.get(key(z, tx, ty));
+                if (bmp == null) {
+                    if (requested < 220) {
+                        request(z, tx, ty);
+                        requested++;
+                    }
+                    continue;
+                }
+                float[] src = {0f, 0f, bmp.getWidth(), 0f, bmp.getWidth(), bmp.getHeight(),
+                        0f, bmp.getHeight()};
+                float[] dst = {p0[0], p0[1], p1[0], p1[1], p2[0], p2[1], p3[0], p3[1]};
+                Matrix m = new Matrix();
+                m.setPolyToPoly(src, 0, dst, 0, 4);
+                canvas.drawBitmap(bmp, m, paint);
+                drawn++;
+            }
+        }
+
+        if (z != lastZ || Math.abs(drawn - lastDrawCount) > 6) {
+            android.util.Log.d("Tiles", "z=" + z + " drawn=" + drawn + " requested=" + requested);
+            lastZ = z;
+            lastDrawCount = drawn;
+        }
+    }
+
+    private static String key(int z, int x, int y) {
+        return z + "/" + x + "/" + y;
+    }
+
+    private void request(final int z, final int tx, final int ty) {
+        final String k = key(z, tx, ty);
+        synchronized (pending) {
+            if (pending.contains(k)) return;
+            pending.add(k);
+        }
+        pool.execute(new Runnable() {
+            @Override
+            public void run() {
+                Bitmap bmp = null;
+                File f = new File(dir, k.replace('/', '_') + ".png");
+                if (f.exists()) {
+                    bmp = BitmapFactory.decodeFile(f.getAbsolutePath());
+                }
+                if (bmp == null) {
+                    try {
+                        HttpURLConnection c = (HttpURLConnection) new URL(
+                                String.format(Locale.US, URL_FMT, z, ty, tx)).openConnection();
+                        c.setConnectTimeout(10000);
+                        c.setReadTimeout(15000);
+                        c.setRequestProperty("User-Agent", "MilepostsMod/0.1");
+                        InputStream in = c.getInputStream();
+                        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                        byte[] buf = new byte[8192];
+                        int n;
+                        while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+                        in.close();
+                        byte[] data = bos.toByteArray();
+                        bmp = BitmapFactory.decodeByteArray(data, 0, data.length);
+                        if (bmp != null) {
+                            try {
+                                FileOutputStream out = new FileOutputStream(f);
+                                out.write(data);
+                                out.close();
+                            } catch (Exception ignored) {
+                            }
+                        }
+                    } catch (Exception e) {
+                        android.util.Log.d("Tiles", "fetch failed " + k + " " + e);
+                    }
+                }
+                synchronized (pending) {
+                    pending.remove(k);
+                }
+                if (bmp != null) {
+                    cache.put(k, bmp);
+                    Runnable r = onLoaded;
+                    if (r != null) r.run();
+                }
+            }
+        });
+    }
+
+    // --- Web Mercator helpers -------------------------------------------------
+    private static int lon2tile(double lon, int z) {
+        return (int) Math.floor((lon + 180.0) / 360.0 * (1 << z));
+    }
+
+    private static int lat2tile(double lat, int z) {
+        double r = Math.toRadians(lat);
+        return (int) Math.floor((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * (1 << z));
+    }
+
+    private static double[] tileToLatLon(int x, int y, int z) {
+        double n = (double) (1 << z);
+        double lon = x / n * 360.0 - 180.0;
+        double lat = Math.toDegrees(Math.atan(Math.sinh(Math.PI * (1 - 2 * y / n))));
+        return new double[]{lat, lon};
+    }
+
+    private static float[] toScreen(String projection, double lon, double lat,
+                                    float centreX, float centreY, float mpp,
+                                    int w, int h) {
+        double[] g = Projection.toGrid(projection, lon, lat);
+        if (g == null) return null;
+        // grid +Y is north and screen Y grows downward
+        return new float[]{(float) ((g[0] - centreX) / mpp + w / 2f),
+                (float) (h / 2f - (g[1] - centreY) / mpp)};
+    }
+
+    /** Numeric inverse of the grid projection, good to a few centimetres. */
+    private static double[] toLatLon(String projection, float x, float y) {
+        double lat = 52.5, lon = -1.8;
+        for (int i = 0; i < 40; i++) {
+            double[] g = Projection.toGrid(projection, lon, lat);
+            if (g == null) return null;
+            double dx = x - g[0];
+            double dy = y - g[1];
+            if (Math.abs(dx) < 0.2 && Math.abs(dy) < 0.2) break;
+            lat += dy / 111320.0;
+            lon += dx / (111320.0 * Math.cos(Math.toRadians(lat)));
+        }
+        return new double[]{lat, lon};
+    }
+}

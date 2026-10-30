@@ -1,0 +1,2950 @@
+package uk.co.rg21.mileposts.mod;
+
+import android.Manifest;
+import android.app.Activity;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.location.Location;
+import android.location.LocationListener;
+import android.location.LocationManager;
+import android.os.Bundle;
+import android.view.Gravity;
+import android.view.Menu;
+import android.view.MenuItem;
+import android.view.View;
+import android.view.WindowManager;
+import android.widget.FrameLayout;
+import android.widget.TextView;
+
+public class MainActivity extends Activity implements LocationListener {
+
+    static final String PREFS = "mileposts";
+    private static final int CONFIDENT_CM = 300;
+    /** Line speeds are parked: the derived data was not reliable enough to show. */
+    private static final boolean SPEEDS_ENABLED = false;
+    private static final int REQ_LOC = 7;
+
+    private RailData data;
+    private RailFeatures features;
+    private LineSpeeds speeds;
+    private MaxSpeeds maxSpeeds;
+    private boolean lastIncreasing = true;
+    private float lineSpeed2 = -1f;
+    private int selectedTrack = -1;
+    private android.widget.LinearLayout linePrompt;
+    private android.widget.TextView promptSlow;
+    private android.widget.TextView promptFast;
+    private int lineChoice = 0;          // 0 unknown, 1 slow, 2 fast
+    private float choiceX = 0f, choiceY = 0f;
+    private final android.os.Handler simHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private boolean simRunning;
+    private float simDist;
+    private float simMph = 100f;
+    private float pendingSimMph = -1f;
+    private boolean simStraight;
+    private float simAx, simAy, simBx, simBy, simStraightLen, simStraightDist;
+    private String simLineName;
+    private float simChainFrom, simChainTo, simChainNow;
+    private float[] simPX, simPY, simPCum;
+    private float simAlong, simAlongEnd;
+    private long lastSimMs;
+    /** True when the live route was plotted by the simulator, so stopping it clears it. */
+    private boolean simOwnedRoute;
+    private long lastLocateMs, lastHeaderMs;
+    private float lastLocateX, lastLocateY;
+    private float lastHeaderX = Float.NaN, lastHeaderY = Float.NaN;
+    private float travelBearing = Float.NaN;
+    private float lastDist = Float.NaN;
+    private float smoothBearing = Float.NaN;
+    private float lastPosX = Float.NaN, lastPosY = Float.NaN;
+
+    /** Live speed in m/s (GPS or simulated) and the posted line speed when known. */
+    private float speedMps;
+    private float lineSpeedMph = -1f;
+    private android.widget.LinearLayout speedOverlay;
+    private android.widget.TextView speedValue;
+    private android.widget.TextView speedUnit;
+    private android.widget.TextView speedLimit;
+    private android.widget.TextView speedLimit2;
+    private android.widget.ImageView followChip;
+    private android.widget.TextView offsetText;
+    private final android.os.Handler followHandler =
+            new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable followTick = new Runnable() {
+        @Override
+        public void run() {
+            if (followChip != null && mapView != null) {
+                followChip.setVisibility(mapView.isFollowing() ? View.GONE : View.VISIBLE);
+            }
+            followHandler.postDelayed(this, 400);
+        }
+    };
+    private Locator.Pos pos;
+    private LineView lineView;
+    private MapView mapView;
+    private TextView header;
+    private SharedPreferences prefs;
+    private String dataset;
+    private Location lastFix;
+    private boolean mapMode;
+    private LocationManager lm;
+    private android.widget.LinearLayout searchBar;
+    private android.widget.EditText searchBox;
+    private android.widget.TextView searchStatus;
+    private android.widget.ListView searchList;
+    private final java.util.ArrayList<RailData.Wpt> searchHits = new java.util.ArrayList<>();
+    private int searchMode = 0;   // 0 = destination, 1 = via
+
+    @Override
+    protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+
+        dataset = prefs.getString("dataset", "linedata_gb.txt");
+        mapMode = prefs.getBoolean("mapMode", false);
+
+        FrameLayout root = new FrameLayout(this);
+        lineView = new LineView(this);
+        mapView = new MapView(this);
+        mapView.setSatellite(prefs.getBoolean("satellite", true));  // satelliteRestored
+        root.addView(lineView, new FrameLayout.LayoutParams(-1, -1));
+        root.addView(mapView, new FrameLayout.LayoutParams(-1, -1));
+        mapView.setHeadingUp(prefs.getBoolean("headingUp", false));
+        mapView.setLocationTapListener((tx, ty) -> showLocationSheet(tx, ty));
+
+        header = new TextView(this);
+        header.setTextSize(15f);
+        header.setPadding(28, 20, 28, 20);
+        header.setBackgroundColor(0xCC000000);
+        header.setTextColor(0xFFFFFFFF);
+
+        // targetSdk 35 enforces edge-to-edge: keep content clear of the system bars.
+        // The theme supplies a real ActionBar, and the decor already lays content below
+        // it, so adding its height here left an empty grey strip under the title bar.
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            android.graphics.Insets bars = insets.getInsets(
+                    android.view.WindowInsets.Type.systemBars() | android.view.WindowInsets.Type.displayCutout());
+            v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+            return insets;
+        });
+        root.addView(header, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
+        // the info bar wraps to several lines, so measure it once it is laid out
+        header.addOnLayoutChangeListener((hv, hl, ht, hr, hb, hol, hot, hor, hob) -> {
+            lineView.setTopInset((hb - ht) + 14);
+            if (followChip != null && followChip.getLayoutParams()
+                    instanceof FrameLayout.LayoutParams) {
+                FrameLayout.LayoutParams flp =
+                        (FrameLayout.LayoutParams) followChip.getLayoutParams();
+                flp.topMargin = (hb - ht) + (int) (10 * getResources().getDisplayMetrics().density);
+                followChip.setLayoutParams(flp);
+            }
+        });
+        header.post(() -> lineView.setTopInset(header.getHeight() + 14));
+
+        searchBar = new android.widget.LinearLayout(this);
+        searchBar.setOrientation(android.widget.LinearLayout.VERTICAL);
+        searchBar.setBackgroundColor(0xF0181A1C);
+        searchBar.setPadding(20, 10, 20, 10);
+        searchBar.setVisibility(View.GONE);
+
+        android.widget.LinearLayout searchRow = new android.widget.LinearLayout(this);
+        searchRow.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+
+        searchBox = new android.widget.EditText(this);
+        searchBox.setSingleLine(true);
+        searchBox.setHint("Search stations or junctions");
+        searchBox.setTextColor(0xFFFFFFFF);
+        searchBox.setHintTextColor(0xFF9AA0A6);
+        searchRow.addView(searchBox, new android.widget.LinearLayout.LayoutParams(0, -2, 1f));
+
+        android.widget.Button cancelSearch = new android.widget.Button(this);
+        cancelSearch.setText("Cancel");
+        cancelSearch.setOnClickListener(v -> hideSearch());
+        searchRow.addView(cancelSearch);
+        searchBar.addView(searchRow);
+
+        searchStatus = new android.widget.TextView(this);
+        searchStatus.setTextSize(13f);
+        searchStatus.setTextColor(0xFF9AA0A6);
+        searchStatus.setPadding(4, 4, 4, 0);
+        searchBar.addView(searchStatus);
+
+        searchList = new android.widget.ListView(this);
+        searchList.setVisibility(View.GONE);
+        searchBar.addView(searchList, new android.widget.LinearLayout.LayoutParams(-1, 0));
+        searchList.setOnItemClickListener((parent, view, position, id) -> pickFromList(position));
+
+        root.addView(searchBar, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
+
+        // speed / limit badge, bottom-left, always visible while moving
+        int sp = (int) (10 * getResources().getDisplayMetrics().density);
+        speedOverlay = new android.widget.LinearLayout(this);
+        speedOverlay.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+        speedOverlay.setGravity(Gravity.CENTER_VERTICAL);
+        speedOverlay.setPadding(sp + 6, sp - 2, sp + 8, sp - 2);
+        android.graphics.drawable.GradientDrawable badge =
+                new android.graphics.drawable.GradientDrawable();
+        badge.setColor(0xE6101214);
+        badge.setCornerRadius(14 * getResources().getDisplayMetrics().density);
+        speedOverlay.setBackground(badge);
+        speedOverlay.setVisibility(View.GONE);
+
+        float dens = getResources().getDisplayMetrics().density;
+        speedLimit = new TextView(this);
+        speedLimit.setTextSize(19);
+        speedLimit.setTextColor(0xFF000000);
+        speedLimit.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        speedLimit.setGravity(Gravity.CENTER);
+        android.graphics.drawable.GradientDrawable ring =
+                new android.graphics.drawable.GradientDrawable();
+        ring.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        ring.setColor(0xFFFFFFFF);
+        ring.setStroke((int) (3 * dens), 0xFFD32F2F);
+        speedLimit.setBackground(ring);
+        int disc = (int) (46 * dens);
+        android.widget.LinearLayout.LayoutParams discLp =
+                new android.widget.LinearLayout.LayoutParams(disc, disc);
+        discLp.rightMargin = (int) (12 * dens);
+        speedLimit.setLayoutParams(discLp);
+        speedLimit.setVisibility(View.GONE);
+        speedOverlay.addView(speedLimit);
+
+        // second disc, shown only when we cannot tell the two lines apart
+        speedLimit2 = new TextView(this);
+        speedLimit2.setTextSize(19);
+        speedLimit2.setTextColor(0xFF000000);
+        speedLimit2.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        speedLimit2.setGravity(Gravity.CENTER);
+        android.graphics.drawable.GradientDrawable ring2 =
+                new android.graphics.drawable.GradientDrawable();
+        ring2.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        ring2.setColor(0xFFFFFFFF);
+        ring2.setStroke((int) (3 * dens), 0xFFD32F2F);
+        speedLimit2.setBackground(ring2);
+        android.widget.LinearLayout.LayoutParams disc2Lp =
+                new android.widget.LinearLayout.LayoutParams(disc, disc);
+        disc2Lp.rightMargin = (int) (6 * dens);
+        speedLimit2.setLayoutParams(disc2Lp);
+        speedLimit2.setVisibility(View.GONE);
+        speedOverlay.addView(speedLimit2, 0);
+
+        speedValue = new TextView(this);
+        speedValue.setTextSize(34);
+        speedValue.setTextColor(0xFFFFFFFF);
+        speedValue.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        speedOverlay.addView(speedValue);
+
+        speedUnit = new TextView(this);
+        speedUnit.setText(" mph");
+        speedUnit.setTextSize(14);
+        speedUnit.setTextColor(0xFFB9BEC3);
+        speedUnit.setPadding(0, sp + 6, 0, 0);
+        speedOverlay.addView(speedUnit);
+
+        FrameLayout.LayoutParams speedLp = new FrameLayout.LayoutParams(-2, -2,
+                Gravity.BOTTOM | Gravity.START);
+        speedLp.leftMargin = sp * 2;
+        speedLp.bottomMargin = sp * 3;
+        root.addView(speedOverlay, speedLp);
+
+        // icon shown only when the map has been panned away from the train
+        followChip = new android.widget.ImageView(this);
+        followChip.setImageResource(R.drawable.ic_follow_off);
+        followChip.setContentDescription(getString(R.string.app_name));
+        followChip.setScaleType(android.widget.ImageView.ScaleType.CENTER_INSIDE);
+        int chipSize = (int) (44 * getResources().getDisplayMetrics().density);
+        followChip.setPadding(chipSize / 5, chipSize / 5, chipSize / 5, chipSize / 5);
+        android.graphics.drawable.GradientDrawable iconBg = new android.graphics.drawable.GradientDrawable();
+        iconBg.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        iconBg.setColor(0xE0202327);
+        iconBg.setStroke((int) Math.max(1, getResources().getDisplayMetrics().density), 0x66FFFFFF);
+        followChip.setBackground(iconBg);
+        followChip.setVisibility(View.GONE);
+        followHandler.postDelayed(followTick, 400);
+        followChip.setOnClickListener(v -> {
+            if (mapView != null) {
+                mapView.setAutoTrack(true);
+                if (pos != null) mapView.centreOn(pos.x, pos.y, mapView.getMetresPerPixel());
+            }
+            followChip.setVisibility(View.GONE);
+        });
+        FrameLayout.LayoutParams chipLp = new FrameLayout.LayoutParams(chipSize, chipSize,
+                Gravity.TOP | Gravity.END);
+        chipLp.topMargin = sp * 2;
+        chipLp.rightMargin = sp * 2;
+        root.addView(followChip, chipLp);
+
+        // offset readout lives at the bottom right, out of the info bar
+        offsetText = new android.widget.TextView(this);
+        offsetText.setTextSize(12f);
+        offsetText.setTextColor(0xFFB9BEC3);
+        offsetText.setGravity(Gravity.END);
+        offsetText.setVisibility(View.GONE);
+        FrameLayout.LayoutParams offLp = new FrameLayout.LayoutParams(-2, -2,
+                Gravity.BOTTOM | Gravity.END);
+        offLp.rightMargin = sp * 3;
+        offLp.bottomMargin = sp * 3;
+        root.addView(offsetText, offLp);
+
+        // "which line?" prompt: a slim bar that asks the driver instead of guessing
+        linePrompt = new android.widget.LinearLayout(this);
+        linePrompt.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+        linePrompt.setGravity(Gravity.CENTER_VERTICAL);
+        int pp = sp + 2;
+        linePrompt.setPadding(pp + 10, pp, pp + 10, pp);
+        android.graphics.drawable.GradientDrawable promptBg =
+                new android.graphics.drawable.GradientDrawable();
+        promptBg.setColor(0xF0202327);
+        promptBg.setCornerRadius(sp * 2.5f);
+        promptBg.setStroke((int) Math.max(1, dens), 0x66FFFFFF);
+        linePrompt.setBackground(promptBg);
+
+        android.widget.TextView promptLabel = new android.widget.TextView(this);
+        promptLabel.setText("Which line?");
+        promptLabel.setTextSize(14);
+        promptLabel.setTextColor(0xFFEDEDED);
+        promptLabel.setPadding(0, 0, sp * 2, 0);
+        linePrompt.addView(promptLabel);
+
+        promptSlow = new android.widget.TextView(this);
+        promptSlow.setTextSize(15);
+        promptSlow.setTextColor(0xFFFFFFFF);
+        promptSlow.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        promptSlow.setPadding(sp * 2, pp, sp * 2, pp);
+        promptSlow.setOnClickListener(v -> chooseLine(1));
+        linePrompt.addView(promptSlow);
+
+        promptFast = new android.widget.TextView(this);
+        promptFast.setTextSize(15);
+        promptFast.setTextColor(0xFFFFFFFF);
+        promptFast.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        promptFast.setPadding(sp * 2, pp, sp * 2, pp);
+        promptFast.setOnClickListener(v -> chooseLine(2));
+        linePrompt.addView(promptFast);
+
+        linePrompt.setVisibility(View.GONE);
+        FrameLayout.LayoutParams promptLp = new FrameLayout.LayoutParams(-2, -2,
+                Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        promptLp.topMargin = sp * 10;
+        root.addView(linePrompt, promptLp);
+
+
+        searchBox.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void afterTextChanged(android.text.Editable e) { applySearch(e.toString()); }
+        });
+
+        mapView.setCandidateListener(w -> {
+            hideSearch();
+            onLocationChosen(w);
+        });
+
+        mapView.setLongPressListener((wx, wy) -> onMapLongPress(wx, wy));
+        mapView.setRouteDragListener(new MapView.RouteDragListener() {
+            @Override
+            public void onRouteDragStart() {
+                android.widget.Toast.makeText(MainActivity.this,
+                        "Drag the route where you want it to go",
+                        android.widget.Toast.LENGTH_SHORT).show();
+            }
+
+            @Override
+            public void onRouteDragEnd(float sx, float sy, float ex, float ey) {
+                onRouteDragged(sx, sy, ex, ey);
+            }
+        });
+
+        mapView.setCandidateListener(w -> {
+            hideSearch();
+            onLocationChosen(w);
+        });
+
+        mapView.setLongPressListener((wx, wy) -> onMapLongPress(wx, wy));
+        mapView.setRouteDragListener(new MapView.RouteDragListener() {
+            @Override
+            public void onRouteDragStart() {
+                android.widget.Toast.makeText(MainActivity.this,
+                        "Drag the route where you want it to go",
+                        android.widget.Toast.LENGTH_SHORT).show();
+            }
+
+            @Override
+            public void onRouteDragEnd(float sx, float sy, float ex, float ey) {
+                onRouteDragged(sx, sy, ex, ey);
+            }
+        });
+
+        setContentView(root);
+        root.requestApplyInsets();
+        applyOptions();
+        loadData();
+    }
+
+    private int actionBarHeight() {
+        android.util.TypedValue tv = new android.util.TypedValue();
+        if (getTheme().resolveAttribute(android.R.attr.actionBarSize, tv, true)) {
+            return getResources().getDimensionPixelSize(tv.resourceId);
+        }
+        return (int) (56 * getResources().getDisplayMetrics().density);
+    }
+
+    private void applyOptions() {
+        boolean markers = prefs.getBoolean("markers", true);
+        boolean wptDist = prefs.getBoolean("wptdist", true);
+        String filter = prefs.getString("filter", "");
+        lineView.setOptions(markers, wptDist, filter);
+        mapView.setFilter(filter);
+        lineView.setVisibility(mapMode ? View.GONE : View.VISIBLE);
+        mapView.setVisibility(mapMode ? View.VISIBLE : View.GONE);
+    }
+
+    // --------------------------------------------------------------- search
+
+    private void showSearch() {
+        if (!mapMode) {
+            mapMode = true;
+            prefs.edit().putBoolean("mapMode", true).apply();
+            invalidateOptionsMenu();
+            applyOptions();
+        }
+        searchBar.setVisibility(View.VISIBLE);
+        searchBox.setText("");
+        searchBox.requestFocus();
+        android.view.inputmethod.InputMethodManager imm =
+                (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (imm != null) imm.showSoftInput(searchBox, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+        header.setVisibility(View.GONE);
+        searchStatus.setText("Type a station name");
+        mapView.clearCandidates();
+    }
+
+    private void hideSearch() {
+        searchBar.setVisibility(View.GONE);
+        mapView.clearCandidates();
+        android.view.inputmethod.InputMethodManager imm =
+                (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (imm != null && searchBox != null) imm.hideSoftInputFromWindow(searchBox.getWindowToken(), 0);
+        header.setVisibility(View.VISIBLE);
+        updateHeader();
+    }
+
+    /** Filter in the background and drop the hits onto the map as pins. */
+    private void applySearch(String raw) {
+        String q = raw == null ? "" : raw.trim().toLowerCase();
+        java.util.ArrayList<RailData.Wpt> hits = new java.util.ArrayList<>();
+        if (data != null && !q.isEmpty()) {
+            java.util.ArrayList<RailData.Wpt> found = new java.util.ArrayList<>();
+            for (RailData.Wpt w : data.wpts) {
+                // every named waypoint is navigable, whatever group it came from
+                if (w.name.toLowerCase().contains(q)) found.add(w);
+            }
+            // OSM junctions and signal boxes are navigable too: wrap them as waypoints
+            // so they can be a start, destination or via just like a station
+            if (features != null && features.loaded) {
+                for (RailFeatures.Feature ft : features.items) {
+                    if (ft.name.isEmpty()) continue;
+                    if (ft.type != RailFeatures.JUNCTION && ft.type != RailFeatures.SIGNAL_BOX) continue;
+                    if (!ft.name.toLowerCase().contains(q)) continue;
+                    RailData.Wpt fw = new RailData.Wpt();
+                    fw.name = ft.name;
+                    fw.x = ft.x;
+                    fw.y = ft.y;
+                    fw.group = "G02";
+                    Locator.Pos lp = Locator.locateXY(data, ft.x, ft.y);
+                    fw.line = lp.valid ? lp.line : "";
+                    fw.dist = lp.valid ? lp.dist : 0f;
+                    found.add(fw);
+                }
+            }
+            float cx = 0f, cy = 0f;
+            boolean have = false;
+            if (RouteHolder.hasPos) {
+                double[] xy = Projection.toGrid(data.projection, RouteHolder.lastLon, RouteHolder.lastLat);
+                if (xy != null) {
+                    cx = (float) xy[0];
+                    cy = (float) xy[1];
+                    have = true;
+                }
+            }
+            final float fcx = cx, fcy = cy;
+            final boolean fhave = have;
+            found.sort((a1, b1) -> Double.compare(
+                    matchScore(a1, q, fcx, fcy, fhave), matchScore(b1, q, fcx, fcy, fhave)));
+            // Keep the cluster around the best match: a stray far-away name duplicate
+            // (London Liverpool Street for a search of "Liverpool") must not frame the country.
+            if (!found.isEmpty()) {
+                RailData.Wpt best = found.get(0);
+                for (RailData.Wpt w : found) {
+                    if (hits.size() >= 10) break;
+                    if (Math.hypot(w.x - best.x, w.y - best.y) < 25000f) hits.add(w);
+                }
+            }
+        }
+        searchHits.clear();
+        searchHits.addAll(hits);
+        if (q.isEmpty()) {
+            showList(false);
+            searchStatus.setText("Type a station name");
+            return;
+        }
+        if (hits.isEmpty()) {
+            showList(false);
+            searchStatus.setText("No matches for \"" + raw.trim() + "\"");
+            return;
+        }
+
+        java.util.ArrayList<java.util.Map<String, String>> rows = new java.util.ArrayList<>();
+        for (RailData.Wpt w : hits) {
+            java.util.HashMap<String, String> row = new java.util.HashMap<>();
+            row.put("name", w.name);
+            row.put("detail", w.line + "   " + Fmt.dist(w.dist, data == null ? 0 : data.unitFor(w.line), false));
+            rows.add(row);
+        }
+        android.widget.SimpleAdapter adapter = new android.widget.SimpleAdapter(this, rows,
+                android.R.layout.simple_list_item_2,
+                new String[]{"name", "detail"},
+                new int[]{android.R.id.text1, android.R.id.text2});
+        searchList.setAdapter(adapter);
+        showList(true);
+        searchStatus.setText(hits.size() + (hits.size() == 1 ? " match" : " matches")
+                + (searchMode == 1 ? " - pick the via point" : " - pick one, then tap the pin"));
+    }
+
+    /** Station code (CRS) carried in the name, e.g. "Liverpool Lime Street [LIV]" -> LIV. */
+    private static String crsOf(RailData.Wpt w) {
+        int a = w.name.lastIndexOf('['), b = w.name.lastIndexOf(']');
+        return (a >= 0 && b > a) ? w.name.substring(a + 1, b).trim() : "";
+    }
+
+    /**
+     * Ranking: an exact three-letter station code wins outright, then a code prefix,
+     * then a name prefix, then loose matches - ties broken by distance from the user.
+     */
+    private static double matchScore(RailData.Wpt w, String q, float cx, float cy, boolean have) {
+        String qu = q.toUpperCase();
+        String crs = crsOf(w).toUpperCase();
+        double s;
+        if (!crs.isEmpty() && crs.equals(qu)) s = -2e9;
+        else if (!crs.isEmpty() && crs.startsWith(qu)) s = -1e9;
+        else if (w.name.toLowerCase().startsWith(q)) s = 0;
+        else s = 1e9;
+        if (have) s += Math.hypot(w.x - cx, w.y - cy);
+        return s;
+    }
+
+    private void showList(boolean visible) {
+        if (searchList == null) return;
+        int h = (int) (getResources().getDisplayMetrics().heightPixels * 0.55f);
+        android.view.ViewGroup.LayoutParams lp = searchList.getLayoutParams();
+        lp.height = visible ? h : 0;
+        searchList.setLayoutParams(lp);
+        searchList.setVisibility(visible ? View.VISIBLE : View.GONE);
+    }
+
+    /** Chosen from the list: fly to it and let the user confirm the exact point on the map. */
+    private void pickFromList(int position) {
+        if (position < 0 || position >= searchHits.size() || data == null) return;
+        RailData.Wpt w = searchHits.get(position);
+
+        showList(false);
+        android.view.inputmethod.InputMethodManager imm =
+                (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (imm != null && searchBox != null) imm.hideSoftInputFromWindow(searchBox.getWindowToken(), 0);
+
+        // every duplicate of this place (same name, or within 250 m) becomes a pin to choose from
+        java.util.ArrayList<RailData.Wpt> local = new java.util.ArrayList<>();
+        for (RailData.Wpt o : data.wpts) {
+            if (!"G01".equals(o.group) && !"G02".equals(o.group)) continue;
+            if (o.group.equals(w.group) && o.name.equalsIgnoreCase(w.name)) local.add(o);
+        }
+        if (local.isEmpty()) local.add(w);
+
+        mapView.centreOn(w.x, w.y, 1.2f);
+        mapView.setCandidates(local, false);
+        searchStatus.setText(local.size() == 1
+                ? "Tap the pin to navigate to " + w.name
+                : local.size() + " points match - tap the pin you want");
+    }
+
+    /** A pin was chosen: either it becomes the destination, or a via if we are adding one. */
+    private void onLocationChosen(RailData.Wpt w) {
+        RouteHolder.snapshot();
+        if (searchMode == 1) {
+            RouteHolder.vias.add(w);
+        } else {
+            RouteHolder.destination = w;
+            RouteHolder.vias.clear();
+        }
+        searchMode = 0;
+        buildRoute();
+    }
+
+    /** User edits to named locations: DEL / REN / ADD lines in preferences. */
+    private static final String LOC_KEY = "locationEdits";
+
+    private java.util.List<String> locEdits() {
+        java.util.ArrayList<String> out = new java.util.ArrayList<>();
+        String s = prefs.getString(LOC_KEY, "");
+        for (String ln : s.split("\n")) {
+            if (!ln.trim().isEmpty()) out.add(ln);
+        }
+        return out;
+    }
+
+    private void saveLocEdits(java.util.List<String> list) {
+        StringBuilder sb = new StringBuilder();
+        for (String ln : list) {
+            if (sb.length() > 0) sb.append("\n");
+            sb.append(ln);
+        }
+        prefs.edit().putString(LOC_KEY, sb.toString()).apply();
+    }
+
+    /** Rewrite the loaded waypoints to match the user's edits. */
+    /** Reset from the pristine copies, then re-apply the overlay. */
+    private void resetFromBase() {
+        if (data != null && !data.baseWpts.isEmpty()) {
+            data.wpts.clear();
+            data.wpts.addAll(data.baseWpts);
+        }
+        if (features != null && !features.baseItems.isEmpty()) {
+            features.items.clear();
+            features.items.addAll(features.baseItems);
+        }
+    }
+
+    private void applyLocationEdits() {
+        if (data == null) return;
+        resetFromBase();
+        java.util.HashSet<String> deleted = new java.util.HashSet<>();
+        java.util.HashSet<String> featGone = new java.util.HashSet<>();
+        java.util.HashSet<String> featNames = new java.util.HashSet<>();
+        java.util.HashMap<String, String> featRenamed = new java.util.HashMap<>();
+        java.util.HashMap<String, String> renamed = new java.util.HashMap<>();
+        java.util.ArrayList<RailData.Wpt> added = new java.util.ArrayList<>();
+        for (String ln : locEdits()) {
+            String[] p = ln.split("\t", -1);
+            if (p.length >= 3 && p[0].equals("DEL")) {
+                deleted.add(p[1] + "|" + p[2]);
+            } else if (p.length >= 4 && p[0].equals("REN")) {
+                renamed.put(p[1] + "|" + p[2], p[3]);
+            } else if (p.length >= 4 && p[0].equals("FDEL")) {
+                featGone.add(p[1] + "|" + p[2]);
+            } else if (p.length >= 4 && p[0].equals("FREN")) {
+                featRenamed.put(p[1] + "|" + p[2], p[3]);
+            } else if (p.length >= 7 && p[0].equals("ADD")) {
+                RailData.Wpt nw = new RailData.Wpt();
+                nw.line = p[1];
+                try { nw.dist = Float.parseFloat(p[2]); } catch (Exception e) { continue; }
+                nw.name = p[3];
+                try {
+                    nw.x = Float.parseFloat(p[4]);
+                    nw.y = Float.parseFloat(p[5]);
+                } catch (Exception e) { continue; }
+                nw.group = p.length > 6 ? p[6] : "G01";
+                added.add(nw);
+            }
+        }
+        if (features != null && features.loaded) {
+            for (int i = features.items.size() - 1; i >= 0; i--) {
+                RailFeatures.Feature f = features.items.get(i);
+                String k = Math.round(f.x) + "|" + Math.round(f.y);
+                if (featGone.contains(k) || featNames.contains(f.name)) {
+                    features.items.remove(i);
+                } else {
+                    String nn = featRenamed.get(k);
+                    if (nn != null) f.name = nn;
+                }
+            }
+            if (mapView != null) mapView.invalidate();
+        }
+        for (int i = data.wpts.size() - 1; i >= 0; i--) {
+            RailData.Wpt w = data.wpts.get(i);
+            if (deleted.contains(w.line + "|" + w.dist)) data.wpts.remove(i);
+        }
+        for (RailData.Wpt w : data.wpts) {
+            String nn = renamed.get(w.line + "|" + w.dist);
+            if (nn != null) w.name = nn;
+        }
+        java.util.HashSet<String> have = new java.util.HashSet<>();
+        for (RailData.Wpt w : data.wpts) have.add(w.line + "|" + w.dist);
+        for (RailData.Wpt w : added) {
+            if (have.add(w.line + "|" + w.dist)) data.wpts.add(w);
+        }
+        java.util.LinkedHashMap<String, java.util.ArrayList<RailData.Wpt>> byLine =
+                new java.util.LinkedHashMap<>();
+        for (RailData.Wpt w : data.wpts) {
+            java.util.ArrayList<RailData.Wpt> list = byLine.get(w.line);
+            if (list == null) {
+                list = new java.util.ArrayList<>();
+                byLine.put(w.line, list);
+            }
+            list.add(w);
+        }
+        // nextWaypoint walks these lists in order, so they must stay sorted by
+        // chainage: without this the "next" station came out as one further up the line
+        for (java.util.ArrayList<RailData.Wpt> list2 : byLine.values()) {
+            list2.sort((a1, b1) -> Float.compare(a1.dist, b1.dist));
+        }
+        data.byLine.clear();
+        data.byLine.putAll(byLine);
+    }
+
+    /** Nearest named waypoint to a map point, or null. */
+    private RailData.Wpt nearestWpt(float x, float y, float maxDist) {
+        if (data == null) return null;
+        RailData.Wpt best = null;
+        float bestD = maxDist;
+        for (RailData.Wpt w : data.wpts) {
+            float d = (float) Math.hypot(w.x - x, w.y - y);
+            if (d < bestD) { bestD = d; best = w; }
+        }
+        return best;
+    }
+
+    /** Tap on the map: offer editing for a named location, or add one here. */
+    private void showLocationSheet(float x, float y) {
+        if (data == null) return;
+        RailData.Wpt wpt = nearestWpt(x, y, 250f);
+        RailFeatures.Feature feat = nearestFeature(x, y, 250f);
+        float wd = wpt == null ? Float.MAX_VALUE : (float) Math.hypot(wpt.x - x, wpt.y - y);
+        float fd = feat == null ? Float.MAX_VALUE : (float) Math.hypot(feat.x - x, feat.y - y);
+        final RailData.Wpt wNear = fd < wd ? null : wpt;
+        final RailFeatures.Feature fNear = fd < wd ? feat : null;
+        String name = wNear != null ? wNear.name : (fNear != null ? fNear.name : null);
+        java.util.ArrayList<String> labels = new java.util.ArrayList<>();
+        if (name != null) {
+            labels.add("Navigate here");
+            if (RouteHolder.destination != null) labels.add("Add as via");
+            labels.add("Rename \u201c" + name + "\u201d");
+            labels.add("Delete \u201c" + name + "\u201d");
+        }
+        labels.add("Add a location here");
+        labels.add("Close");
+        String[] items = labels.toArray(new String[0]);
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(name != null ? name : "Add a location")
+                .setItems(items, (dlg, which) -> {
+                    String pick = items[which];
+                    if (pick.equals("Close")) return;
+                    if (pick.equals("Add as via")) {
+                        RailData.Wpt via = wNear;
+                        if (via == null && fNear != null) {
+                            via = new RailData.Wpt();
+                            via.name = fNear.name;
+                            via.x = fNear.x;
+                            via.y = fNear.y;
+                            via.group = "G02";
+                            Locator.Pos lp = Locator.locateXY(data, fNear.x, fNear.y);
+                            via.line = lp.valid ? lp.line : "";
+                            via.dist = lp.valid ? lp.dist : 0f;
+                        }
+                        if (via != null && RouteHolder.destination != null) {
+                            RouteHolder.snapshot();
+                            RouteHolder.vias.add(via);
+                            buildRoute();
+                        }
+                        return;
+                    }
+                    if (pick.equals("Navigate here")) {
+                        // a junction only exists as a map feature, so wrap it as a
+                        // waypoint before routing to it
+                        RailData.Wpt dest = wNear;
+                        if (dest == null && fNear != null) {
+                            dest = new RailData.Wpt();
+                            dest.name = fNear.name;
+                            dest.x = fNear.x;
+                            dest.y = fNear.y;
+                            dest.group = "G02";
+                            Locator.Pos lp = Locator.locateXY(data, fNear.x, fNear.y);
+                            dest.line = lp.valid ? lp.line : "";
+                            dest.dist = lp.valid ? lp.dist : 0f;
+                        }
+                        if (dest != null) {
+                            RouteHolder.snapshot();
+                            RouteHolder.destination = dest;
+                            RouteHolder.vias.clear();
+                            buildRoute();
+                        }
+                    } else if (pick.startsWith("Rename")) {
+                        if (wNear != null) renameLocation(wNear); else renameFeature(fNear);
+                    } else if (pick.startsWith("Delete")) {
+                        if (wNear != null) deleteLocation(wNear); else deleteFeature(fNear);
+                    } else if (pick.equals("Add a location here")) {
+                        addLocationAt(x, y);
+                    }
+                })
+                .show();
+    }
+
+    private void addLocationAt(final float x, final float y) {
+        final android.widget.EditText box = new android.widget.EditText(this);
+        box.setHint("Location name");
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Add a location")
+                .setView(box)
+                .setPositiveButton("Add", (dlg, id) -> {
+                    String name = box.getText().toString().trim();
+                    if (name.isEmpty()) return;
+                    // snap to the nearest track so a new location sits on the railway
+                    float ax = x, ay = y;
+                    RouteGraph gph = RouteHolder.graph;
+                    if (gph != null) {
+                        RouteGraph.Snap sn = gph.snapToNetwork(x, y);
+                        if (sn != null && sn.offTrack <= 400f) {
+                            ax = sn.x;
+                            ay = sn.y;
+                        }
+                    }
+                    Locator.Pos at = Locator.locateXY(data, ax, ay);
+                    java.util.List<String> edits = locEdits();
+                    edits.add("ADD\t" + (at.valid ? at.line : "") + "\t"
+                            + (at.valid ? at.dist : 0f) + "\t" + name
+                            + "\t" + ax + "\t" + ay + "\tG01");
+                    saveLocEdits(edits);
+                    applyLocationEdits();
+                    refreshAfterEdit();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void refreshAfterEdit() {
+        stationCells = null;
+        RouteHolder.data = data;
+        if (mapView != null) mapView.setData(data);
+        if (lineView != null) lineView.setData(data);
+        if (pos != null && pos.valid) updateHeader();
+    }
+
+    private void renameFeature(final RailFeatures.Feature f) {
+        final android.widget.EditText box = new android.widget.EditText(this);
+        box.setText(f.name);
+        box.setSelection(box.getText().length());
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Rename location")
+                .setView(box)
+                .setPositiveButton("Save", (dlg, id) -> {
+                    String name = box.getText().toString().trim();
+                    if (name.isEmpty()) return;
+                    java.util.List<String> edits = locEdits();
+                    edits.add("FREN\t" + Math.round(f.x) + "\t" + Math.round(f.y)
+                            + "\t" + name);
+                    saveLocEdits(edits);
+                    f.name = name;
+                    applyFeatureEdits();
+                    if (mapView != null) mapView.invalidate();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void deleteFeature(final RailFeatures.Feature f) {
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Delete " + f.name + "?")
+                .setMessage("This removes the name from the map permanently.")
+                .setPositiveButton("Delete", (dlg, id) -> {
+                    java.util.List<String> edits = locEdits();
+                    edits.add("FDEL\t" + Math.round(f.x) + "\t" + Math.round(f.y)
+                            + "\t" + f.name);
+                    saveLocEdits(edits);
+                    applyFeatureEdits();
+                    if (mapView != null) mapView.invalidate();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void showLocationSettings(float x, float y, RailData.Wpt dropped) {
+        // whichever named thing is genuinely closest wins: a waypoint and an OSM
+        // feature can sit on the same spot, and picking by type rather than distance
+        // meant deleting the wrong one
+        RailData.Wpt wptCand = nearestWpt(x, y, 250f);
+        RailFeatures.Feature featCand = nearestFeature(x, y, 250f);
+        float wptD = wptCand == null ? Float.MAX_VALUE
+                : (float) Math.hypot(wptCand.x - x, wptCand.y - y);
+        float featD = featCand == null ? Float.MAX_VALUE
+                : (float) Math.hypot(featCand.x - x, featCand.y - y);
+        final RailData.Wpt near = featD < wptD ? null : wptCand;
+        final RailFeatures.Feature feat = featD < wptD ? featCand : null;
+        String title = near != null ? near.name
+                : (feat != null ? feat.name : "No named location here");
+        String msg = near != null
+                ? near.line + "  " + Fmt.dist(near.dist, pos == null ? 0 : pos.unit, false)
+                : (feat != null ? "map feature" : "Nearest named location is over 250 m away.");
+        String[] items = {"Rename this location", "Delete this location",
+                "Add a new location here", "Close"};
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(near == null ? title : title + "  -  " + msg)
+                .setItems(items, (dlg, which) -> {
+                    if (which == 0) {
+                        if (near != null) {
+                            renameLocation(near);
+                        } else if (feat != null) {
+                            renameFeature(feat);
+                        }
+                    } else if (which == 1) {
+                        if (near != null) {
+                            deleteLocation(near);
+                        } else if (feat != null) {
+                            deleteFeature(feat);
+                        }
+                    } else if (which == 2) {
+                        addLocationHere(dropped);
+                    }
+                })
+                .show();
+    }
+
+    private void renameLocation(final RailData.Wpt w) {
+        final android.widget.EditText box = new android.widget.EditText(this);
+        box.setText(w.name);
+        box.setSelection(box.getText().length());
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Rename location")
+                .setView(box)
+                .setPositiveButton("Save", (dlg, id) -> {
+                    String name = box.getText().toString().trim();
+                    if (name.isEmpty()) return;
+                    java.util.List<String> edits = locEdits();
+                    edits.add("REN\t" + w.line + "\t" + w.dist + "\t" + name);
+                    saveLocEdits(edits);
+                    applyLocationEdits();
+                    refreshAfterEdit();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void deleteLocation(final RailData.Wpt w) {
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Delete " + w.name + "?")
+                .setMessage("This removes the name from the map permanently.")
+                .setPositiveButton("Delete", (dlg, id) -> {
+                    java.util.List<String> edits = locEdits();
+                    // drop any ADD for the same spot first: leaving it in means the
+                    // overlay recreates the location immediately after the DEL
+                    String addTag = "ADD\t" + w.line + "\t" + w.dist + "\t";
+                    for (int i = edits.size() - 1; i >= 0; i--) {
+                        if (edits.get(i).startsWith(addTag)) edits.remove(i);
+                    }
+                    edits.add("DEL\t" + w.line + "\t" + w.dist);
+                    saveLocEdits(edits);
+                    applyLocationEdits();
+                    refreshAfterEdit();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void addLocationHere(final RailData.Wpt at) {
+        final android.widget.EditText box = new android.widget.EditText(this);
+        box.setHint("Location name");
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Add a location")
+                .setView(box)
+                .setPositiveButton("Add", (dlg, id) -> {
+                    String name = box.getText().toString().trim();
+                    if (name.isEmpty()) return;
+                    java.util.List<String> edits = locEdits();
+                    edits.add("ADD\t" + at.line + "\t" + at.dist + "\t" + name
+                            + "\t" + at.x + "\t" + at.y + "\t" + at.group);
+                    saveLocEdits(edits);
+                    applyLocationEdits();
+                    refreshAfterEdit();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    /** Nearest named OSM feature (junction, crossing, signal box) or null. */
+    private RailFeatures.Feature nearestFeature(float x, float y, float maxDist) {
+        if (features == null || !features.loaded) return null;
+        RailFeatures.Feature best = null;
+        float bestD = maxDist;
+        for (RailFeatures.Feature f : features.items) {
+            if (f.name.isEmpty()) continue;
+            float d = (float) Math.hypot(f.x - x, f.y - y);
+            if (d < bestD) { bestD = d; best = f; }
+        }
+        return best;
+    }
+
+    private static String featureKey(RailFeatures.Feature f) {
+        return Math.round(f.x) + "|" + Math.round(f.y);
+    }
+
+    /** Apply FREN / FDEL records to the loaded feature list. */
+    private void applyFeatureEdits() {
+        if (features == null || !features.loaded) return;
+        java.util.HashSet<String> gone = new java.util.HashSet<>();
+        java.util.HashSet<String> featNames = new java.util.HashSet<>();
+        java.util.HashMap<String, String> renamed = new java.util.HashMap<>();
+        for (String ln : locEdits()) {
+            String[] p = ln.split("\t", -1);
+            if (p.length >= 4 && p[0].equals("FDEL")) {
+                gone.add(p[1] + "|" + p[2]);
+                if (p.length >= 4 && !p[3].isEmpty()) featNames.add(p[3]);
+            }
+            else if (p.length >= 4 && p[0].equals("FREN")) renamed.put(p[1] + "|" + p[2], p[3]);
+        }
+        if (gone.isEmpty() && renamed.isEmpty()) return;
+        for (int i = features.items.size() - 1; i >= 0; i--) {
+            RailFeatures.Feature f = features.items.get(i);
+            String k = featureKey(f);
+            if (gone.contains(k) || featNames.contains(f.name)) {
+                features.items.remove(i);
+                continue;
+            }
+            String nn = renamed.get(k);
+            if (nn != null) f.name = nn;
+        }
+    }
+
+    /** Long-press: snap to the nearest track, show where that is, then ask what to do. */
+    private void onMapLongPress(float x, float y) {
+        final RouteGraph g = RouteHolder.graph;
+        if (data == null || g == null) return;
+        hideSearch();
+
+        final RouteGraph.Snap snapped = g.snapToNetwork(x, y);
+        if (snapped == null || snapped.offTrack > 400f) {
+            android.widget.Toast.makeText(this, "No track near that point",
+                    android.widget.Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        final Locator.Pos where = Locator.locateXY(data, snapped.x, snapped.y);
+        String desc = where.valid
+                ? where.line + "  " + Fmt.dist(where.dist, where.unit, false)
+                : snapped.line;
+        String near = nearestStationName(snapped.x, snapped.y, 600f);
+        if (near != null) desc += "\nnear " + near;
+        if (snapped.offTrack > 30f) desc += "\n(" + Math.round(snapped.offTrack) + " m from the track)";
+
+        final RailData.Wpt w = new RailData.Wpt();
+        w.x = snapped.x;
+        w.y = snapped.y;
+        w.group = "G01";
+        w.line = where.valid ? where.line : snapped.line;
+        w.dist = where.valid ? where.dist : 0f;
+        w.name = near != null ? "near " + near
+                : (w.line.isEmpty() ? "Dropped pin" : w.line + " point");
+
+        java.util.ArrayList<RailData.Wpt> preview = new java.util.ArrayList<>();
+        preview.add(w);
+        mapView.setCandidates(preview, false);
+        mapView.centreOn(snapped.x, snapped.y, mapView.getMetresPerPixel());
+
+        final String[] actions = {"Navigate here", "Add as via", "Cancel"};
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(desc)
+                .setItems(actions, (dlg, which) -> {
+                    if (which == 0) {
+                        mapView.clearCandidates();
+                        searchMode = 0;
+                        RouteHolder.snapshot();
+                        RouteHolder.destination = w;
+                        RouteHolder.vias.clear();
+                        buildRoute();
+                    } else if (which == 1) {
+                        mapView.clearCandidates();
+                        searchMode = 0;
+                        if (RouteHolder.destination == null) {
+                            android.widget.Toast.makeText(this, "Set a destination first",
+                                    android.widget.Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+                        RouteHolder.snapshot();
+                        RouteHolder.vias.add(w);
+                        buildRoute();
+                    } else {
+                        mapView.clearCandidates();
+                    }
+                })
+                .setOnDismissListener(d -> mapView.clearCandidates())
+                .show();
+    }
+
+    private String nearestStationName(float x, float y, float radius) {
+        String best = null;
+        float bestD = radius * radius;
+        for (RailData.Wpt o : data.wpts) {
+            if (!"G01".equals(o.group)) continue;
+            float dx = o.x - x, dy = o.y - y;
+            float d = dx * dx + dy * dy;
+            if (d < bestD) { bestD = d; best = o.name; }
+        }
+        return best;
+    }
+
+    /** List the via points on the live route and let the user drop any of them. */
+    private void editRoute() {
+        final java.util.ArrayList<RailData.Wpt> vias = RouteHolder.vias;
+        String destLabel = RouteHolder.destination == null ? "destination"
+                : RouteHolder.destination.name;
+
+        float dp = getResources().getDisplayMetrics().density;
+        int pad = (int) (16 * dp);
+
+        android.widget.LinearLayout box = new android.widget.LinearLayout(this);
+        box.setOrientation(android.widget.LinearLayout.VERTICAL);
+        box.setPadding(pad, pad, pad, pad);
+
+        android.widget.TextView head = new android.widget.TextView(this);
+        head.setText(vias.isEmpty()
+                ? "Destination: " + destLabel + "\n\nNo via points on this route yet."
+                : "Destination: " + destLabel);
+        box.addView(head);
+
+        final java.util.ArrayList<android.widget.CheckBox> boxes = new java.util.ArrayList<>();
+        for (int i = 0; i < vias.size(); i++) {
+            android.widget.CheckBox cb = new android.widget.CheckBox(this);
+            cb.setText("Via " + (i + 1) + ": " + vias.get(i).name);
+            cb.setPadding(0, (int) (8 * dp), 0, 0);
+            boxes.add(cb);
+            box.addView(cb);
+        }
+
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Edit route")
+                .setView(box)
+                .setPositiveButton(vias.isEmpty() ? "Close" : "Remove selected", (d, w) -> {
+                    RouteHolder.snapshot();
+                    int removed = 0;
+                    for (int i = boxes.size() - 1; i >= 0; i--) {
+                        if (boxes.get(i).isChecked()) {
+                            vias.remove(i);
+                            removed++;
+                        }
+                    }
+                    if (removed > 0) {
+                        android.widget.Toast.makeText(this,
+                                removed + (removed == 1 ? " via removed" : " vias removed"),
+                                android.widget.Toast.LENGTH_SHORT).show();
+                        buildRoute();
+                    }
+                })
+                .setNeutralButton("Add via...", (d, w) -> {
+                    searchMode = 1;
+                    showSearch();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    /** The blue line was dragged: force the route through the point it was dropped on. */
+    private void onRouteDragged(float startX, float startY, float endX, float endY) {
+        final RouteGraph g = RouteHolder.graph;
+        final RouteGraph.Route r = RouteHolder.route;
+        if (g == null || r == null || data == null) return;
+
+        // where on the route was it grabbed, and which line was that?
+        float d = 0f;
+        float best = Float.MAX_VALUE;
+        String dragLine = "";
+        for (int i = 0; i < r.nodes.length; i++) {
+            float dx = g.nodeX(r.nodes[i]) - startX;
+            float dy = g.nodeY(r.nodes[i]) - startY;
+            float dd = dx * dx + dy * dy;
+            if (dd < best) { best = dd; d = r.cum[i]; dragLine = r.lines[i]; }
+        }
+
+        // stay on the line being dragged: a nudge should not hop onto a neighbouring route
+        RouteGraph.Snap snapped = g.snapToNetworkOnLine(endX, endY, dragLine);
+        if (snapped == null || snapped.offTrack > 400f) {
+            android.widget.Toast.makeText(this, "No track near there",
+                    android.widget.Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        int insertAt = RouteHolder.vias.size();
+        for (int k = 1; k <= RouteHolder.vias.size() && k < r.stopCum.length; k++) {
+            if (d <= r.stopCum[k]) { insertAt = k - 1; break; }
+        }
+
+        Locator.Pos where = Locator.locateXY(data, snapped.x, snapped.y);
+        String near = nearestStationName(snapped.x, snapped.y, 600f);
+        RailData.Wpt w = new RailData.Wpt();
+        w.x = snapped.x;
+        w.y = snapped.y;
+        w.group = "G01";
+        w.line = where.valid ? where.line : snapped.line;
+        w.dist = where.valid ? where.dist : 0f;
+        w.name = near != null ? "near " + near
+                : (w.line.isEmpty() ? "Route point" : w.line + " point");
+
+        android.util.Log.i("Route", "drag d=" + Math.round(d) + " grabbedLine=" + dragLine
+                + " snapped=(" + Math.round(snapped.x) + "," + Math.round(snapped.y) + ") line="
+                + snapped.line + " off=" + Math.round(snapped.offTrack)
+                + " insertAt=" + insertAt + " vias=" + RouteHolder.vias.size());
+        RouteHolder.vias.add(insertAt, w);
+        android.widget.Toast.makeText(this, "Route now via " + w.name,
+                android.widget.Toast.LENGTH_SHORT).show();
+        buildRoute();
+    }
+
+    /** The stop being headed for when the shunt happens. */
+    private RailData.Wpt stopAfter(RouteGraph.Route r, int nodeIndex,
+                                   java.util.List<RailData.Wpt> chain) {
+        float at = r.cum[nodeIndex];
+        for (int k = 1; k <= chain.size() && k < r.stopCum.length; k++) {
+            if (r.stopCum[k] >= at) return chain.get(k - 1);
+        }
+        return chain.get(chain.size() - 1);
+    }
+
+    /** Human description of where a change of ends would happen. */
+    private String reversalPlace(RouteGraph g, RouteGraph.Route r, int idx) {
+        if (idx < 0 || idx >= r.nodes.length) return "on the route";
+        float x = g.nodeX(r.nodes[idx]), y = g.nodeY(r.nodes[idx]);
+        Locator.Pos p = Locator.locateXY(data, x, y);
+        String near = nearestStationName(x, y, 800f);
+        String chainage = p.valid ? p.line + " " + Fmt.dist(p.dist, p.unit, false) : "";
+        if (near != null && !chainage.isEmpty()) return "near " + near + " (" + chainage + ")";
+        if (near != null) return "near " + near;
+        return chainage.isEmpty() ? "on the route" : "at " + chainage;
+    }
+
+    /** Direct route needs a change of ends: ask, with the numbers, instead of guessing. */
+    private void askAllowReversal(RailData.Wpt stop, String place, float revX, float revY,
+                                  RouteGraph.Route strict, RouteGraph.Route direct, RailData.Wpt dest) {
+        if (isFinishing()) return;
+        StringBuilder msg = new StringBuilder();
+        msg.append("The direct way to ").append(dest.name)
+           .append(" needs a change of ends ").append(place).append(".");
+        if (direct != null) {
+            msg.append(String.format("%n%nDirect: %.1f mi", direct.total / 1609.344f));
+        }
+        if (strict != null) {
+            msg.append(String.format("%nAvoiding it: %.1f mi", strict.total / 1609.344f));
+        }
+
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Change of ends needed")
+                .setMessage(msg)
+                .setPositiveButton("Use direct route", (d, w) ->
+                        askReverseStation(stop, revX, revY, strict, direct, dest))
+                .setNegativeButton("Avoid it", (d, w) -> {
+                    if (strict != null) {
+                        applyRoute(strict, dest);
+                    } else {
+                        RouteHolder.restore();
+                        applyRoute();
+                    }
+                })
+                .show();
+    }
+
+    /** The user chose the direct route: ask which station the train will change ends at. */
+    private void askReverseStation(RailData.Wpt stop, float revX, float revY,
+                                   RouteGraph.Route strict, RouteGraph.Route direct,
+                                   RailData.Wpt dest) {
+        final java.util.ArrayList<RailData.Wpt> cands = new java.util.ArrayList<>();
+        for (float radius : new float[]{1500f, 5000f, 15000f}) {
+            cands.clear();
+            for (RailData.Wpt o : data.wpts) {
+                if (!"G01".equals(o.group)) continue;
+                if (Math.hypot(o.x - revX, o.y - revY) <= radius) cands.add(o);
+            }
+            if (cands.size() >= 3) break;
+        }
+
+        if (cands.isEmpty()) {
+            android.widget.Toast.makeText(this, "No station near the reversal point",
+                    android.widget.Toast.LENGTH_SHORT).show();
+            stop.allowReversal = true;
+            applyRoute(direct != null ? direct : strict, dest);
+            return;
+        }
+
+        final float fx = revX, fy = revY;
+        cands.sort((a1, b1) -> Float.compare(
+                (float) Math.hypot(a1.x - fx, a1.y - fy),
+                (float) Math.hypot(b1.x - fx, b1.y - fy)));
+
+        final String[] labels = new String[cands.size()];
+        for (int i = 0; i < cands.size(); i++) {
+            RailData.Wpt w = cands.get(i);
+            float d = (float) Math.hypot(w.x - fx, w.y - fy);
+            labels[i] = String.format("%s  -  %.1f mi away  (%s %s)", w.name,
+                    d / 1609.344f, w.line,
+                    Fmt.dist(w.dist, data.unitFor(w.line), false));
+        }
+
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Where will you reverse?")
+                .setItems(labels, (d, which) -> {
+                    RailData.Wpt rev = cands.get(which);
+                    rev.allowReversal = true;
+                    int idx = RouteHolder.vias.indexOf(stop);
+                    if (idx < 0) idx = RouteHolder.vias.size();
+                    RouteHolder.vias.add(idx, rev);
+                    android.widget.Toast.makeText(this, "Reversing at " + rev.name,
+                            android.widget.Toast.LENGTH_SHORT).show();
+                    buildRoute();
+                })
+                .setNegativeButton("Cancel", (d, w) -> {
+                    RouteHolder.restore();
+                    applyRoute();
+                })
+                .show();
+    }
+
+    /** Route: current position -> each via in turn -> destination. */
+    private void buildRoute() {
+        stickyPick = null;
+        stickyAlong = 0f;
+        lastPickName = null;
+        final RailData.Wpt dest = RouteHolder.destination;
+        final RouteGraph g = RouteHolder.graph;
+        if (dest == null) return;
+        if (g == null || data == null) { header.setText("Route network still loading"); return; }
+        if (!RouteHolder.hasPos) { header.setText("Waiting for a GPS fix"); return; }
+        double[] xy = RouteHolder.simulating
+                ? new double[]{RouteHolder.simX, RouteHolder.simY}
+                : Projection.toGrid(data.projection, RouteHolder.lastLon, RouteHolder.lastLat);
+        if (xy == null) { header.setText("Projection not supported for this dataset"); return; }
+
+        header.setText(RouteHolder.vias.isEmpty()
+                ? "Routing to " + dest.name + "..."
+                : "Routing via " + RouteHolder.vias.size() + " stop(s) to " + dest.name + "...");
+
+        final int startNode = snapNode(g, (float) xy[0], (float) xy[1]);
+        final java.util.ArrayList<RailData.Wpt> chain = new java.util.ArrayList<>(RouteHolder.vias);
+        chain.add(dest);
+
+        new Thread(() -> {
+            RouteGraph.Route strict = chainRoute(g, chain, startNode, false);
+            RouteGraph.Route direct = chainRoute(g, chain, startNode, true);
+            runOnUiThread(() -> chooseRoute(g, chain, strict, direct, dest));
+        }, "map-router").start();
+    }
+
+    /** Build the whole chain, optionally allowing changes of ends. */
+    private RouteGraph.Route chainRoute(RouteGraph g, java.util.ArrayList<RailData.Wpt> chain,
+                                        int startNode, boolean allowReversal) {
+        RouteGraph.Route acc = null;
+        java.util.ArrayList<Float> marks = new java.util.ArrayList<>();
+        int from = startNode;
+        RailData.Wpt prev = null;
+        for (RailData.Wpt w : chain) {
+            int to = snapNode(g, w.x, w.y);
+            boolean permissive = allowReversal
+                    || (prev != null && prev.allowReversal) || w.allowReversal;
+            RouteGraph.Route leg = permissive ? g.routeAllowReversal(from, to) : g.route(from, to);
+            prev = w;
+            if (leg == null) return null;
+            acc = acc == null ? leg : g.concat(acc, leg);
+            marks.add(acc.total);
+            from = to;
+        }
+        if (acc == null) return null;
+        float[] sc = new float[marks.size() + 1];
+        sc[0] = 0f;
+        for (int i = 0; i < marks.size(); i++) sc[i + 1] = marks.get(i);
+        acc.stopCum = sc;
+        return acc;
+    }
+
+    private int snapNode(RouteGraph g, float x, float y) {
+        RouteGraph.Snap s = g.snapToNetwork(x, y);
+        return s == null ? g.nearestNode(x, y) : s.node;
+    }
+
+    /** Prefer the reversal-free route, but offer the direct one when it is much shorter. */
+    private void chooseRoute(RouteGraph g, java.util.ArrayList<RailData.Wpt> chain,
+                             RouteGraph.Route strict, RouteGraph.Route direct, RailData.Wpt dest) {
+        if (strict == null && direct == null) {
+            header.setText("No route to " + dest.name);
+            return;
+        }
+
+        int badStrict = strict == null ? -1 : g.firstReversal(strict);
+        int badDirect = direct == null ? -1 : g.firstReversal(direct);
+        RouteGraph.Route revOn = badStrict >= 0 ? strict : (badDirect >= 0 ? direct : null);
+        int revIdx = badStrict >= 0 ? badStrict : badDirect;
+        RailData.Wpt culprit = revOn == null ? null : stopAfter(revOn, revIdx, chain);
+        String place = revOn == null ? "on the route" : reversalPlace(g, revOn, revIdx);
+        float revX = revOn == null ? 0f : g.nodeX(revOn.nodes[revIdx]);
+        float revY = revOn == null ? 0f : g.nodeY(revOn.nodes[revIdx]);
+
+        boolean strictUsable = strict != null && badStrict < 0;
+        boolean directWorthIt = direct != null && strict != null
+                && direct.total < strict.total - Math.max(3000f, strict.total * 0.10f);
+
+        if (culprit != null && culprit.allowReversal) {
+            applyRoute(strict != null ? strict : direct, dest);
+            return;
+        }
+        // only ask when the direct route is actually worth it; if both need a change
+        // of ends there is nothing to choose, so take the shorter and mark it
+        if (culprit != null && directWorthIt && !strictUsable) {
+            askAllowReversal(culprit, place, revX, revY, strict, direct, dest);
+            return;
+        }
+        RouteGraph.Route chosen = strictUsable ? strict : (direct != null ? direct : strict);
+        if (chosen != null && culprit != null) chosen.requiresReversal = true;
+        applyRoute(chosen, dest);
+    }
+
+    private void applyRoute(RouteGraph.Route r, RailData.Wpt dest) {
+        stickyPick = null;
+        stickyAlong = 0f;
+        lastPickName = null;
+        if (r == null) return;
+        r.startName = "my position";
+        r.endName = dest.line == null || dest.line.isEmpty()
+                ? dest.name : dest.name + " (" + dest.line + ")";
+        RouteHolder.route = r;
+        applyRoute();
+        if (pendingSimMph > 0) {
+            simMph = pendingSimMph;
+            pendingSimMph = -1f;
+            startRouteSimulation();
+        }
+    }
+    @Override
+    public void onBackPressed() {
+        if (searchBar != null && searchBar.getVisibility() == View.VISIBLE) {
+            hideSearch();
+            return;
+        }
+        super.onBackPressed();
+    }
+
+    private void loadData() {
+        final String file = dataset;
+        header.setText("Loading " + file + " ...");
+        new Thread(() -> {
+            try {
+                final RailData d = RailData.load(MainActivity.this, file);
+                runOnUiThread(() -> {
+                    data = d;
+                    RouteHolder.data = d;
+                    lineView.setData(d);
+                    mapView.setData(d);
+                    updateHeader();
+                    if (lastFix != null) onLocationChanged(lastFix);
+                    new Thread(() -> {
+                        String feat = "linedata_gb.txt".equals(file) ? "features_gb.txt" : null;
+                        if (feat != null) {
+                            final RailFeatures rf = RailFeatures.load(getAssets(), feat, d.projection);
+                            final LineSpeeds ls = LineSpeeds.load(getAssets(), "speeds_gb.txt");
+                            final MaxSpeeds ms = MaxSpeeds.load(getAssets(), "maxspeed_gb.txt");
+                            runOnUiThread(() -> {
+                                features = rf;
+                                applyLocationEdits();
+                                applyOsmJunctionNames();
+                                speeds = ls;
+                                maxSpeeds = ms;
+                                mapView.setFeatures(rf);
+                                lineView.setSpeeds(ls);
+                                lineView.setMaxSpeeds(ms);
+                                lineView.setRuns(SpeedRuns.load(getAssets(), "lineruns_gb.txt"));
+                                recomputeLineSpeed();
+                                updateSpeedOverlay();
+                            });
+                        }
+                        final RouteGraph g = RouteGraph.build(d);
+                        RouteHolder.graph = g;
+                        runOnUiThread(() -> {
+                            if (RouteHolder.route != null) applyRoute();
+                        });
+                    }, "graph-builder").start();
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> header.setText("Failed to load " + file + ": " + e));
+            }
+        }, "dataset-loader").start();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        String ds = prefs.getString("dataset", "linedata_gb.txt");
+        if (!ds.equals(dataset)) {
+            dataset = ds;
+            data = null;
+            loadData();
+        }
+        applyOptions();
+        if (RouteHolder.route != null) applyRoute();
+        startLocation();
+    }
+
+    /** Draw the planned route and put the map in front of it. */
+    private void applyRoute() {
+        mapView.setRoute(RouteHolder.graph, RouteHolder.route);
+        if (RouteHolder.route != null && !mapMode) {
+            mapMode = true;
+            prefs.edit().putBoolean("mapMode", true).apply();
+            invalidateOptionsMenu();
+            applyOptions();
+        }
+        updateHeader();
+        updateTitle();
+        invalidateOptionsMenu();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        if (lm != null) {
+            try {
+                lm.removeUpdates(this);
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private void startLocation() {
+        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED
+                && checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION}, REQ_LOC);
+            return;
+        }
+        lm = (LocationManager) getSystemService(LOCATION_SERVICE);
+        try {
+            lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 1f, this);
+            lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 1000L, 1f, this);
+        } catch (Exception ignored) {
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_LOC) startLocation();
+    }
+
+    @Override
+    public void onLocationChanged(Location loc) {
+        if (lastFix != null && loc.getTime() < lastFix.getTime()) return;
+        lastFix = loc;
+        // while simulating, the real fix is only remembered for when the run ends:
+        // applying it made the view flick back to the train's true position mid-run
+        if (simRunning || RouteHolder.simulating) {
+            RouteHolder.hasPos = true;
+            RouteHolder.lastLat = loc.getLatitude();
+            RouteHolder.lastLon = loc.getLongitude();
+            return;
+        }
+        speedMps = loc.hasSpeed() ? loc.getSpeed() : 0f;
+        RouteHolder.hasPos = true;
+        RouteHolder.lastLat = loc.getLatitude();
+        RouteHolder.lastLon = loc.getLongitude();
+        if (data == null) {
+            updateHeader();
+            return;
+        }
+        double[] xy = Projection.toGrid(data.projection, loc.getLongitude(), loc.getLatitude());
+        if (xy == null) { updateHeader(); return; }
+        applyPosition((float) xy[0], (float) xy[1]);
+    }
+
+    /** Single place where a position (in dataset grid coordinates) updates the UI. */
+    private void applyPosition(float x, float y) {
+        RouteHolder.hasPos = true;
+        RouteHolder.simX = x;
+        RouteHolder.simY = y;
+        // the full network match is expensive, so run it at ~5 Hz and let the marker
+        // follow the exact interpolated point in between (this is what made it stutter)
+        long now = android.os.SystemClock.elapsedRealtime();
+        boolean relocalise = pos == null || now - lastLocateMs > 200
+                || Math.hypot(x - lastLocateX, y - lastLocateY) > 40f;
+        if (relocalise && data != null) {
+            pos = Locator.locateXY(data, x, y);
+        if (simRunning && simStraight && pos != null) {
+            // the simulation already places us exactly on the line; re-snapping to the
+            // nearest track is what made the marker hop sideways near junctions
+            pos.x = x;
+            pos.y = y;
+        }
+            lastLocateMs = now;
+            lastLocateX = x;
+            lastLocateY = y;
+        } else if (pos != null) {
+            pos.x = x;
+            pos.y = y;
+        }
+        lineView.setPos(pos);
+        mapView.setPos(pos);
+        // a jump (sim start/stop, GPS reacquire) must refresh the header immediately,
+        // otherwise it can sit showing the old position until the next fix arrives
+        boolean bigJump = Float.isNaN(lastHeaderX)
+                || Math.hypot(x - lastHeaderX, y - lastHeaderY) > 200f;
+        if (bigJump || now - lastHeaderMs > 250) {
+            lastHeaderMs = now;
+            lastHeaderX = x;
+            lastHeaderY = y;
+            updateHeader();
+            updateTitle();
+        }
+        // direction of travel: compare heading with the line bearing
+        if (!Float.isNaN(lastPosX)) {
+            float dx = x - lastPosX, dy = y - lastPosY;
+            if (Math.hypot(dx, dy) > 15f) {
+                travelBearing = (float) Math.toDegrees(Math.atan2(dx, dy));
+            }
+        }
+        lastPosX = x;
+        lastPosY = y;
+
+        // direction of travel comes straight from the chainage: it cannot be
+        // confused by a stale or noisy heading the way a bearing comparison can
+        boolean increasing = lastIncreasing;
+        if (pos != null && pos.valid && !Float.isNaN(lastDist)) {
+            float moved = pos.dist - lastDist;
+            if (Math.abs(moved) > 0.002f && Math.abs(moved) < 1f) {
+                increasing = moved > 0f;
+                lastIncreasing = increasing;
+            }
+        }
+        if (pos != null && pos.valid) lastDist = pos.dist;
+        // the line bearing at this point points along increasing mileage, so
+        // flip it when we are travelling the other way: that is exactly the
+        // direction the map should be turned to
+        // smooth the line bearing itself: pos.bearing steps at every polyline
+        // vertex, and easing alone cannot hide a target that jumps
+        if (Float.isNaN(smoothBearing)) {
+            smoothBearing = pos.bearing;
+        } else {
+            float bd = ((pos.bearing - smoothBearing + 540f) % 360f) - 180f;
+            smoothBearing = ((smoothBearing + bd * 0.18f) % 360f + 360f) % 360f;
+        }
+        mapView.setBearing(increasing ? smoothBearing : smoothBearing + 180f);
+        if (mapView != null) {
+            mapView.setSpeed(speedMps);
+            if (followChip != null) {
+                followChip.setVisibility(mapView.isFollowing() ? View.GONE : View.VISIBLE);
+            }
+        }
+        lineView.setDirection(increasing);
+        lineView.setSelectedTrack(selectedTrack);
+        lastIncreasing = increasing;
+        recomputeLineSpeed();
+        updateSpeedOverlay();
+    }
+
+    /**
+     * Posted speed for the current position: the mapped per-track value first (it knows
+     * which physical line we are on), then the ELR mileage table.
+     */
+    /** Ask which of the two lines we are on, without covering the map. */
+    private void showPrompt(int slow, int fast) {
+        if (linePrompt == null) return;
+        promptSlow.setText("Slow " + slow);
+        promptFast.setText("Fast " + fast);
+        if (linePrompt.getVisibility() != View.VISIBLE) linePrompt.setVisibility(View.VISIBLE);
+    }
+
+    private void hidePrompt() {
+        if (linePrompt != null && linePrompt.getVisibility() == View.VISIBLE) {
+            linePrompt.setVisibility(View.GONE);
+        }
+    }
+
+    private void chooseLine(int which) {
+        lineChoice = which;
+        if (pos != null) {
+            choiceX = pos.x;
+            choiceY = pos.y;
+        }
+        hidePrompt();
+        recomputeLineSpeed();
+        updateSpeedOverlay();
+    }
+
+    private void recomputeLineSpeed() {
+        lineSpeed2 = -1f;
+        if (!SPEEDS_ENABLED) {
+            lineSpeedMph = -1f;
+            selectedTrack = -1;
+            lineChoice = 0;
+            hidePrompt();
+            return;
+        }
+        if (pos == null || !pos.valid) {
+            lineSpeedMph = -1f;
+            return;
+        }
+        if (maxSpeeds != null) {
+            double rad = Math.toRadians(pos.bearing);
+            float dx = (float) Math.sin(rad), dy = (float) Math.cos(rad);
+            if (!lastIncreasing) {
+                dx = -dx;
+                dy = -dy;
+            }
+            int[] pr = maxSpeeds.pair(pos.x, pos.y, 40f, dx, dy);
+            int aS = pr[0], bS = pr[1], aD = pr[2], bD = pr[3];
+            // label by limit, not by geometry: the lower figure is the slow line
+            if (aS > 0 && bS > 0) {
+                int slow = Math.min(aS, bS);
+                int fast = Math.max(aS, bS);
+                boolean aNearer = bD < 0 || (aD >= 0 && aD < bD);
+                int nearMph = aNearer ? aS : bS;
+                int margin = Math.abs(aD - bD);
+                if (margin >= CONFIDENT_CM) {
+                    lineChoice = 0;
+                    hidePrompt();
+                    lineSpeedMph = nearMph;
+                    selectedTrack = slow == fast ? -1 : (nearMph == slow ? 0 : 1);
+                    return;
+                }
+                // geometry is too close: let the speed we are doing settle it
+                int mph = Math.round(speedMps * 2.23694f);
+                if (slow != fast && mph > slow + 2) {
+                    lineChoice = 0;
+                    hidePrompt();
+                    lineSpeedMph = fast;
+                    selectedTrack = 1;
+                    return;
+                }
+                // still ambiguous: keep a choice just made nearby, else ask
+                boolean fresh = lineChoice != 0
+                        && Math.hypot(pos.x - choiceX, pos.y - choiceY) < 800f;
+                if (fresh) {
+                    lineSpeedMph = lineChoice == 1 ? slow : fast;
+                    selectedTrack = lineChoice == 1 ? 0 : 1;
+                    hidePrompt();
+                    return;
+                }
+                lineChoice = 0;
+                lineSpeedMph = nearMph;
+                selectedTrack = -1;
+                showPrompt(slow, fast);
+                return;
+            }
+            int slow = aS > 0 ? aS : bS;
+            int fast = bS > 0 ? bS : aS;
+            if (slow > 0) { lineChoice = 0; selectedTrack = -1; hidePrompt(); lineSpeedMph = slow; return; }
+            if (fast > 0) { lineChoice = 0; selectedTrack = -1; hidePrompt(); lineSpeedMph = fast; return; }
+        }
+        selectedTrack = -1;
+        lineSpeedMph = speeds != null
+                ? speeds.limitAt(pos.line, pos.dist, lastIncreasing, true) : -1f;
+    }
+
+    /** Google-nav style badge: current speed, plus the line speed when we know it. */    /** Google-nav style badge: current speed, plus the line speed when we know it. */
+    private void updateSpeedOverlay() {
+        if (speedOverlay == null) return;
+        // keep the badge (and the limit disc) on screen even when stopped
+        if (pos == null || !pos.valid) {
+            speedOverlay.setVisibility(View.GONE);
+            return;
+        }
+        float mph = speedMps * 2.23694f;
+        if (mph < 0f) mph = 0f;
+        speedValue.setText(String.valueOf(Math.round(mph)));
+        if (lineSpeedMph > 0f) {
+            speedLimit.setText(String.valueOf(Math.round(lineSpeedMph)));
+            speedLimit.setVisibility(View.VISIBLE);
+        } else {
+            speedLimit.setVisibility(View.GONE);
+        }
+        if (speedLimit2 != null) speedLimit2.setVisibility(View.GONE);
+        speedOverlay.setVisibility(View.VISIBLE);
+    }
+
+    @Override
+    public void onStatusChanged(String provider, int status, Bundle extras) {
+    }
+
+    @Override
+    public void onProviderEnabled(String provider) {
+    }
+
+    @Override
+    public void onProviderDisabled(String provider) {
+    }
+
+    private void updateTitle() {
+        if (RouteHolder.route != null) {
+            setTitle(RouteHolder.route.endName);
+            return;
+        }
+        // no route: the chainage belongs in the info bar, not duplicated up here
+        setTitle(getString(R.string.app_name));
+    }
+
+    /** "In 600 yd, bear left onto NWO towards Nuneaton" style guidance. */
+    private String guidanceText() {
+        RouteGraph.Route r = RouteHolder.route;
+        RouteGraph g = RouteHolder.graph;
+        if (r == null || g == null || pos == null || !pos.valid) return null;
+
+        int best = 0;
+        float bestD = Float.MAX_VALUE;
+        for (int i = 0; i < r.nodes.length; i++) {
+            float dx = g.nodeX(r.nodes[i]) - pos.x, dy = g.nodeY(r.nodes[i]) - pos.y;
+            float d = dx * dx + dy * dy;
+            if (d < bestD) { bestD = d; best = i; }
+        }
+        // distance along the route projected onto the nearest segment, so the countdown
+        // moves continuously instead of jumping a whole node at a time
+        float d0 = r.cum[best];
+        float nearOff = Float.MAX_VALUE;
+        for (int k = Math.max(1, best - 1); k <= Math.min(r.nodes.length - 1, best + 1); k++) {
+            float ax = g.nodeX(r.nodes[k - 1]), ay = g.nodeY(r.nodes[k - 1]);
+            float bx = g.nodeX(r.nodes[k]), by = g.nodeY(r.nodes[k]);
+            float dx = bx - ax, dy = by - ay;
+            float l2 = dx * dx + dy * dy;
+            if (l2 <= 0f) continue;
+            float tt = ((pos.x - ax) * dx + (pos.y - ay) * dy) / l2;
+            if (tt < 0f) tt = 0f; else if (tt > 1f) tt = 1f;
+            float px = ax + tt * dx, py = ay + tt * dy;
+            float off = (float) Math.hypot(pos.x - px, pos.y - py);
+            if (off < nearOff) {
+                nearOff = off;
+                d0 = r.cum[k - 1] + tt * (r.cum[k] - r.cum[k - 1]);
+            }
+        }
+
+        float remaining = Math.max(0f, r.total - d0);
+        RouteGraph.Junction next = null;
+        for (RouteGraph.Junction j : r.junctions) {
+            if (r.cum[j.index] > d0 + 1f) { next = j; break; }
+        }
+        String line = best < r.lines.length ? r.lines[best] : "";
+        if ((line == null || line.isEmpty()) && r.lines.length > 1) line = r.lines[Math.min(1, r.lines.length - 1)];
+
+        // half a mile out from a level crossing, say so. Crossings are projected onto the
+        // route so the countdown reflects the distance to the crossing, not to a node.
+        String approach = null;
+        if (features != null) {
+            float reach = 0.5f * 1609.344f;
+
+
+            float bestAlong = Float.MAX_VALUE;
+            RailFeatures.Feature bestF = null;
+            java.util.ArrayList<RailFeatures.Feature> cand = new java.util.ArrayList<>();
+            for (int i = Math.max(1, best); i < r.nodes.length; i++) {
+                // a segment can be far longer than the window (sparse polylines), so stop
+                // only when the segment STARTS beyond the window - breaking on its end
+                // skipped every crossing inside a long segment
+                if (r.cum[i - 1] - d0 > reach) break;
+                float ax = g.nodeX(r.nodes[i - 1]), ay = g.nodeY(r.nodes[i - 1]);
+                float bx = g.nodeX(r.nodes[i]), by = g.nodeY(r.nodes[i]);
+                float dx = bx - ax, dy = by - ay;
+                float l2 = dx * dx + dy * dy;
+                if (l2 <= 0f) continue;
+                cand.clear();
+                features.within((ax + bx) / 2f, (ay + by) / 2f,
+                        60f + (float) Math.sqrt(l2) / 2f, cand);
+                for (RailFeatures.Feature f : cand) {
+                    if (f.type != RailFeatures.CROSSING
+                            && f.type != RailFeatures.JUNCTION
+                            && f.type != RailFeatures.TUNNEL) continue;
+                    float tt = ((f.x - ax) * dx + (f.y - ay) * dy) / l2;
+                    if (tt < 0f) tt = 0f; else if (tt > 1f) tt = 1f;
+                    float px = ax + tt * dx, py = ay + tt * dy;
+                    if (Math.hypot(f.x - px, f.y - py) > 30f) continue;
+                    float along = r.cum[i - 1] + tt * (r.cum[i] - r.cum[i - 1]);
+                    if (along < d0 - 5f || along > d0 + reach) continue;   // behind, or beyond the window
+                    if (along < bestAlong) { bestAlong = along; bestF = f; }
+                }
+            }
+            if (bestF != null) {
+                String label;
+                if (bestF.type == RailFeatures.TUNNEL) {
+                    label = bestF.name.isEmpty() ? "a tunnel" : bestF.name;
+                    if (!label.toLowerCase().contains("tunnel")) label = label + " Tunnel";
+                } else if (bestF.type == RailFeatures.JUNCTION) {
+                    label = bestF.name;
+                } else {
+                    label = crossingLabel(bestF.name);
+                }
+                approach = "Approaching " + label + "  -  " + dist(bestAlong - d0);
+            }
+        }
+
+        StringBuilder sb = new StringBuilder();
+        if (approach != null) sb.append(approach).append("\n");
+        if (next != null) {
+            float toJ = Math.max(0f, r.cum[next.index] - d0);
+            String dir = turnText(next.turnDegrees);
+            // no junctionwording: just say where we are and where the route continues
+            sb.append("On ").append(line).append(",  in ").append(dist(toJ))
+                    .append(" continue onto ").append(next.toLine);
+            if (!next.towards.isEmpty()) sb.append(" towards ").append(next.towards);
+        }
+        sb.append("\n").append(r.endName).append("   ").append(dist(remaining)).append(" remaining");
+
+        return sb.toString();
+    }
+
+    private String dist(float metres) {
+        if (pos != null && pos.unit == 1) {
+            return metres >= 1000f ? String.format("%.1f km", metres / 1000f)
+                    : String.format("%.0f m", metres);
+        }
+        float miles = metres / 1609.344f;
+        if (miles < 0.19f) return String.format("%.0f yd", metres * 1.09361f);
+        return String.format("%.1f mi", miles);
+    }
+
+    /** Names for the simulation type-ahead: stations, junctions and added locations. */
+    private java.util.ArrayList<String> nameSuggestions(String q) {
+        java.util.ArrayList<String> out = new java.util.ArrayList<>();
+        String needle = q == null ? "" : q.trim().toLowerCase();
+        if (data == null || needle.isEmpty()) return out;
+        java.util.ArrayList<String> exact = new java.util.ArrayList<>();
+        java.util.ArrayList<String> byCode = new java.util.ArrayList<>();
+        java.util.ArrayList<String> byName = new java.util.ArrayList<>();
+        java.util.ArrayList<String> loose = new java.util.ArrayList<>();
+        for (RailData.Wpt w : data.wpts) {
+            if (w.name == null || w.name.isEmpty()) continue;
+            String lower = w.name.toLowerCase();
+            String crs = crsOf(w).toLowerCase();
+            boolean nameHit = lower.contains(needle);
+            boolean codeHit = !crs.isEmpty()
+                    && (crs.equals(needle) || crs.startsWith(needle));
+            if (!nameHit && !codeHit) continue;
+            if (crs.equals(needle)) exact.add(w.name);
+            else if (codeHit) byCode.add(w.name);
+            else if (lower.startsWith(needle)) byName.add(w.name);
+            else loose.add(w.name);
+        }
+        for (java.util.ArrayList<String> group : java.util.Arrays.asList(
+                exact, byCode, byName, loose)) {
+            for (String label : group) {
+                if (!out.contains(label)) out.add(label);
+                if (out.size() >= 8) return out;
+            }
+        }
+        if (features != null && features.loaded) {
+            for (RailFeatures.Feature f : features.items) {
+                if (f.name.isEmpty()) continue;
+                if (f.type != RailFeatures.JUNCTION && f.type != RailFeatures.SIGNAL_BOX) continue;
+                if (!f.name.toLowerCase().contains(needle)) continue;
+                if (!out.contains(f.name)) out.add(f.name);
+                if (out.size() >= 8) return out;
+            }
+        }
+        return out;
+    }
+
+    /** "Tamworth [TAM]" -> "Tamworth" so the lookup matches by name. */
+    private static String plainName(String s) {
+        String v = s == null ? "" : s.trim();
+        int b = v.indexOf('[');
+        if (b > 0) v = v.substring(0, b).trim();
+        return v;
+    }
+
+    /** Simulation setup: speed, from/to, and whether to plan a route. */
+    private void showSimulationDialog() {
+        final float dp = getResources().getDisplayMetrics().density;
+        int pad = (int) (16 * dp);
+
+        android.widget.LinearLayout box = new android.widget.LinearLayout(this);
+        box.setOrientation(android.widget.LinearLayout.VERTICAL);
+        box.setPadding(pad, pad, pad, pad);
+
+        final android.widget.AutoCompleteTextView fromBox =
+                new android.widget.AutoCompleteTextView(this);
+        fromBox.setHint("From (blank = your position)");
+        fromBox.setThreshold(2);
+        final android.widget.ArrayAdapter<String> fromAd =
+                new NoFilterAdapter(this, new java.util.ArrayList<String>());
+        fromBox.setAdapter(fromAd);
+        fromBox.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            public void onTextChanged(CharSequence s, int a, int b, int c) {
+                fromAd.clear();
+                fromAd.addAll(nameSuggestions(s.toString()));
+                fromAd.notifyDataSetChanged();
+            }
+            public void afterTextChanged(android.text.Editable s) { }
+        });
+        box.addView(fromBox);
+
+        final android.widget.AutoCompleteTextView toBox =
+                new android.widget.AutoCompleteTextView(this);
+        toBox.setHint("To (start typing a station or junction)");
+        toBox.setThreshold(2);
+        final android.widget.ArrayAdapter<String> toAd =
+                new NoFilterAdapter(this, new java.util.ArrayList<String>());
+        toBox.setAdapter(toAd);
+        toBox.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            public void onTextChanged(CharSequence s, int a, int b, int c) {
+                toAd.clear();
+                toAd.addAll(nameSuggestions(s.toString()));
+                toAd.notifyDataSetChanged();
+            }
+            public void afterTextChanged(android.text.Editable s) { }
+        });
+        box.addView(toBox);
+
+        final android.widget.EditText speedBox = new android.widget.EditText(this);
+        speedBox.setHint("Speed (mph)");
+        speedBox.setText("100");
+        speedBox.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        box.addView(speedBox);
+
+        final android.widget.CheckBox planBox = new android.widget.CheckBox(this);
+        planBox.setText("Plan a route for the simulation");
+        planBox.setChecked(true);
+        box.addView(planBox);
+
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Simulate run")
+                .setView(box)
+                .setPositiveButton("Start", (d, w) -> {
+                    float mph = 100f;
+                    try {
+                        mph = Float.parseFloat(speedBox.getText().toString().trim());
+                    } catch (Exception ignored) {
+                    }
+                    if (mph < 1f) mph = 1f;
+                    if (mph > 2000f) mph = 2000f;   // testing speeds
+                    beginSimulation(plainName(fromBox.getText().toString()),
+                            plainName(toBox.getText().toString()), mph, planBox.isChecked());
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    /** Interpolate a point at a chainage on one line, or null if unavailable. */
+    private float[] pointOnLine(String line, float chain) {
+        if (data == null || line == null) return null;
+        for (RailData.Part p : data.parts) {
+            if (!line.equals(p.line) || p.pts.size() < 2) continue;
+            double total = 0;
+            double[] cum = new double[p.pts.size()];
+            for (int i = 1; i < p.pts.size(); i++) {
+                RailData.Pt a = p.pts.get(i - 1), b = p.pts.get(i);
+                total += Math.hypot(b.x - a.x, b.y - a.y);
+                cum[i] = total;
+            }
+            if (total <= 0) continue;
+            float lo = Math.min(p.start, p.end), hi = Math.max(p.start, p.end);
+            if (chain < lo - 0.01f || chain > hi + 0.01f) continue;
+            double want = (chain - p.start) / (p.end - p.start) * total;
+            for (int i = 1; i < p.pts.size(); i++) {
+                if (cum[i] >= want || i == p.pts.size() - 1) {
+                    double seg = cum[i] - cum[i - 1];
+                    double f = seg <= 0 ? 0 : (want - cum[i - 1]) / seg;
+                    f = Math.max(0, Math.min(1, f));
+                    RailData.Pt a = p.pts.get(i - 1), b = p.pts.get(i);
+                    return new float[]{(float) (a.x + f * (b.x - a.x)),
+                            (float) (a.y + f * (b.y - a.y))};
+                }
+            }
+        }
+        return null;
+    }
+
+    /** Flatten one line's parts into a single polyline with cumulative lengths. */
+    private boolean buildSimPath(String line, float sx, float sy, float ex, float ey) {
+        if (data == null || line == null) return false;
+        java.util.ArrayList<RailData.Part> parts = new java.util.ArrayList<>();
+        for (RailData.Part p : data.parts) {
+            if (line.equals(p.line) && p.pts.size() >= 2) parts.add(p);
+        }
+        if (parts.isEmpty()) return false;
+        parts.sort((a, b) -> Float.compare(a.start, b.start));
+        java.util.ArrayList<Float> xs = new java.util.ArrayList<>();
+        java.util.ArrayList<Float> ys = new java.util.ArrayList<>();
+        for (RailData.Part p : parts) {
+            for (RailData.Pt pt : p.pts) {
+                if (!xs.isEmpty()) {
+                    float lx = xs.get(xs.size() - 1), ly = ys.get(ys.size() - 1);
+                    if (Math.hypot(pt.x - lx, pt.y - ly) < 1f) continue;
+                }
+                xs.add(pt.x);
+                ys.add(pt.y);
+            }
+        }
+        if (xs.size() < 2) return false;
+        simPX = new float[xs.size()];
+        simPY = new float[ys.size()];
+        simPCum = new float[xs.size()];
+        for (int i = 0; i < xs.size(); i++) {
+            simPX[i] = xs.get(i);
+            simPY[i] = ys.get(i);
+            if (i > 0) simPCum[i] = simPCum[i - 1]
+                    + (float) Math.hypot(simPX[i] - simPX[i - 1], simPY[i] - simPY[i - 1]);
+        }
+        simAlong = alongOf(sx, sy);
+        simAlongEnd = alongOf(ex, ey);
+        return simAlongEnd > simAlong + 1f;
+    }
+
+    /** Distance along the flattened polyline of the nearest point. */
+    private float alongOf(float x, float y) {
+        float best = Float.MAX_VALUE, bestAlong = 0f;
+        for (int i = 1; i < simPX.length; i++) {
+            float ax = simPX[i - 1], ay = simPY[i - 1];
+            float bx = simPX[i], by = simPY[i];
+            float dx = bx - ax, dy = by - ay;
+            float l2 = dx * dx + dy * dy;
+            float t = l2 <= 0 ? 0f : ((x - ax) * dx + (y - ay) * dy) / l2;
+            t = Math.max(0f, Math.min(1f, t));
+            float qx = ax + t * dx, qy = ay + t * dy;
+            float d = (float) Math.hypot(x - qx, y - qy);
+            if (d < best) {
+                best = d;
+                bestAlong = simPCum[i - 1] + t * (simPCum[i] - simPCum[i - 1]);
+            }
+        }
+        return bestAlong;
+    }
+
+    /** Point at a distance along the flattened polyline. */
+    private float[] pointAtAlong(float along) {
+        if (simPX == null || along <= 0) return new float[]{simPX[0], simPY[0]};
+        for (int i = 1; i < simPX.length; i++) {
+            if (simPCum[i] >= along || i == simPX.length - 1) {
+                float seg = simPCum[i] - simPCum[i - 1];
+                float f = seg <= 0 ? 0f : (along - simPCum[i - 1]) / seg;
+                f = Math.max(0f, Math.min(1f, f));
+                return new float[]{simPX[i - 1] + f * (simPX[i] - simPX[i - 1]),
+                        simPY[i - 1] + f * (simPY[i] - simPY[i - 1])};
+            }
+        }
+        return new float[]{simPX[simPX.length - 1], simPY[simPY.length - 1]};
+    }
+
+    private void beginSimulation(String fromText, String toText, float mph, boolean planRoute) {
+        if (data == null || RouteHolder.graph == null) {
+            android.widget.Toast.makeText(this, "Network still loading",
+                    android.widget.Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (!RouteHolder.hasPos) {
+            android.widget.Toast.makeText(this, "Waiting for a position",
+                    android.widget.Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        RailData.Wpt from = findStop(fromText);
+        if (!fromText.isEmpty() && from == null) {
+            android.widget.Toast.makeText(this, "Start not found: " + fromText,
+                    android.widget.Toast.LENGTH_SHORT).show();
+            return;
+        }
+        RailData.Wpt to = findStop(toText);
+        if (to == null) {
+            android.widget.Toast.makeText(this, "Destination not found: " + toText,
+                    android.widget.Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        float ax = from == null ? RouteHolder.simX : from.x;
+        float ay = from == null ? RouteHolder.simY : from.y;
+
+        stopSimulation();
+        simMph = mph;
+        simStraight = !planRoute;
+
+        if (planRoute) {
+            RouteHolder.simulating = true;
+            RouteHolder.simX = ax;
+            RouteHolder.simY = ay;
+            RouteHolder.snapshot();
+            RouteHolder.destination = to;
+            RouteHolder.vias.clear();
+            simOwnedRoute = true;
+            pendingSimMph = mph;
+            buildRoute();
+        } else {
+            simOwnedRoute = false;
+            RouteHolder.clearRoute();
+            RouteHolder.simulating = true;
+            RouteHolder.simX = ax;
+            RouteHolder.simY = ay;
+            simAx = ax;
+            simAy = ay;
+            simBx = to.x;
+            simBy = to.y;
+            simStraightLen = (float) Math.hypot(simBx - simAx, simBy - simAy);
+            simStraightDist = 0f;
+            // follow the railway rather than a straight cut across the formation
+            Locator.Pos fromPos = Locator.locateXY(data, ax, ay);
+            Locator.Pos toPos = Locator.locateXY(data, simBx, simBy);
+            simLineName = null;
+            if (fromPos.valid && fromPos.line != null
+                    && buildSimPath(fromPos.line, ax, ay, simBx, simBy)) {
+                simLineName = fromPos.line;
+                simChainFrom = fromPos.dist;
+                simChainTo = toPos.valid ? toPos.dist : fromPos.dist;
+                simChainNow = fromPos.dist;
+                android.util.Log.d("SimRun", "from=" + from.name + " [" + fromPos.line + "]"
+                        + " to=" + to.name + " [" + (toPos.valid ? toPos.line : "?") + "]"
+                        + " along " + simAlong + ".." + simAlongEnd
+                        + " dest=" + to.x + "," + to.y);
+            }
+            // the single line only counts if it actually reaches the destination: where
+            // an ELR ends at a junction its walk stops there even though the journey
+            // continues, so fall through to the network path in that case
+            if (simPX != null) {
+                float[] endPt = pointAtAlong(simAlongEnd);
+                float missBy = endPt == null ? Float.MAX_VALUE
+                        : (float) Math.hypot(endPt[0] - simBx, endPt[1] - simBy);
+                if (missBy > 200f) {
+                    simPX = null;
+                    simLineName = null;
+                }
+            }
+            // a single ELR may end before the destination: walk the network path
+            // across the line boundary, still without showing a planned route
+            if (simLineName == null || simPX == null) {
+                RouteGraph g0 = RouteHolder.graph;
+                if (g0 != null) {
+                    int aNode = g0.nearestNode(ax, ay);
+                    int bNode = g0.nearestNode(simBx, simBy);
+                    RouteGraph.Route rr = g0.routeAllowReversal(aNode, bNode);
+                    if (rr == null) rr = g0.route(aNode, bNode);
+                    if (rr != null && rr.nodes.length > 1 && rr.total > 1f) {
+                        simPX = new float[rr.nodes.length];
+                        simPY = new float[rr.nodes.length];
+                        simPCum = new float[rr.nodes.length];
+                        for (int i = 0; i < rr.nodes.length; i++) {
+                            simPX[i] = g0.nodeX(rr.nodes[i]);
+                            simPY[i] = g0.nodeY(rr.nodes[i]);
+                            simPCum[i] = rr.cum[i];
+                        }
+                        simAlong = 0f;
+                        simAlongEnd = rr.total;
+                        simLineName = "network path";
+                    }
+                }
+            }
+            applyPosition(simAx, simAy);
+            lastSimMs = 0L;
+            simRunning = true;
+            invalidateOptionsMenu();
+            android.widget.Toast.makeText(this,
+                    "Simulating " + Math.round(mph) + " mph without a route",
+                    android.widget.Toast.LENGTH_SHORT).show();
+            simHandler.post(simTick);
+        }
+    }
+
+    /** Called once the simulated route has been built. */
+    private void startRouteSimulation() {
+        final RouteGraph.Route r = RouteHolder.route;
+        if (r == null) return;
+        simStraight = false;
+        simDist = 0f;
+        lastSimMs = 0L;
+        RouteHolder.simulating = true;
+        simRunning = true;
+        invalidateOptionsMenu();
+        android.widget.Toast.makeText(this,
+                "Simulating route at " + Math.round(simMph) + " mph",
+                android.widget.Toast.LENGTH_SHORT).show();
+        simHandler.post(simTick);
+    }
+
+    /** Drop the live route and reset anything that showed it. */
+    private void clearRouteNow() {
+        RouteHolder.clearRoute();
+        RouteHolder.vias.clear();
+        RouteHolder.destination = null;
+        simOwnedRoute = false;
+        mapView.setRoute(null, null);
+        invalidateOptionsMenu();
+        updateTitle();
+        updateHeader();
+    }
+
+    private void stopSimulation() {
+        stickyPick = null;
+        stickyAlong = 0f;
+        lastPickName = null;
+        if (!simRunning) {
+            RouteHolder.simulating = false;
+            return;
+        }
+        simRunning = false;
+        pendingSimMph = -1f;
+        RouteHolder.simulating = false;
+        simHandler.removeCallbacks(simTick);
+        // the badge must not keep showing the fake speed once the run has ended
+        speedMps = 0f;
+        lastSimMs = 0L;
+        updateSpeedOverlay();
+        invalidateOptionsMenu();
+        // a route plotted for the run goes with the run
+        if (simOwnedRoute) {
+            clearRouteNow();
+        }
+        // and the marker goes back to the real position rather than the simulated one
+        if (lastFix != null && data != null) {
+            onLocationChanged(lastFix);
+        }
+        lastHeaderMs = 0;
+        lastHeaderX = Float.NaN;
+        updateHeader();
+        updateTitle();
+        android.widget.Toast.makeText(this, "Simulation stopped",
+                android.widget.Toast.LENGTH_SHORT).show();
+    }
+
+    private final Runnable simTick = new Runnable() {
+        @Override
+        public void run() {
+            if (!simRunning) return;
+            long now = android.os.SystemClock.elapsedRealtime();
+            float dt = lastSimMs == 0L ? 0.05f : (now - lastSimMs) / 1000f;
+            lastSimMs = now;
+            if (dt > 0.5f) dt = 0.5f;                // do not leap after a pause
+            speedMps = simMph * 0.44704f;
+            float step = speedMps * dt;
+
+            if (simStraight) {
+                if (simLineName != null && simPX != null) {
+                    simAlong += step;
+                    boolean done = simAlong >= simAlongEnd;
+                    float[] pt = pointAtAlong(done ? simAlongEnd : simAlong);
+                    applyPosition(pt[0], pt[1]);
+                    if (done) {
+                        android.util.Log.d("SimRun", "finished: along=" + simAlong
+                                + " end=" + simAlongEnd);
+                        stopSimulation();
+                        return;
+                    }
+                    simHandler.postDelayed(this, 50);
+                    return;
+                }
+                simStraightDist += step;
+                float t = simStraightLen <= 0 ? 1f : simStraightDist / simStraightLen;
+                if (t >= 1f) {
+                    applyPosition(simBx, simBy);
+                    stopSimulation();
+                    return;
+                }
+                float sx2 = simAx + t * (simBx - simAx);
+                float sy2 = simAy + t * (simBy - simAy);
+                // a straight cut can pass between parallel tracks, so stick to the
+                // line we started on rather than letting the snap jump sideways
+                RouteGraph sg = RouteHolder.graph;
+                if (sg != null && pos != null && pos.line != null) {
+                    RouteGraph.Snap sn2 = sg.snapToNetworkOnLine(sx2, sy2, pos.line);
+                    if (sn2 != null && sn2.offTrack <= 400f) {
+                        sx2 = sn2.x;
+                        sy2 = sn2.y;
+                    }
+                }
+                applyPosition(sx2, sy2);
+                simHandler.postDelayed(this, 50);
+                return;
+            }
+
+            RouteGraph.Route r = RouteHolder.route;
+            RouteGraph g = RouteHolder.graph;
+            if (r == null || g == null) { stopSimulation(); return; }
+            simDist += step;
+            if (simDist >= r.total) {
+                applyPosition(g.nodeX(r.nodes[r.nodes.length - 1]),
+                        g.nodeY(r.nodes[r.nodes.length - 1]));
+                stopSimulation();
+                return;
+            }
+            int i = 1;
+            while (i < r.nodes.length && r.cum[i] < simDist) i++;
+            float x, y;
+            if (i >= r.nodes.length) {
+                x = g.nodeX(r.nodes[r.nodes.length - 1]);
+                y = g.nodeY(r.nodes[r.nodes.length - 1]);
+            } else {
+                float c0 = r.cum[i - 1], c1 = r.cum[i];
+                float t = c1 <= c0 ? 0f : (simDist - c0) / (c1 - c0);
+                x = g.nodeX(r.nodes[i - 1]) + t * (g.nodeX(r.nodes[i]) - g.nodeX(r.nodes[i - 1]));
+                y = g.nodeY(r.nodes[i - 1]) + t * (g.nodeY(r.nodes[i]) - g.nodeY(r.nodes[i - 1]));
+            }
+            applyPosition(x, y);
+            simHandler.postDelayed(this, 50);
+        }
+    };
+
+    /** Station by name fragment or CRS code. */
+    private RailData.Wpt findStop(String q) {
+        if (data == null || q == null || q.trim().isEmpty()) return null;
+        String s = q.trim().toLowerCase();
+        RailData.Wpt best = null;
+        int bestRank = Integer.MAX_VALUE;
+        for (RailData.Wpt w : data.wpts) {
+            if (w.name == null || w.name.isEmpty()) continue;
+            String lower = w.name.toLowerCase();
+            String crs = crsOf(w).toLowerCase();
+            int rank;
+            if (!crs.isEmpty() && crs.equals(s)) rank = 0;
+            else if (lower.equals(s)) rank = 1;
+            else if (!crs.isEmpty() && crs.startsWith(s)) rank = 2;
+            else if (lower.startsWith(s)) rank = 3;
+            else if (lower.contains(s)) rank = 4;
+            else continue;                       // must actually match something
+            if (rank < bestRank) { bestRank = rank; best = w; }
+        }
+        return best;
+    }
+
+    /** "Weer Lane LC (UWC)" -> "Weer Lane Level Crossing". */
+    private static String crossingLabel(String n) {
+        if (n == null || n.trim().isEmpty()) return "a level crossing";
+        String s = n.trim().replaceAll("\\s*\\([^)]*\\)\\s*$", "");
+        s = s.replaceAll("\\s+LC$", " Level Crossing");
+        if (!s.toLowerCase().contains("crossing")) s = s + " Level Crossing";
+        return s;
+    }
+
+    private static String turnText(int deg) {
+        int a = Math.abs(deg);
+        String side = deg > 0 ? "right" : "left";
+        if (a < 25) return "carry straight on";
+        if (a < 135) return "bear " + side;
+        return "turn " + side;
+    }
+
+    /** "in 1.4 miles" normally, counting down in yards inside a quarter mile. */
+    /** Chainage as miles and yards, or as a decimal mileage. */
+    private String mileageText(float miles) {
+        if (prefs.getBoolean("decimalMiles", false)) {
+            return String.format(java.util.Locale.UK, "%.2f miles", miles);
+        }
+        return Fmt.dist(miles, pos.unit, false);
+    }
+
+    private static String distancePhrase(float miles) {
+        if (miles >= 0.25f) {
+            return String.format(java.util.Locale.UK, "in %.1f miles", miles);
+        }
+        int yards = Math.round(miles * 1760f / 10f) * 10;
+        if (yards < 10) yards = 10;
+        return "in " + yards + " yds";
+    }
+
+    /**
+     * Dataset junctions are often called "Connection to X"; where a named OSM junction
+     * sits very close by, prefer its name everywhere the app shows the location.
+     */
+    private void applyOsmJunctionNames() {
+        if (data == null || features == null || !features.loaded) return;
+        int renamed = 0;
+        for (RailData.Wpt w : data.wpts) {
+            String nm = w.name == null ? "" : w.name.toLowerCase();
+            if (!nm.startsWith("connection to")) continue;
+            RailFeatures.Feature best = null;
+            float bestD = 120f;
+            for (RailFeatures.Feature f : features.items) {
+                if (f.type != RailFeatures.JUNCTION || f.name.isEmpty()) continue;
+                float d = (float) Math.hypot(f.x - w.x, f.y - w.y);
+                if (d < bestD) { bestD = d; best = f; }
+            }
+            if (best != null) {
+                w.name = best.name;
+                renamed++;
+            }
+        }
+        if (renamed > 0) {
+            if (mapView != null) mapView.invalidate();
+            if (lineView != null) lineView.invalidate();
+        }
+    }
+
+    /**
+     * Nearest named OSM feature ahead on the current line, within maxMiles.
+     * Returns its display label and writes the distance in miles to out[0].
+     */
+    private String featureAhead(float maxMiles, float[] out) {
+        if (features == null || !features.loaded || data == null) return null;
+        if (pos == null || !pos.valid || pos.line == null || pos.line.isEmpty()) return null;
+        RailFeatures.Feature best = null;
+        float bestAhead = Float.MAX_VALUE;
+        float window = Math.max(1200f, maxMiles * 1609.344f);
+        for (RailFeatures.Feature f : features.items) {
+            if (f.type != RailFeatures.JUNCTION && f.type != RailFeatures.SIGNAL_BOX) continue;
+            if (f.name.isEmpty()) continue;
+            if (Math.hypot(f.x - pos.x, f.y - pos.y) > window) continue;
+            RouteGraph.Snap sn = RouteHolder.graph == null ? null
+                    : RouteHolder.graph.snapToNetworkOnLine(f.x, f.y, pos.line);
+            if (sn == null || sn.offTrack > 30f) continue;
+            // the feature must actually belong to our line: if the nearest track overall
+            // is a different one, it is somebody else's junction however close it sits
+            Locator.Pos own = Locator.locateXY(data, f.x, f.y);
+            if (!own.valid || !pos.line.equals(own.line)) continue;
+            if (own.offset > 30f) continue;
+            Locator.Pos sp = Locator.locateXY(data, sn.x, sn.y);
+            if (!sp.valid) continue;
+            float ahead = sp.dist - pos.dist;
+            if (!lastIncreasing) ahead = -ahead;
+            if (ahead < 0.01f || ahead > maxMiles) continue;
+            if (ahead < bestAhead) {
+                bestAhead = ahead;
+                best = f;
+            }
+        }
+        if (best == null) return null;
+        if (out != null && out.length > 0) out[0] = bestAhead;
+        return best.name;
+    }
+
+    /**
+     * Nearest junction or level crossing ahead on the current line, using only our
+     * position and heading - so it works with no route planned, in the real world
+     * or in a simulation.
+     */
+    private String approachAhead() {
+        if (features == null || !features.loaded || data == null) return null;
+        if (pos == null || !pos.valid || pos.line == null || pos.line.isEmpty()) return null;
+        RailFeatures.Feature best = null;
+        float bestAhead = Float.MAX_VALUE;
+        for (RailFeatures.Feature f : features.items) {
+            if (f.type != RailFeatures.CROSSING && f.type != RailFeatures.JUNCTION
+                    && f.type != RailFeatures.TUNNEL) continue;
+            if (Math.hypot(f.x - pos.x, f.y - pos.y) > 1200f) continue;
+            RouteGraph.Snap sn = RouteHolder.graph == null ? null
+                    : RouteHolder.graph.snapToNetworkOnLine(f.x, f.y, pos.line);
+            if (sn == null || sn.offTrack > 30f) continue;
+            // the feature must actually belong to our line: if the nearest track overall
+            // is a different one, it is somebody else's junction however close it sits
+            Locator.Pos own = Locator.locateXY(data, f.x, f.y);
+            if (!own.valid || !pos.line.equals(own.line)) continue;
+            if (own.offset > 30f) continue;
+            Locator.Pos sp = Locator.locateXY(data, sn.x, sn.y);
+            if (!sp.valid) continue;
+            float ahead = sp.dist - pos.dist;
+            if (!lastIncreasing) ahead = -ahead;
+            if (ahead < 0.01f || ahead > 0.5f) continue;   // ahead, within half a mile
+            if (ahead < bestAhead) {
+                bestAhead = ahead;
+                best = f;
+            }
+        }
+        if (best == null) return null;
+        String label;
+        if (best.type == RailFeatures.TUNNEL) {
+            label = best.name.isEmpty() ? "a tunnel" : best.name;
+            if (!label.toLowerCase().contains("tunnel")) label = label + " Tunnel";
+        } else if (best.type == RailFeatures.JUNCTION) {
+            label = best.name;
+        } else {
+            label = crossingLabel(best.name);
+        }
+        return "Approaching " + label + "  -  " + dist(bestAhead * 1609.344f);
+    }
+
+    /** Stations indexed by a coarse grid, so route lookups stay cheap. */
+    private java.util.HashMap<Long, java.util.ArrayList<RailData.Wpt>> stationCells;
+    /** Metres along the route to the station returned by nextStationOnRoute(). */
+    private float nextStationAlongM;
+    private String lastPickName;
+    /** Station currently being counted down to; held until we are past it. */
+    private RailData.Wpt stickyPick;
+    /** Fixed along-route position of the held station, captured when it was chosen. */
+    private float stickyAlong;
+
+    private long cellKey(int cx, int cy) {
+        return ((long) cx << 32) ^ (cy & 0xFFFFFFFFL);
+    }
+
+    private void buildStationCells() {
+        if (stationCells != null || data == null) return;
+        stationCells = new java.util.HashMap<>();
+        for (RailData.Wpt w : data.wpts) {
+            if (!"G01".equals(w.group)) continue;
+            if (w.name == null || w.name.isEmpty()) continue;
+            if (w.name.toLowerCase().startsWith("connection to")) continue;
+            int cx = Math.round(w.x / 200f), cy = Math.round(w.y / 200f);
+            Long k = cellKey(cx, cy);
+            java.util.ArrayList<RailData.Wpt> cell = stationCells.get(k);
+            if (cell == null) {
+                cell = new java.util.ArrayList<>(2);
+                stationCells.put(k, cell);
+            }
+            cell.add(w);
+        }
+    }
+
+    /** Distance from a point to a line segment, in metres. */
+    private static float distToSegment(float x, float y, float ax, float ay, float bx, float by) {
+        float dx = bx - ax, dy = by - ay;
+        float l2 = dx * dx + dy * dy;
+        float t = l2 <= 0 ? 0f : ((x - ax) * dx + (y - ay) * dy) / l2;
+        t = Math.max(0f, Math.min(1f, t));
+        return (float) Math.hypot(x - (ax + t * dx), y - (ay + t * dy));
+    }
+
+    /** Distance along the route of a point, projected near node i. */
+    private float alongOnRoute(RouteGraph.Route r, RouteGraph g, int i, float x, float y) {
+        float best = Float.MAX_VALUE;
+        float bestAlong = r.cum[Math.max(0, Math.min(r.cum.length - 1, i))];
+        for (int k = Math.max(1, i - 40); k <= Math.min(r.nodes.length - 1, i + 40); k++) {
+            float ax = g.nodeX(r.nodes[k - 1]), ay = g.nodeY(r.nodes[k - 1]);
+            float bx = g.nodeX(r.nodes[k]), by = g.nodeY(r.nodes[k]);
+            float dx = bx - ax, dy = by - ay;
+            float l2 = dx * dx + dy * dy;
+            if (l2 <= 0f) continue;
+            float tt = ((x - ax) * dx + (y - ay) * dy) / l2;
+            tt = Math.max(0f, Math.min(1f, tt));
+            float px = ax + tt * dx, py = ay + tt * dy;
+            float off = (float) Math.hypot(x - px, y - py);
+            if (off < best) {
+                best = off;
+                bestAlong = r.cum[k - 1] + tt * (r.cum[k] - r.cum[k - 1]);
+            }
+        }
+        return bestAlong;
+    }
+
+    /** Next station along the planned route, which may be on another ELR. */
+    private RailData.Wpt nextStationOnRoute() {
+        RouteGraph.Route r = RouteHolder.route;
+        RouteGraph g = RouteHolder.graph;
+        if (r == null || g == null || pos == null || !pos.valid) return null;
+        buildStationCells();
+        nextStationAlongM = 0f;
+        if (stationCells == null || stationCells.isEmpty()) return null;
+        int best = 0;
+        float bestD = Float.MAX_VALUE;
+        for (int i = 0; i < r.nodes.length; i++) {
+            float dx = g.nodeX(r.nodes[i]) - pos.x, dy = g.nodeY(r.nodes[i]) - pos.y;
+            float d = dx * dx + dy * dy;
+            if (d < bestD) { bestD = d; best = i; }
+        }
+        // stations we have just passed: a second station recorded at the same place
+        // (Wigan Wallgate sits beside North Western) must not become the next stop
+        java.util.ArrayList<float[]> passed = new java.util.ArrayList<>();
+        for (int i = Math.max(0, best - 30); i < best; i++) {
+            // only clearly behind: the nearest node can sit a little past us, so a
+            // tight window made stations we had not reached look already passed
+            if (r.cum[best] - r.cum[i] < 250f) continue;
+            float nx = g.nodeX(r.nodes[i]), ny = g.nodeY(r.nodes[i]);
+            int bx = Math.round(nx / 200f), by = Math.round(ny / 200f);
+            for (int ax = -2; ax <= 2; ax++) {
+                for (int ay = -2; ay <= 2; ay++) {
+                    java.util.ArrayList<RailData.Wpt> cellP =
+                            stationCells.get(cellKey(bx + ax, by + ay));
+                    if (cellP != null) for (RailData.Wpt wp2 : cellP) passed.add(new float[]{wp2.x, wp2.y});
+                }
+            }
+        }
+        // where we are along the route, projected onto the segment we are beside:
+        // using the nearest NODE made the countdown jump a whole node (~0.2 mi) at a time
+        float d0 = r.cum[best];
+        float nearOff = Float.MAX_VALUE;
+        for (int k = Math.max(1, best - 1); k <= Math.min(r.nodes.length - 1, best + 1); k++) {
+            float ax = g.nodeX(r.nodes[k - 1]), ay = g.nodeY(r.nodes[k - 1]);
+            float bx = g.nodeX(r.nodes[k]), by = g.nodeY(r.nodes[k]);
+            float dx = bx - ax, dy = by - ay;
+            float l2 = dx * dx + dy * dy;
+            if (l2 <= 0f) continue;
+            float tt = ((pos.x - ax) * dx + (pos.y - ay) * dy) / l2;
+            if (tt < 0f) tt = 0f; else if (tt > 1f) tt = 1f;
+            float px = ax + tt * dx, py = ay + tt * dy;
+            float off = (float) Math.hypot(pos.x - px, pos.y - py);
+            if (off < nearOff) {
+                nearOff = off;
+                d0 = r.cum[k - 1] + tt * (r.cum[k] - r.cum[k - 1]);
+            }
+        }
+        // hold the previous answer until it is genuinely behind us, so the display
+        // cannot jump to a later station while the current one is still ahead
+        if (stickyPick != null && simRunning) {
+            android.util.Log.d("SimTrace", "STICKY try " + stickyPick.name);
+        }
+        if (stickyPick != null) {
+            float remain = stickyAlong - d0;
+            if (simRunning) {
+                android.util.Log.d("SimTrace", "STICKY " + stickyPick.name
+                        + " stA=" + Math.round(stickyAlong) + " d0=" + Math.round(d0)
+                        + " remain=" + Math.round(remain));
+            }
+            if (remain > 0f && remain < 40000f) {   // only hold within ~25 miles
+                nextStationAlongM = remain;
+                return stickyPick;
+            }
+        }
+        RailData.Wpt pick = null;
+        float pickDist = Float.MAX_VALUE;
+        float pickAlong = 0f;
+        float pickScore = Float.MAX_VALUE;
+        for (int i = best + 1; i < r.nodes.length; i++) {
+            // measure from the station's own dot, not from a nearby route node, so we
+            // only move on once we are actually past the marker on the map
+            float stAlong = alongOnRoute(r, g, i, 0f, 0f);
+            float along = stAlong;
+            // no horizon: the next station may be many miles away, and we still want it
+            if (pick != null && along > pickAlong + 3200f) break;
+            float nx = g.nodeX(r.nodes[i]), ny = g.nodeY(r.nodes[i]);
+            float px = g.nodeX(r.nodes[i - 1]), py = g.nodeY(r.nodes[i - 1]);
+            int bx = Math.round(nx / 200f), by = Math.round(ny / 200f);
+            for (int ax = -2; ax <= 2; ax++) {
+                for (int ay = -2; ay <= 2; ay++) {
+                    java.util.ArrayList<RailData.Wpt> cell =
+                            stationCells.get(cellKey(bx + ax, by + ay));
+                    if (cell == null) continue;
+                    for (RailData.Wpt w : cell) {
+                    float stA = alongOnRoute(r, g, i, w.x, w.y);
+                    float alongW = stA - d0;
+                    if (alongW < 40f) {
+                        android.util.Log.d("PickDbg", "skip " + w.name
+                                + " alongW=" + Math.round(alongW) + " d0=" + Math.round(d0)
+                                + " stA=" + Math.round(stA));
+                        continue;
+                    }
+                    float d = distToSegment(w.x, w.y, px, py, nx, ny);
+                    if (d > 300f) continue;        // same railway, generous offset
+                    boolean duplicate = false;
+                    for (float[] pp : passed) {
+                        if (Math.hypot(w.x - pp[0], w.y - pp[1]) < 250f) {
+                            duplicate = true;
+                            break;
+                        }
+                    }
+                    if (w.name != null && (w.name.contains("Wigan") || w.name.contains("Euxton")
+                            || w.name.contains("Leyland"))) {
+                    }
+                    if (duplicate) continue;
+                    // the route must actually be running on this station's line nearby:
+                    // Wigan Wallgate sits metres from North Western on another ELR
+
+                    // earliest station ALONG the route wins: offsets vary widely between
+                    // the dataset and the drawn track, but order along the line does not
+                    if (pick == null || alongW < pickAlong - 2f
+                            || (Math.abs(alongW - pickAlong) <= 2f && d < pickDist)) {
+                        pickDist = d;
+                        pick = w;
+                        pickAlong = alongW;
+                    }
+                    }
+                }
+            }
+        }
+        if (simRunning) {
+            android.util.Log.d("SimTrace", "SEARCH best=" + best + " cumBest="
+                    + Math.round(r.cum[best]) + " d0=" + Math.round(d0)
+                    + " pick=" + (pick == null ? "null" : pick.name)
+                    + " pickAlong=" + Math.round(pickAlong)
+                    + " pickDist=" + Math.round(pickDist));
+        }
+        if (pick != null) {
+            stickyPick = pick;
+            stickyAlong = d0 + pickAlong;
+            if (lastPickName == null || !lastPickName.equals(pick.name)) {
+                android.util.Log.d("PickDbg", "NOW " + pick.name
+                        + " along=" + Math.round(pickAlong) + " d0=" + Math.round(d0)
+                        + " pos.dist=" + pos.dist + " line=" + pos.line);
+                lastPickName = pick.name;
+            }
+            nextStationAlongM = pickAlong;
+            return pick;
+        }
+        return null;
+    }
+
+    /** First station ahead on the current line, whatever else sits between. */
+    private RailData.Wpt nextStationAhead() {
+        if (data == null || pos == null || !pos.valid || pos.line == null) return null;
+        java.util.ArrayList<RailData.Wpt> list = data.byLine.get(pos.line);
+        if (list == null) return null;
+        RailData.Wpt best = null;
+        float bestAhead = Float.MAX_VALUE;
+        for (RailData.Wpt w : list) {
+            if (!"G01".equals(w.group)) continue;
+            if (w.name == null || w.name.isEmpty()) continue;
+            if (w.name.toLowerCase().startsWith("connection to")) continue;
+            float ahead = w.dist - pos.dist;
+            if (!lastIncreasing) ahead = -ahead;
+            if (ahead <= 0.001f) continue;
+            if (ahead < bestAhead) { bestAhead = ahead; best = w; }
+        }
+        return best;
+    }
+
+    private void updateHeader() {
+        if (data == null) {
+            header.setText("No dataset loaded");
+            return;
+        }
+        if (!Projection.supported(data.projection)) {
+            header.setText("Projection not supported yet: " + data.projection);
+            return;
+        }
+        if (pos == null) {
+            header.setText("Waiting for location...");
+            return;
+        }
+        if (!pos.inBounds) {
+            header.setText("Invalid location - outside " + dataset);
+            return;
+        }
+        if (!pos.valid) {
+            header.setText("No matching line code\n" + dataset);
+            return;
+        }
+        StringBuilder sb = new StringBuilder();
+        sb.append(pos.line).append("   ").append(mileageText(pos.dist));
+        RailData.Wpt next;
+        float metresAhead = -1f;
+        if (RouteHolder.route != null) {
+            next = nextStationOnRoute();
+            metresAhead = nextStationAlongM;      // along the route, or unknown
+        } else {
+            next = nextStationAhead();
+        }
+        if (simRunning) {
+            android.util.Log.d("SimTrace", "HDR route=" + (RouteHolder.route != null)
+                    + " line=" + pos.line + " dist=" + Math.round(pos.dist * 100f) / 100f
+                    + " next=" + (next == null ? "null" : next.name)
+                    + " ahead_m=" + Math.round(metresAhead)
+                    + " nextAlongM=" + Math.round(nextStationAlongM)
+                    + " sticky=" + (stickyPick == null ? "null" : stickyPick.name));
+        }
+        if (next != null) {
+            if (metresAhead <= 0f && RouteHolder.route == null) {
+                metresAhead = Math.abs(next.dist - pos.dist) * 1609.344f;
+            }
+            // with a route, only the along-route distance is meaningful: chainages on
+            // different ELRs cannot be subtracted, which is what produced 200+ miles
+            if (metresAhead > 0f) {
+                sb.append("\nNext: ").append(next.name)
+                        .append("   ").append(dist(metresAhead));
+            }
+        }
+        if (offsetText != null) {
+            if (lastFix != null) {
+                offsetText.setText("offset " + Math.round(pos.offset) + " m   "
+                        + Fmt.compass(pos.bearing));
+                offsetText.setVisibility(View.VISIBLE);
+            } else {
+                offsetText.setVisibility(View.GONE);
+            }
+        }
+        // route guidance is added below the position lines, never instead of them
+        String guidance = guidanceText();
+        if (guidance != null && !guidance.isEmpty()) {
+            sb.append("\n").append(guidance);
+        } else {
+            // no route: still call out what we are coming up on
+            String ap = approachAhead();
+            if (ap != null) sb.append("\n").append(ap);
+        }
+        header.setText(sb.toString());
+    }
+
+    @Override
+    public boolean onCreateOptionsMenu(Menu menu) {
+        menu.add(0, 6, 0, "Search")
+                .setIcon(android.R.drawable.ic_menu_search)
+                .setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM);
+        menu.add(0, 1, 1, mapMode ? "Line view" : "Map view");
+        if (mapMode) menu.add(0, 10, 2, mapView != null && mapView.isHeadingUp()
+                ? "North up" : "Heading up");
+        if (mapMode) menu.add(0, 12, 3, mapView != null && mapView.isSatellite()
+                ? "Satellite off" : "Satellite imagery");
+        menu.add(0, 11, 3, prefs.getBoolean("decimalMiles", false)
+                ? "Mileage as chainage" : "Mileage as decimal");
+        if (RouteHolder.route != null) menu.add(0, 7, 2, "Add via...");
+        if (RouteHolder.route != null) menu.add(0, 8, 3, "Edit route...");
+        if (RouteHolder.route != null) menu.add(0, 5, 4, "Stop route");
+        menu.add(0, 9, 5, simRunning ? "Stop simulation" : "Simulate run...");
+        menu.add(0, 3, 3, "Re-centre");
+        menu.add(0, 2, 4, "Settings");
+        return true;
+    }
+
+    @Override
+    public boolean onOptionsItemSelected(MenuItem item) {
+        if (item.getItemId() == 1) {
+            mapMode = !mapMode;
+            prefs.edit().putBoolean("mapMode", mapMode).apply();
+            invalidateOptionsMenu();
+            applyOptions();
+            return true;
+        }
+        if (item.getItemId() == 11) {
+            boolean dec = !prefs.getBoolean("decimalMiles", false);
+            prefs.edit().putBoolean("decimalMiles", dec).apply();
+            invalidateOptionsMenu();
+            if (pos != null && pos.valid) updateHeader();
+            return true;
+        }
+        if (item.getItemId() == 10) {
+            boolean up = mapView != null && !mapView.isHeadingUp();
+            if (mapView != null) mapView.setHeadingUp(up);
+            prefs.edit().putBoolean("headingUp", up).apply();
+            invalidateOptionsMenu();
+            return true;
+        }
+        if (item.getItemId() == 8) {
+            editRoute();
+            return true;
+        }
+        if (item.getItemId() == 7) {
+            searchMode = 1;
+            showSearch();
+            return true;
+        }
+        if (item.getItemId() == 12) {
+            if (mapView != null) {
+                boolean on = !mapView.isSatellite();
+                mapView.setSatellite(on);
+                prefs.edit().putBoolean("satellite", on).apply();
+            }
+            invalidateOptionsMenu();
+            return true;
+        }
+        if (item.getItemId() == 9) {
+            if (simRunning) stopSimulation(); else showSimulationDialog();
+            return true;
+        }
+        if (item.getItemId() == 5) {
+            stopSimulation();
+            clearRouteNow();
+            return true;
+        }
+        if (item.getItemId() == 6) {
+            showSearch();
+            return true;
+        }
+        if (item.getItemId() == 3) {
+            // Panning turns tracking off so the view stays where you put it; this puts it back.
+            lineView.setAutoTrack(true);
+            mapView.setAutoTrack(true);
+            return true;
+        }
+        if (item.getItemId() == 2) {
+            startActivity(new Intent(this, SettingsActivity.class));
+            return true;
+        }
+        return super.onOptionsItemSelected(item);
+    }
+
+    /** Suggestions are already filtered, so stop ArrayAdapter filtering them again. */
+    private static final class NoFilterAdapter extends android.widget.ArrayAdapter<String> {
+        NoFilterAdapter(android.content.Context c, java.util.ArrayList<String> items) {
+            super(c, android.R.layout.simple_dropdown_item_1line, items);
+        }
+
+        @Override
+        public android.widget.Filter getFilter() {
+            return new android.widget.Filter() {
+                @Override
+                protected FilterResults performFiltering(CharSequence c) {
+                    java.util.ArrayList<String> keep = new java.util.ArrayList<>();
+                    for (int i = 0; i < getCount(); i++) keep.add(getItem(i));
+                    FilterResults r = new FilterResults();
+                    r.values = keep;
+                    r.count = keep.size();
+                    return r;
+                }
+
+                @Override
+                protected void publishResults(CharSequence c, FilterResults r) {
+                    // leave the adapter as we set it
+                }
+            };
+        }
+    }
+}

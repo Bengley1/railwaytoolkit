@@ -1,0 +1,677 @@
+package uk.co.rg21.mileposts.mod;
+
+import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.view.GestureDetector;
+import android.view.MotionEvent;
+import android.view.ScaleGestureDetector;
+import android.view.View;
+
+/** Geographic view: track polylines, waypoints and the current position. */
+public class MapView extends View {
+
+    private static final int COL_BG = 0xFF101214;
+
+    private RailData data;
+    private Locator.Pos pos;
+
+    private float centreX, centreY;
+    private TileLayer tiles;
+    private boolean satellite = false;
+    private float mpp = 2.0f;          // metres per pixel
+    private boolean haveCentre;
+    private boolean autoTrack = true;
+    private boolean headingUp = false;
+    private float bearing = 0f;        // displayed rotation, eased toward the target
+    private float bearingTarget = 0f;  // direction of travel, degrees from north
+    private long lastFrame = 0L;
+    private float targetX = Float.NaN, targetY = Float.NaN;
+    private long lastPanFrame = 0L;
+    /** Where our own position sits vertically: 0.5 = centre, 0.72 = lower down. */
+    private static final float ANCHOR_HEADING_UP = 0.80f;
+    private float anchorY = 0f;
+    private long lastInteraction = 0L;
+    private long movingSince = 0L;
+    private float speedMps = 0f;
+
+    public interface FollowListener { void onFollowChanged(boolean following); }
+    private FollowListener followListener;
+    private String groupFilter = "";
+
+    public interface CandidateListener { void onCandidate(RailData.Wpt w); }
+
+    /** Long-press anywhere on the map: caller decides whether it is a destination or a via. */
+    public interface MapLongPressListener { void onMapLongPress(float worldX, float worldY); }
+
+    /** A tap landed on (or near) a named location. */
+    public interface LocationTapListener { void onLocationTap(float worldX, float worldY); }
+    private LocationTapListener locationTapListener;
+
+    public void setLocationTapListener(LocationTapListener l) { locationTapListener = l; }
+
+    /** Press-and-hold on the blue route line, then drag it somewhere else. */
+    public interface RouteDragListener {
+        void onRouteDragStart();
+        void onRouteDragEnd(float startX, float startY, float endX, float endY);
+    }
+
+    private java.util.ArrayList<RailData.Wpt> candidates = new java.util.ArrayList<>();
+    private final java.util.ArrayList<android.graphics.RectF> labelRects = new java.util.ArrayList<>();
+    private CandidateListener candidateListener;
+    private MapLongPressListener longPressListener;
+    private RouteDragListener routeDragListener;
+    private RailFeatures features;
+    private final Paint pCross = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint pJunc = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint pAttr = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private boolean draggingRoute;
+    private float dragStartX, dragStartY, dragX, dragY;
+
+    private final Paint pCand = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint pBg = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint pLabelBg = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint pTrack = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint pRoute = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint pWpt = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint pText = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint pMark = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Path path = new Path();
+
+    private final GestureDetector gesture;
+    private final ScaleGestureDetector scale;
+
+    public MapView(Context c) {
+        super(c);
+        pTrack.setColor(0xFFE8E8C8);
+        pTrack.setStyle(Paint.Style.STROKE);
+        pTrack.setStrokeWidth(2.5f);
+        pWpt.setColor(0xFFF2E8A2);
+        pCand.setColor(0xFFFF9F1C);
+        pBg.setColor(0xFF101214);
+        pLabelBg.setColor(0xE6101214);
+        pRoute.setColor(0xFF4FC3F7);
+        pRoute.setStyle(Paint.Style.STROKE);
+        pRoute.setStrokeWidth(7f);
+        pText.setColor(0xFFEDEDED);
+        pText.setTextSize(30f);
+        pMark.setColor(0xFFF2E8A2);
+        pCross.setColor(0xFFFFB74D);
+        pCross.setStyle(Paint.Style.STROKE);
+        pCross.setStrokeWidth(2.5f);
+        pJunc.setColor(0xFF9CCC65);
+        pJunc.setStyle(Paint.Style.STROKE);
+        pJunc.setStrokeWidth(2.5f);
+        pAttr.setColor(0xFF8A8F94);
+        pAttr.setTextSize(22f);
+
+        gesture = new GestureDetector(c, new GestureDetector.SimpleOnGestureListener() {
+            @Override
+            public boolean onDown(MotionEvent e) { return true; }
+
+            @Override
+            public void onLongPress(MotionEvent e) {
+                performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+                float[] tw2 = new float[2];
+                screenToWorld(e.getX(), e.getY(), tw2);
+                float wx = tw2[0];
+                float wy = tw2[1];
+
+                // holding the blue line means "take the route this way"
+                if (routeX != null && routeX.length > 1
+                        && distanceToRoutePx(e.getX(), e.getY()) < 48f) {
+                    draggingRoute = true;
+                    dragStartX = wx;
+                    dragStartY = wy;
+                    dragX = wx;
+                    dragY = wy;
+                    if (routeDragListener != null) routeDragListener.onRouteDragStart();
+                    invalidate();
+                    return;
+                }
+                if (longPressListener != null) longPressListener.onMapLongPress(wx, wy);
+            }
+
+            @Override
+            public boolean onSingleTapUp(MotionEvent e) {
+                if (locationTapListener != null) {
+                    float[] tw = new float[2];
+                    screenToWorld(e.getX(), e.getY(), tw);
+                    locationTapListener.onLocationTap(tw[0], tw[1]);
+                    return true;
+                }
+                if (candidates.isEmpty() || candidateListener == null) return false;
+                for (int i = 0; i < labelRects.size() && i < candidates.size(); i++) {
+                    if (labelRects.get(i).contains(e.getX(), e.getY())) {
+                        candidateListener.onCandidate(candidates.get(i));
+                        return true;
+                    }
+                }
+                float[] tw2 = new float[2];
+                screenToWorld(e.getX(), e.getY(), tw2);
+                float wx = tw2[0];
+                float wy = tw2[1];
+                RailData.Wpt best = null;
+                float bestD = Float.MAX_VALUE;
+                for (RailData.Wpt w : candidates) {
+                    float d = (float) Math.hypot(w.x - wx, w.y - wy);
+                    if (d < bestD) { bestD = d; best = w; }
+                }
+                if (best != null && bestD / mpp < 60f) {
+                    candidateListener.onCandidate(best);
+                    return true;
+                }
+                return false;
+            }
+
+            @Override
+            public boolean onScroll(MotionEvent e1, MotionEvent e2, float dx, float dy) {
+                setFollow(false);
+                // GestureDetector reports (previous - current), so a finger moving right/up gives
+                // positive dx/dy. Screen y is inverted against world northing, hence the -dy.
+                float pdx = dx, pdy = dy;
+                if (headingUp) {
+                    // the drag arrives in screen pixels; rotate it back into world axes
+                    double a = Math.toRadians(bearing);
+                    double c = Math.cos(a), s = Math.sin(a);
+                    pdx = (float) (dx * c - dy * s);
+                    pdy = (float) (dx * s + dy * c);
+                }
+                centreX += pdx * mpp;
+                centreY -= pdy * mpp;
+                invalidate();
+                return true;
+            }
+        });
+        scale = new ScaleGestureDetector(c, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            @Override
+            public boolean onScale(ScaleGestureDetector d) {
+                mpp = Math.max(0.15f, Math.min(60f, mpp / d.getScaleFactor()));
+                invalidate();
+                return true;
+            }
+        });
+    }
+
+    public void setData(RailData d) { data = d; invalidate(); }
+
+    public void setCandidateListener(CandidateListener l) { candidateListener = l; }
+
+    public void setLongPressListener(MapLongPressListener l) { longPressListener = l; }
+
+    public void setRouteDragListener(RouteDragListener l) { routeDragListener = l; }
+
+    public void setFeatures(RailFeatures f) { features = f; invalidate(); }
+
+    /** Shortest distance in pixels from a screen point to the drawn route. */
+    private float distanceToRoutePx(float px, float py) {
+        if (routeX == null || routeX.length < 2) return Float.MAX_VALUE;
+        float[] wpt = new float[2];
+        screenToWorld(px, py, wpt);
+        float best = Float.MAX_VALUE;
+        for (int i = 1; i < routeX.length; i++) {
+            float ax = routeX[i - 1], ay = routeY[i - 1];
+            float bx = routeX[i], by = routeY[i];
+            float vx = bx - ax, vy = by - ay;
+            float l2 = vx * vx + vy * vy;
+            float t = l2 <= 0f ? 0f : ((wpt[0] - ax) * vx + (wpt[1] - ay) * vy) / l2;
+            if (t < 0f) t = 0f;
+            else if (t > 1f) t = 1f;
+            float d = (float) Math.hypot(wpt[0] - (ax + t * vx), wpt[1] - (ay + t * vy));
+            if (d < best) best = d;
+        }
+        return best / mpp;                 // back to pixels
+    }
+
+    public float getMetresPerPixel() { return mpp; }
+
+    /** Jump straight to a world position at a chosen zoom. */
+    public void centreOn(float x, float y, float metresPerPixel) {
+        centreX = x;
+        centreY = y;
+        haveCentre = true;
+        mpp = metresPerPixel;
+        invalidate();
+    }
+
+    /** Show search candidates as pins and frame them on screen. */
+    public void setCandidates(java.util.ArrayList<RailData.Wpt> list, boolean fit) {
+        candidates = list == null ? new java.util.ArrayList<>() : list;
+        if (fit && !candidates.isEmpty()) fitToCandidates();
+        invalidate();
+    }
+
+    public void clearCandidates() {
+        candidates = new java.util.ArrayList<>();
+        invalidate();
+    }
+
+    private void fitToCandidates() {
+        float minX = Float.MAX_VALUE, minY = Float.MAX_VALUE;
+        float maxX = -Float.MAX_VALUE, maxY = -Float.MAX_VALUE;
+        for (RailData.Wpt w : candidates) {
+            minX = Math.min(minX, w.x); maxX = Math.max(maxX, w.x);
+            minY = Math.min(minY, w.y); maxY = Math.max(maxY, w.y);
+        }
+        centreX = (minX + maxX) / 2f;
+        centreY = (minY + maxY) / 2f;
+        haveCentre = true;
+        setFollow(false);               // do not snap back to the GPS fix
+        final float spanX = Math.max(250f, maxX - minX);
+        final float spanY = Math.max(250f, maxY - minY);
+        // Defer to a layout pass: at search time the view may not be measured yet.
+        post(() -> {
+            int w = getWidth(), h = getHeight();
+            if (w < 50 || h < 50) {
+                w = Math.max(w, 1080);
+                h = Math.max(h, 1800);
+            }
+            float needX = spanX / Math.max(1, w - 200);
+            float needY = spanY / Math.max(1, h - 500);
+            mpp = Math.max(0.4f, Math.min(12f, Math.max(needX, needY)));
+            android.util.Log.i("MapView", "fit: span=" + spanX + "x" + spanY
+                    + " view=" + getWidth() + "x" + getHeight() + " mpp=" + mpp
+                    + " centre=" + centreX + "," + centreY);
+            invalidate();
+        });
+    }
+
+    private float[] routeX, routeY;
+
+    /** Highlight the planned route (world coordinates pulled from the graph). */
+    public void setRoute(RouteGraph g, RouteGraph.Route r) {
+        if (g == null || r == null) {
+            routeX = null;
+            routeY = null;
+        } else {
+            routeX = new float[r.nodes.length];
+            routeY = new float[r.nodes.length];
+            for (int i = 0; i < r.nodes.length; i++) {
+                routeX[i] = g.nodeX(r.nodes[i]);
+                routeY[i] = g.nodeY(r.nodes[i]);
+            }
+        }
+        invalidate();
+    }
+
+    public void setFilter(String filter) {
+        groupFilter = filter == null ? "" : filter;
+        invalidate();
+    }
+
+    public void setPos(Locator.Pos p) {
+        pos = p;
+        if (p != null && p.valid) {
+            if (!haveCentre) {
+                centreX = p.x;
+                centreY = p.y;
+                haveCentre = true;
+            }
+            long nowMs = android.os.SystemClock.uptimeMillis();
+            if (speedMps > 0.3f) {
+                if (movingSince == 0L) movingSince = nowMs;
+            } else {
+                movingSince = 0L;
+            }
+            // moving for 10 s without being touched: follow the train again
+            if (!autoTrack && movingSince != 0L
+                    && nowMs - movingSince > 10000L
+                    && nowMs - lastInteraction > 10000L) {
+                setFollow(true);
+                centreX = p.x;
+                centreY = p.y;
+                targetX = p.x;
+                targetY = p.y;
+                haveCentre = true;
+            }
+            if (autoTrack) {
+                if (headingUp) {
+                    targetX = p.x;
+                    targetY = p.y;
+                    postInvalidateOnAnimation();
+                } else {
+                    // north up: snap, exactly as it always did
+                    centreX = p.x;
+                    centreY = p.y;
+                    anchorY = 0f;
+                }
+            }
+        }
+        invalidate();
+    }
+
+    /** Rotate the map so the direction of travel points up the screen. */
+    public void setHeadingUp(boolean v) {
+        if (v != headingUp) {
+            headingUp = v;
+            // re-centre on the train, and drop any heading-up offset, so the dot
+            // sits centred in north-up and low in heading-up
+            anchorY = 0f;
+            if (pos != null && pos.valid) {
+                centreX = pos.x;
+                centreY = pos.y;
+                targetX = pos.x;
+                targetY = pos.y;
+                haveCentre = true;
+            }
+            autoTrack = true;
+            invalidate();
+        }
+    }
+
+    public boolean isHeadingUp() { return headingUp; }
+
+    /** Direction of travel in degrees from north, used when heading-up is on. */
+    public void setBearing(float deg) {
+        if (Float.isNaN(deg)) return;
+        float d = ((deg % 360f) + 360f) % 360f;
+        if (Math.abs(d - bearingTarget) < 0.05f) return;
+        bearingTarget = d;
+        if (headingUp) postInvalidateOnAnimation();
+    }
+
+    /** Called with the current speed so follow mode can resume on its own. */
+    public void setSpeed(float mps) { speedMps = mps; }
+
+    /** False once the user has panned away from the train. */
+    public boolean isFollowing() { return autoTrack; }
+
+    public void setFollowListener(FollowListener l) { followListener = l; }
+
+    private void setFollow(boolean v) {
+        if (autoTrack != v) {
+            autoTrack = v;
+            if (followListener != null) followListener.onFollowChanged(v);
+        }
+    }
+
+    public void setAutoTrack(boolean v) {
+        setFollow(v);
+        if (v && pos != null && pos.valid) { centreX = pos.x; centreY = pos.y; }
+        invalidate();
+    }
+
+    /** Screen pixels to world metres, honouring the heading-up rotation. */
+    private void screenToWorld(float sx, float sy, float[] out) {
+        float dx = sx - getWidth() / 2f;
+        float dy = sy - getHeight() / 2f - (headingUp ? anchorY : 0f);
+        if (headingUp) {
+            double a = Math.toRadians(bearing);
+            double c = Math.cos(a), s = Math.sin(a);
+            float rx = (float) (dx * c - dy * s);
+            float ry = (float) (dx * s + dy * c);
+            dx = rx;
+            dy = ry;
+        }
+        out[0] = centreX + dx * mpp;
+        out[1] = centreY - dy * mpp;
+    }
+
+    /**
+     * Label anchor pushed sideways from a point on the track: the offset is applied
+     * perpendicular to the railway in world space, so it rotates with the map and
+     * always leaves the line clear.
+     */
+    private float labelOffsetX(float px) {
+        double b = Math.toRadians(pos != null ? pos.bearing : 0f);
+        return (float) (Math.cos(b) * px * mpp);
+    }
+
+    private float labelOffsetY(float px) {
+        double b = Math.toRadians(pos != null ? pos.bearing : 0f);
+        return (float) (-Math.sin(b) * px * mpp);
+    }
+
+    /** Text that reads horizontally even when the map is rotated. */
+    private void drawTextUpright(Canvas c, String s, float x, float y, Paint p) {
+        if (!headingUp) {
+            c.drawText(s, x, y, p);
+            return;
+        }
+        c.save();
+        c.rotate(bearing, x, y);
+        c.drawText(s, x, y, p);
+        c.restore();
+    }
+
+    @Override
+    public boolean onTouchEvent(MotionEvent e) {
+        if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            lastInteraction = android.os.SystemClock.uptimeMillis();
+        }
+        if (draggingRoute) {
+            if (e.getActionMasked() == MotionEvent.ACTION_MOVE) {
+                float[] dp = new float[2];
+                screenToWorld(e.getX(), e.getY(), dp);
+                dragX = dp[0];
+                dragY = dp[1];
+                invalidate();
+                return true;
+            }
+            if (e.getActionMasked() == MotionEvent.ACTION_UP
+                    || e.getActionMasked() == MotionEvent.ACTION_CANCEL) {
+                float[] dp2 = new float[2];
+                screenToWorld(e.getX(), e.getY(), dp2);
+                dragX = dp2[0];
+                dragY = dp2[1];
+                draggingRoute = false;
+                if (e.getActionMasked() == MotionEvent.ACTION_UP && routeDragListener != null) {
+                    routeDragListener.onRouteDragEnd(dragStartX, dragStartY, dragX, dragY);
+                }
+                invalidate();
+                return true;
+            }
+            return true;
+        }
+        scale.onTouchEvent(e);
+        gesture.onTouchEvent(e);
+        return true;
+    }
+
+    public void setSatellite(boolean on) {
+        android.util.Log.d("Tiles", "setSatellite " + on);
+        satellite = on;
+        if (on && tiles == null) {
+            tiles = new TileLayer(getContext().getCacheDir());
+            tiles.setOnLoaded(new Runnable() {
+                @Override
+                public void run() {
+                    postInvalidateOnAnimation();
+                }
+            });
+        }
+        invalidate();
+    }
+
+    public boolean isSatellite() {
+        return satellite;
+    }
+
+    @Override
+    protected void onDraw(Canvas canvas) {
+        canvas.drawColor(COL_BG);
+        if (data == null) return;
+        if (headingUp) {
+            // ease the rotation toward the travel direction so it turns smoothly
+            // instead of snapping at every polyline vertex
+            long now = android.os.SystemClock.uptimeMillis();
+            float dt = lastFrame == 0L ? 0.016f : Math.min(0.06f, (now - lastFrame) / 1000f);
+            lastFrame = now;
+            float diff = ((bearingTarget - bearing + 540f) % 360f) - 180f;
+            if (Math.abs(diff) > 0.03f) {
+                // exponential ease with a ~0.35 s time constant: the turn is spread
+                // over several frames instead of catching up in two or three
+                float alpha = 1f - (float) Math.exp(-dt / 0.35f);
+                bearing += diff * alpha;
+                bearing = ((bearing % 360f) + 360f) % 360f;
+                postInvalidateOnAnimation();
+            } else if (bearing != bearingTarget) {
+                bearing = bearingTarget;
+                postInvalidateOnAnimation();
+            }
+            canvas.save();
+            // put our own position lower on the screen so more of the route ahead
+            // is visible; the translate is applied before the rotation so it stays
+            // a screen-space offset
+            float anchorOff = (ANCHOR_HEADING_UP - 0.5f) * getHeight();
+            canvas.translate(0f, anchorOff);
+            anchorY = anchorOff;
+            canvas.rotate(-bearing, getWidth() / 2f, getHeight() / 2f);
+        }
+        if (!haveCentre && pos != null && pos.valid) { centreX = pos.x; centreY = pos.y; haveCentre = true; }
+        if (!haveCentre) return;
+
+        if (autoTrack && headingUp && !Float.isNaN(targetX) && haveCentre) {
+            long now = android.os.SystemClock.uptimeMillis();
+            float dt = lastPanFrame == 0L ? 0.016f
+                    : Math.min(0.06f, (now - lastPanFrame) / 1000f);
+            lastPanFrame = now;
+            float ddx = targetX - centreX, ddy = targetY - centreY;
+            float d2 = (float) Math.hypot(ddx, ddy);
+            float step = Math.max(0.5f, d2 * (1f - (float) Math.exp(-dt / 0.10f)));
+            if (d2 > 0.5f) {
+                centreX += ddx / d2 * step;
+                centreY += ddy / d2 * step;
+                postInvalidateOnAnimation();
+            } else {
+                centreX = targetX;
+                centreY = targetY;
+            }
+        }
+
+        final int w = getWidth(), h = getHeight();
+        final float halfW = w / 2f, halfH = h / 2f;
+
+        // when rotated, the visible area is the diagonal of the screen
+        float reach = (float) Math.hypot(halfW, halfH) * mpp + 200f;
+        float minX = centreX - reach, maxX = centreX + reach;
+        float minY = centreY - reach, maxY = centreY + reach;
+
+        if (satellite && tiles != null && data != null) {
+            tiles.draw(canvas, data.projection, centreX, centreY, mpp,
+                    getWidth(), getHeight(), headingUp ? anchorY : 0f);
+        }
+        for (RailData.Part p : data.parts) {
+            if (p.maxX < minX || p.minX > maxX || p.maxY < minY || p.minY > maxY) continue;
+            path.reset();
+            boolean started = false;
+            for (RailData.Pt pt : p.pts) {
+                float sx = halfW + (pt.x - centreX) / mpp;
+                float sy = halfH - (pt.y - centreY) / mpp;
+                if (!started) { path.moveTo(sx, sy); started = true; }
+                else path.lineTo(sx, sy);
+            }
+            canvas.drawPath(path, pTrack);
+        }
+
+        if (routeX != null) {
+            path.reset();
+            for (int i = 0; i < routeX.length; i++) {
+                float sx = halfW + (routeX[i] - centreX) / mpp;
+                float sy = halfH - (routeY[i] - centreY) / mpp;
+                if (i == 0) path.moveTo(sx, sy);
+                else path.lineTo(sx, sy);
+            }
+            canvas.drawPath(path, pRoute);
+        }
+
+        int labels = 0;
+        java.util.HashSet<String> seenNames = new java.util.HashSet<>();
+        for (RailData.Wpt wp : data.wpts) {
+            if (!groupFilter.isEmpty() && !groupFilter.equals(wp.group)) continue;
+            if (wp.x < minX || wp.x > maxX || wp.y < minY || wp.y > maxY) continue;
+            float wre = (float) Math.hypot(w, h) / 2f + 40f;
+            float wsx0 = halfW + (wp.x - centreX) / mpp;
+            float wsy0 = halfH - (wp.y - centreY) / mpp;
+            if (Math.abs(wsx0 - halfW) > wre || Math.abs(wsy0 - halfH) > wre) continue;
+            float sx = halfW + (wp.x - centreX) / mpp;
+            float sy = halfH - (wp.y - centreY) / mpp;
+            canvas.drawCircle(sx, sy, 6.5f, pWpt);
+            // the same station can exist on more than one line: label it once
+            boolean dup = !seenNames.add(wp.name);
+            if (labels < 25 && !wp.name.isEmpty() && !dup && candidates.isEmpty()) {
+                float wox = labelOffsetX(18f) / mpp, woy = labelOffsetY(18f) / mpp;
+                drawTextUpright(canvas, wp.name,
+                        sx + 18f + wox, sy - 12f - woy, pText);
+                labels++;
+            }
+        }
+
+        float lastLabelY = -10000f;
+        labelRects.clear();
+        for (RailData.Wpt c : candidates) {
+            float cx = halfW + (c.x - centreX) / mpp;
+            float cy = halfH - (c.y - centreY) / mpp;
+            canvas.drawCircle(cx, cy, 13f, pCand);
+            canvas.drawCircle(cx, cy, 7f, pBg);
+            String label = c.name.isEmpty() ? c.line : c.name + "   " + c.line;
+            float ly = cy + 10f;
+            if (Math.abs(ly - lastLabelY) < 36f) ly = lastLabelY + 36f;
+            lastLabelY = ly;
+            float tw = pText.measureText(label);
+            canvas.drawRect(cx + 16f, ly - 26f, cx + 28f + tw, ly + 8f, pLabelBg);
+            drawTextUpright(canvas, label, cx + 22f, ly, pText);
+            labelRects.add(new android.graphics.RectF(cx + 12f, ly - 34f, cx + 34f + tw, ly + 14f));
+        }
+
+        // level crossings and named junctions - data (c) OpenStreetMap contributors (ODbL)
+        if (features != null && features.loaded) {
+            int named = 0;
+            for (RailFeatures.Feature ft : features.items) {
+                float fx = halfW + (ft.x - centreX) / mpp;
+                float fy = halfH - (ft.y - centreY) / mpp;
+                float reachPx = (float) Math.hypot(w, h) / 2f + 40f;
+                if (Math.abs(fx - halfW) > reachPx || Math.abs(fy - halfH) > reachPx) continue;
+                if (ft.type == RailFeatures.CROSSING) {
+                    if (mpp > 40) continue;
+                    canvas.drawLine(fx - 7, fy - 7, fx + 7, fy + 7, pCross);
+                    canvas.drawLine(fx - 7, fy + 7, fx + 7, fy - 7, pCross);
+                } else if (ft.type == RailFeatures.TUNNEL) {
+                    if (mpp > 25) continue;
+                    canvas.drawRect(fx - 7, fy - 3, fx + 7, fy + 3, pJunc);
+                    canvas.drawRect(fx - 7, fy - 8, fx + 7, fy + 8, pCross);
+                } else if (ft.type == RailFeatures.SIGNAL_BOX) {
+                    if (mpp > 30) continue;
+                    canvas.drawRect(fx - 6, fy - 6, fx + 6, fy + 6, pCross);
+                    if (mpp < 20 && !ft.name.isEmpty() && named < 26) {
+                        named++;
+                        drawTextUpright(canvas, ft.name, fx + 16f, fy - 15f, pText);
+                    }
+                } else {
+                    if (mpp > 70) continue;
+                    Path dia = new Path();
+                    dia.moveTo(fx, fy - 9);
+                    dia.lineTo(fx + 9, fy);
+                    dia.lineTo(fx, fy + 9);
+                    dia.lineTo(fx - 9, fy);
+                    dia.close();
+                    canvas.drawPath(dia, pJunc);
+                    if (mpp < 45 && !ft.name.isEmpty() && named < 26) {
+                        named++;
+                        drawTextUpright(canvas, ft.name, fx + 16f, fy - 15f, pText);
+                    }
+                }
+            }
+        }
+
+        if (draggingRoute) {
+            float hx = halfW + (dragX - centreX) / mpp;
+            float hy = halfH - (dragY - centreY) / mpp;
+            canvas.drawCircle(hx, hy, 16f, pCand);
+            canvas.drawCircle(hx, hy, 7f, pBg);
+            canvas.drawCircle(hx, hy, 3f, pRoute);
+        }
+
+        if (pos != null && pos.valid) {
+            float sx = halfW + (pos.x - centreX) / mpp;
+            float sy = halfH - (pos.y - centreY) / mpp;
+            canvas.drawCircle(sx, sy, 10f, pMark);
+            canvas.drawCircle(sx, sy, 16f, pWpt);
+        }
+            if (headingUp) canvas.restore();
+        // attribution is fixed to the screen, never rotated with the map
+        canvas.drawText(satellite ? TileLayer.ATTRIBUTION
+                    : "\u00a9 OpenStreetMap contributors", 16f, h - 18f, pAttr);
+    }
+}

@@ -1,0 +1,14 @@
+# Posted line speeds - FALLBACK ONLY, used when no OSM track is mapped nearby.
+# Format:  ELR  from_mi  to_mi  up_fast  up_slow  down_fast  down_slow
+# (a single value applies to every line and direction)
+#
+# LEC2 is deliberately absent: its speeds now come from the OSM runs in
+# lineruns_gb.txt. Earlier hand-read LEC2 rows were withdrawn as unreliable.
+
+# NSS (LN3505) - coarse first pass, one figure for every line.
+NSS  0.00  1.35  70
+NSS  1.35  2.10  30
+NSS  2.10  14.95 70
+NSS  14.95 16.05 50
+NSS  16.05 16.65 30
+NSS  16.65 30.20 70

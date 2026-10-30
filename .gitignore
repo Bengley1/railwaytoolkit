@@ -1,0 +1,25 @@
+# Build outputs
+build/
+app/build/
+.gradle/
+
+# Machine-specific (SDK paths differ per machine)
+local.properties
+
+# IDE / editor
+.idea/
+*.iml
+.vscode/
+
+# Artifacts and signing material
+dist/
+*.apk
+*.aab
+*.keystore
+*.jks
+*.p12
+
+# OS noise
+Thumbs.db
+desktop.ini
+.DS_Store

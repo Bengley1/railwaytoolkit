@@ -1,0 +1,5 @@
+# Speed runs per ELR and track.
+# Deliberately EMPTY: the automatic derivation was producing wrong figures,
+# so the diagram shows no roundels until the data is rebuilt.
+# Format when populated: <ELR> <track> <from> <to> <mph>
+# track 0=down fast 1=down slow 2=up fast 3=up slow 4=single down 5=single up
