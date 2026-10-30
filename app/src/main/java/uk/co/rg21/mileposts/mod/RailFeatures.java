@@ -16,6 +16,10 @@ public final class RailFeatures {
     public static final char JUNCTION = 'J';
     public static final char SIGNAL_BOX = 'B';
     public static final char TUNNEL = 'T';
+    /** Town beside the railway, with no station of its own. */
+    public static final char TOWN = 'P';
+    /** Village beside the railway, with no station of its own. */
+    public static final char VILLAGE = 'V';
 
     public static final class Feature {
         public char type;
@@ -87,43 +91,58 @@ public final class RailFeatures {
 
     /** Loads "type \t name \t lat \t lon" lines and projects them into the dataset grid. */
     public static RailFeatures load(AssetManager am, String asset, String projection) {
+        return loadAll(am, projection, asset);
+    }
+
+    /**
+     * Loads several asset files into one feature set, so places and railway features
+     * share the same spatial cells and culling.
+     */
+    public static RailFeatures loadAll(AssetManager am, String projection, String... assets) {
         RailFeatures f = new RailFeatures();
-        try (BufferedReader r = new BufferedReader(
-                new InputStreamReader(am.open(asset), "UTF-8"))) {
-            String line;
-            while ((line = r.readLine()) != null) {
-                if (line.isEmpty() || line.charAt(0) == '#') continue;
-                String[] p = line.split("\t", -1);
-                if (p.length < 4) continue;
-                char type = p[0].charAt(0);
-                if (type != CROSSING && type != JUNCTION && type != SIGNAL_BOX
-                        && type != TUNNEL) continue;
-                double lat, lon;
-                try {
-                    lat = Double.parseDouble(p[2]);
-                    lon = Double.parseDouble(p[3]);
-                } catch (NumberFormatException e) {
-                    continue;
+        boolean any = false;
+        for (String asset : assets) {
+            try (BufferedReader r = new BufferedReader(
+                    new InputStreamReader(am.open(asset), "UTF-8"))) {
+                String line;
+                while ((line = r.readLine()) != null) {
+                    if (line.isEmpty() || line.charAt(0) == '#') continue;
+                    String[] p = line.split("\t", -1);
+                    if (p.length < 4) continue;
+                    char type = p[0].charAt(0);
+                    if (type != CROSSING && type != JUNCTION && type != SIGNAL_BOX
+                            && type != TUNNEL && type != TOWN && type != VILLAGE) continue;
+                    double lat, lon;
+                    try {
+                        lat = Double.parseDouble(p[2]);
+                        lon = Double.parseDouble(p[3]);
+                    } catch (NumberFormatException e) {
+                        continue;
+                    }
+                    double[] xy = Projection.toGrid(projection, lon, lat);
+                    if (xy == null) continue;
+                    Feature x = new Feature();
+                    x.type = type;
+                    x.name = p[1];
+                    x.x = (float) xy[0];
+                    x.y = (float) xy[1];
+                    f.items.add(x);
+                    f.baseItems.add(x);
+                    int cx = (int) Math.floor(x.x / CELL), cy = (int) Math.floor(x.y / CELL);
+                    long k = cellKey(cx, cy);
+                    ArrayList<Feature> bucket = f.cells.get(k);
+                    if (bucket == null) {
+                        bucket = new ArrayList<>();
+                        f.cells.put(k, bucket);
+                    }
+                    bucket.add(x);
                 }
-                double[] xy = Projection.toGrid(projection, lon, lat);
-                if (xy == null) continue;
-                Feature x = new Feature();
-                x.type = type;
-                x.name = p[1];
-                x.x = (float) xy[0];
-                x.y = (float) xy[1];
-                f.items.add(x);
-        f.baseItems.add(x);
-                int cx = (int) Math.floor(x.x / CELL), cy = (int) Math.floor(x.y / CELL);
-                long k = cellKey(cx, cy);
-                ArrayList<Feature> bucket = f.cells.get(k);
-                if (bucket == null) { bucket = new ArrayList<>(); f.cells.put(k, bucket); }
-                bucket.add(x);
+                any = true;
+            } catch (Exception e) {
+                // a missing optional asset (e.g. no places for this dataset) is not fatal
             }
-            f.loaded = true;
-        } catch (Exception e) {
-            f.loaded = false;
         }
+        f.loaded = any;
         return f;
     }
 

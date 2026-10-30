@@ -80,6 +80,10 @@ public class MapView extends View {
     private final Paint pText = new Paint(Paint.ANTI_ALIAS_FLAG);
     /** Black outline drawn under label text so it stays legible over imagery. */
     private final Paint pTextHalo = new Paint(Paint.ANTI_ALIAS_FLAG);
+    /** Town and village names: quieter than station names, with the same halo. */
+    private final Paint pPlace = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint pPlaceMark = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint pPlaceHalo = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint pMark = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path = new Path();
 
@@ -111,6 +115,19 @@ public class MapView extends View {
         pTextHalo.setStrokeJoin(Paint.Join.ROUND);
         pTextHalo.setStrokeCap(Paint.Cap.ROUND);
         pTextHalo.setStrokeWidth(34f * HALO_STROKE_RATIO);
+        // Places are context, not navigation: quieter colour and a lighter weight than
+        // station names so they never compete with the railway's own labels.
+        pPlace.setColor(0xFFC3CCD4);
+        pPlace.setTextSize(28f);
+        pPlace.setTypeface(android.graphics.Typeface.create("sans-serif",
+                android.graphics.Typeface.NORMAL));
+        pPlaceMark.setColor(0xFFC3CCD4);
+        pPlaceMark.setStyle(Paint.Style.STROKE);
+        pPlaceMark.setStrokeWidth(2.5f);
+        pPlaceHalo.setColor(0xE6000000);
+        pPlaceHalo.setStyle(Paint.Style.STROKE);
+        pPlaceHalo.setStrokeJoin(Paint.Join.ROUND);
+        pPlaceHalo.setStrokeCap(Paint.Cap.ROUND);
         pMark.setColor(0xFFF2E8A2);
         pCross.setColor(0xFFFFB74D);
         pCross.setStyle(Paint.Style.STROKE);
@@ -473,19 +490,24 @@ public class MapView extends View {
      * water and bright satellite imagery.
      */
     private void drawTextUpright(Canvas c, String s, float x, float y, Paint p) {
-        pTextHalo.setTextSize(p.getTextSize());
-        pTextHalo.setTextAlign(p.getTextAlign());
+        drawTextUpright(c, s, x, y, p, pTextHalo);
+    }
+
+    /** Same, with an explicit halo paint for text that uses its own colour and size. */
+    private void drawTextUpright(Canvas c, String s, float x, float y, Paint p, Paint halo) {
+        halo.setTextSize(p.getTextSize());
+        halo.setTextAlign(p.getTextAlign());
         // same typeface as the fill, or the outline traces different glyph shapes
-        pTextHalo.setTypeface(p.getTypeface());
-        pTextHalo.setStrokeWidth(p.getTextSize() * HALO_STROKE_RATIO);
+        halo.setTypeface(p.getTypeface());
+        halo.setStrokeWidth(p.getTextSize() * HALO_STROKE_RATIO);
         if (!headingUp) {
-            c.drawText(s, x, y, pTextHalo);
+            c.drawText(s, x, y, halo);
             c.drawText(s, x, y, p);
             return;
         }
         c.save();
         c.rotate(bearing, x, y);
-        c.drawText(s, x, y, pTextHalo);
+        c.drawText(s, x, y, halo);
         c.drawText(s, x, y, p);
         c.restore();
     }
@@ -633,6 +655,38 @@ public class MapView extends View {
             canvas.drawPath(path, pRoute);
         }
 
+        // Town and village names come first, underneath everything else: they are
+        // context for pinpointing where the train is, and a station label must win the
+        // space when the two overlap.
+        if (features != null && features.loaded) {
+            int townLabels = 0;
+            int villageLabels = 0;
+            for (RailFeatures.Feature ft : features.items) {
+                boolean town = ft.type == RailFeatures.TOWN;
+                if (!town && ft.type != RailFeatures.VILLAGE) continue;
+                float fx = halfW + (ft.x - centreX) / mpp;
+                float fy = halfH - (ft.y - centreY) / mpp;
+                float reachPx = (float) Math.hypot(w, h) / 2f + 40f + anchorReach;
+                if (Math.abs(fx - halfW) > reachPx || Math.abs(fy - halfH) > reachPx) continue;
+                if (town) {
+                    // a town is useful further out than a village
+                    if (mpp > 45f) continue;
+                    canvas.drawCircle(fx, fy, 5f, pPlaceMark);
+                    if (!ft.name.isEmpty() && townLabels < 16) {
+                        townLabels++;
+                        drawTextUpright(canvas, ft.name, fx + 12f, fy - 9f, pPlace, pPlaceHalo);
+                    }
+                } else {
+                    if (mpp > 18f) continue;
+                    canvas.drawCircle(fx, fy, 2.5f, pPlaceMark);
+                    if (!ft.name.isEmpty() && villageLabels < 14) {
+                        villageLabels++;
+                        drawTextUpright(canvas, ft.name, fx + 10f, fy - 8f, pPlace, pPlaceHalo);
+                    }
+                }
+            }
+        }
+
         int labels = 0;
         java.util.HashSet<String> seenNames = new java.util.HashSet<>();
         for (RailData.Wpt wp : data.wpts) {
@@ -687,6 +741,8 @@ public class MapView extends View {
         if (features != null && features.loaded) {
             int named = 0;
             for (RailFeatures.Feature ft : features.items) {
+                // places have their own pass above; they are context, not railway features
+                if (ft.type == RailFeatures.TOWN || ft.type == RailFeatures.VILLAGE) continue;
                 float fx = halfW + (ft.x - centreX) / mpp;
                 float fy = halfH - (ft.y - centreY) / mpp;
                 float reachPx = (float) Math.hypot(w, h) / 2f + 40f + anchorReach;

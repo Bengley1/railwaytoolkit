@@ -1623,7 +1623,9 @@ public class MainActivity extends Activity implements LocationListener {
                     new Thread(() -> {
                         String feat = "linedata_gb.txt".equals(file) ? "features_gb.txt" : null;
                         if (feat != null) {
-                            final RailFeatures rf = RailFeatures.load(getAssets(), feat, d.projection);
+                            // town and village names ship separately, and only for GB
+                            final RailFeatures rf = RailFeatures.loadAll(getAssets(),
+                                    d.projection, feat, "places_gb.txt");
                             final LineSpeeds ls = LineSpeeds.load(getAssets(), "speeds_gb.txt");
                             final MaxSpeeds ms = MaxSpeeds.load(getAssets(), "maxspeed_gb.txt");
                             runOnUiThread(() -> {
