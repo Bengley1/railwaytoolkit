@@ -1696,8 +1696,9 @@ public class MainActivity extends Activity implements LocationListener {
 
         // direction of travel comes straight from the chainage: it cannot be
         // confused by a stale or noisy heading the way a bearing comparison can
+        boolean stopped = effectiveSpeedMps() <= STOPPED_MPS;
         boolean increasing = lastIncreasing;
-        if (pos != null && pos.valid && !Float.isNaN(lastDist)) {
+        if (!stopped && pos != null && pos.valid && !Float.isNaN(lastDist)) {
             float moved = pos.dist - lastDist;
             if (Math.abs(moved) > 0.002f && Math.abs(moved) < 1f) {
                 increasing = moved > 0f;
@@ -1705,18 +1706,20 @@ public class MainActivity extends Activity implements LocationListener {
             }
         }
         if (pos != null && pos.valid) lastDist = pos.dist;
-        // the line bearing at this point points along increasing mileage, so
-        // flip it when we are travelling the other way: that is exactly the
-        // direction the map should be turned to
-        // smooth the line bearing itself: pos.bearing steps at every polyline
-        // vertex, and easing alone cannot hide a target that jumps
-        if (Float.isNaN(smoothBearing)) {
-            smoothBearing = pos.bearing;
-        } else {
-            float bd = ((pos.bearing - smoothBearing + 540f) % 360f) - 180f;
-            smoothBearing = ((smoothBearing + bd * 0.18f) % 360f + 360f) % 360f;
+        // Standing still, chainage jitter of a few metres flips the direction, and
+        // with it the whole map by 180 degrees. Freeze the heading while stopped:
+        // nothing useful can be learned from a GPS fix that is not moving. The one
+        // exception is the very first fix, which has to orient the map somehow.
+        boolean initBearing = Float.isNaN(smoothBearing);
+        if (!stopped || initBearing) {
+            if (initBearing) {
+                smoothBearing = pos.bearing;
+            } else {
+                float bd = ((pos.bearing - smoothBearing + 540f) % 360f) - 180f;
+                smoothBearing = ((smoothBearing + bd * 0.18f) % 360f + 360f) % 360f;
+            }
+            mapView.setBearing(increasing ? smoothBearing : smoothBearing + 180f);
         }
-        mapView.setBearing(increasing ? smoothBearing : smoothBearing + 180f);
         if (mapView != null) {
             mapView.setSpeed(speedMps);
             if (followChip != null) {
@@ -2970,6 +2973,15 @@ public class MainActivity extends Activity implements LocationListener {
     }
 
     /**
+     * Best estimate of ground speed: the platform's value when a fix reported one,
+     * otherwise what the movement between fixes implies. Network fixes indoors have
+     * no speed at all, so the fallback is what keeps "stopped" meaningful there.
+     */
+    private float effectiveSpeedMps() {
+        return haveSpeedFix ? speedMps : impliedMps;
+    }
+
+    /**
      * Station we are standing at, or null. "At" only makes sense when the train is
      * actually stopped at a platform, so this needs both a near-station distance and
      * a near-zero speed; at 200 m a passing train would otherwise claim every station
@@ -2979,8 +2991,7 @@ public class MainActivity extends Activity implements LocationListener {
         if (data == null || pos == null || !pos.valid) return null;
         // Stopped means not moving: trust the platform's speed when a fix reported
         // one, and otherwise the speed implied by movement between fixes.
-        float speed = haveSpeedFix ? speedMps : impliedMps;
-        if (speed > STOPPED_MPS) return null;
+        if (effectiveSpeedMps() > STOPPED_MPS) return null;
         RailData.Wpt best = null;
         float bestD = AT_STATION_RADIUS_M;
         for (RailData.Wpt w : data.wpts) {
