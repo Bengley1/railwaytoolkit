@@ -33,6 +33,8 @@ final class FixSmoother {
 
     /** Stop predicting this long after the last fix. */
     private static final long MAX_EXTRAPOLATE_MS = 1500L;
+    /** Longer horizon while GPS is lost (a tunnel): keep dead reckoning on entry speed. */
+    private static final long MAX_TUNNEL_EXTRAPOLATE_MS = 180_000L;
     /** Below this reported speed (m/s) the marker is held still. */
     private static final float MIN_SPEED_MPS = 1.0f;
     /** Sanity clamp on speed (~134 mph). */
@@ -64,6 +66,19 @@ final class FixSmoother {
     private float rate;      // filtered chainage rate, miles per millisecond
     private float dir;       // +1 up the mileage, -1 down it, 0 unknown
     private float corr;      // decaying offset from the filtered estimate
+    /** Set while fixes have stopped arriving, which is normally a tunnel. */
+    private boolean gpsLost;
+
+    /**
+     * Tell the smoother that fixes have stopped arriving. Its only effect is to
+     * extend how long the prediction may run: normal operation stops after
+     * {@link #MAX_EXTRAPOLATE_MS} so a dropped fix cannot send the marker off down
+     * the track, but inside a tunnel we deliberately keep going at entry speed
+     * because the track geometry still constrains where the train can be.
+     */
+    void setGpsLost(boolean lost) {
+        gpsLost = lost;
+    }
 
     private boolean moving() {
         return Math.abs(rate) * M_PER_MILE * 1000f >= MIN_SPEED_MPS && dir != 0f;
@@ -79,6 +94,7 @@ final class FixSmoother {
         rate = 0f;
         dir = 0f;
         corr = 0f;
+        gpsLost = false;
         data = null;
         line = null;
     }
@@ -165,7 +181,8 @@ final class FixSmoother {
 
         long elapsed = nowMs - lastFixMs;
         if (elapsed < 0L) elapsed = 0L;
-        if (elapsed > MAX_EXTRAPOLATE_MS) elapsed = MAX_EXTRAPOLATE_MS;
+        long cap = gpsLost ? MAX_TUNNEL_EXTRAPOLATE_MS : MAX_EXTRAPOLATE_MS;
+        if (elapsed > cap) elapsed = cap;
 
         float decay = dt == 0L ? 1f : (float) Math.exp(-dt / CORRECTION_TAU_MS);
         float shown = (moving() ? dist + rate * elapsed : dist) + corr;

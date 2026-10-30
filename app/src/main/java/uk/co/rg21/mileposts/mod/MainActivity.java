@@ -71,16 +71,39 @@ public class MainActivity extends Activity implements LocationListener {
     private final FixSmoother smoother = new FixSmoother();
     private final Locator.Pos renderPos = new Locator.Pos();
     private boolean frameScheduled;
+    /** True while fixes have stopped arriving, which in practice means a tunnel. */
+    private boolean gpsLost;
+    private long lastFixClockMs;
+    private long lastLostHeaderMs;
+    /** No fix for this long (ms) counts as losing GPS. */
+    private static final long GPS_LOST_MS = 3000L;
+    /** Being within this many metres of a tunnel feature counts as being in it. */
+    private static final float IN_TUNNEL_RADIUS_M = 300f;
     private final android.view.Choreographer.FrameCallback frameTick =
             new android.view.Choreographer.FrameCallback() {
                 @Override
                 public void doFrame(long frameTimeNanos) {
                     frameScheduled = false;
                     if (pos == null || lineView == null || mapView == null) return;
-                    boolean more = smoother.step(
-                            android.os.SystemClock.elapsedRealtime(), renderPos);
+                    long now = android.os.SystemClock.elapsedRealtime();
+                    gpsLost = lastFixClockMs > 0L && now - lastFixClockMs > GPS_LOST_MS;
+                    smoother.setGpsLost(gpsLost);
+                    boolean more = smoother.step(now, renderPos);
                     lineView.setPos(renderPos);
                     mapView.setPos(renderPos);
+                    if (gpsLost) {
+                        // Keep the estimate and the header in step with each other: with
+                        // no fixes arriving, mileage, wording and the "next" countdown
+                        // would otherwise all freeze at the tunnel mouth.
+                        pos.dist = renderPos.dist;
+                        pos.x = renderPos.x;
+                        pos.y = renderPos.y;
+                        if (now - lastLostHeaderMs > 500L) {
+                            lastLostHeaderMs = now;
+                            updateHeader();
+                            updateTitle();
+                        }
+                    }
                     if (more) scheduleFrame();
                 }
             };
@@ -1596,6 +1619,8 @@ public class MainActivity extends Activity implements LocationListener {
         prevFixX = (float) xy[0];
         prevFixY = (float) xy[1];
         prevFixMs = nowMs;
+        lastFixClockMs = nowMs;
+        gpsLost = false;
         applyPosition((float) xy[0], (float) xy[1]);
     }
 
@@ -2593,6 +2618,30 @@ public class MainActivity extends Activity implements LocationListener {
      * position and heading - so it works with no route planned, in the real world
      * or in a simulation.
      */
+    /**
+     * Tunnel we are inside, or null. Only while GPS is lost: a tunnel is exactly
+     * where fixes stop, and the estimate is what tells us we have reached one.
+     */
+    private String tunnelNow() {
+        if (!gpsLost || features == null || !features.loaded || pos == null || !pos.valid) {
+            return null;
+        }
+        RailFeatures.Feature best = null;
+        float bestD = IN_TUNNEL_RADIUS_M;
+        for (RailFeatures.Feature f : features.items) {
+            if (f.type != RailFeatures.TUNNEL) continue;
+            float d = (float) Math.hypot(f.x - pos.x, f.y - pos.y);
+            if (d < bestD) {
+                bestD = d;
+                best = f;
+            }
+        }
+        if (best == null) return null;
+        String label = best.name.isEmpty() ? "a tunnel" : best.name;
+        if (!label.toLowerCase().contains("tunnel")) label = label + " Tunnel";
+        return label;
+    }
+
     private String approachAhead() {
         if (features == null || !features.loaded || data == null) return null;
         if (pos == null || !pos.valid || pos.line == null || pos.line.isEmpty()) return null;
@@ -2947,11 +2996,14 @@ public class MainActivity extends Activity implements LocationListener {
                 offsetText.setVisibility(View.GONE);
             }
         }
+        // inside a tunnel the "approaching" countdown has nothing left to count down
+        String inTunnel = tunnelNow();
+        if (inTunnel != null) sb.append("\nIn ").append(inTunnel);
         // route guidance is added below the position lines, never instead of them
         String guidance = guidanceText();
         if (guidance != null && !guidance.isEmpty()) {
             sb.append("\n").append(guidance);
-        } else {
+        } else if (inTunnel == null) {
             // no route: still call out what we are coming up on
             String ap = approachAhead();
             if (ap != null) sb.append("\n").append(ap);
