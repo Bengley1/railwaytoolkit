@@ -164,6 +164,8 @@ public class MainActivity extends Activity implements LocationListener {
     private android.widget.ImageView followChip;
     /** Yellow train-length control: tap to start the rear-clears countdown. */
     private android.widget.TextView trainBtn;
+    /** Remaining distance to the destination, above the speedo. */
+    private android.widget.TextView destBox;
     /** Configured train length in metres; 0 until the user sets one. */
     private float trainLengthM;
     private boolean markRunning;
@@ -376,6 +378,38 @@ public class MainActivity extends Activity implements LocationListener {
         speedLp.leftMargin = sp * 2;
         speedLp.bottomMargin = bottomInset;
         root.addView(speedOverlay, speedLp);
+
+        // Remaining distance, in a box matched to the speedo: same width, half the
+        // height, sitting directly above it. Sized from the speedo once it is measured,
+        // since its width depends on the numbers it happens to be showing.
+        destBox = new TextView(this);
+        destBox.setTextSize(15);
+        destBox.setTextColor(0xFFFFFFFF);
+        destBox.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        destBox.setGravity(Gravity.CENTER);
+        android.graphics.drawable.GradientDrawable destBg =
+                new android.graphics.drawable.GradientDrawable();
+        destBg.setColor(0xE6101214);
+        destBg.setCornerRadius(10 * dens);
+        destBox.setBackground(destBg);
+        destBox.setVisibility(View.GONE);
+        FrameLayout.LayoutParams destLp = new FrameLayout.LayoutParams(-2, -2,
+                Gravity.BOTTOM | Gravity.START);
+        destLp.leftMargin = sp * 2;
+        destLp.bottomMargin = bottomInset;
+        root.addView(destBox, destLp);
+        speedOverlay.addOnLayoutChangeListener((v, sl, st, sr, sb, osl, ost, osr, osb) -> {
+            int sw = sr - sl, sh = sb - st;
+            if (sw <= 0 || sh <= 0) return;
+            FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) destBox.getLayoutParams();
+            int wantH = sh / 2;
+            int wantBottom = bottomInset + sh + sp / 2;
+            if (lp.width == sw && lp.height == wantH && lp.bottomMargin == wantBottom) return;
+            lp.width = sw;
+            lp.height = wantH;
+            lp.bottomMargin = wantBottom;
+            destBox.setLayoutParams(lp);
+        });
 
         // icon shown only when the map has been panned away from the train
         followChip = new android.widget.ImageView(this);
@@ -2399,14 +2433,13 @@ public class MainActivity extends Activity implements LocationListener {
         return sb.toString().trim();
     }
 
-    /** "Crewe [CRE]   68.4 mi remaining", or null when there is no route. */
+    /** Just the remaining distance, e.g. "69.2 mi", or null when there is no route. */
     private String destinationLine() {
         RouteGraph.Route r = RouteHolder.route;
         if (r == null) return null;
         float[] proj = routeProjection();
         if (proj == null) return null;
-        float remaining = Math.max(0f, r.total - proj[1]);
-        return r.endName + "   " + dist(remaining) + " remaining";
+        return dist(Math.max(0f, r.total - proj[1]));
     }
 
     /**
@@ -3671,8 +3704,12 @@ public class MainActivity extends Activity implements LocationListener {
         // ELR and mileage moved to the readout drawn at the foot of the map
         if (mapView != null) {
             mapView.setReadout(mapMode ? pos.line + "   " + mileageText(pos.dist) : null);
-            // the remaining distance shares the foot of the map, just above the ELR
-            mapView.setDestination(mapMode ? destinationLine() : null);
+        }
+        // remaining distance, in its own small box above the speedo
+        if (destBox != null) {
+            String dl = mapMode ? destinationLine() : null;
+            destBox.setText(dl == null ? "" : dl);
+            destBox.setVisibility(dl == null ? View.GONE : View.VISIBLE);
         }
         // inside a tunnel that cue comes first: it is the one that matters
         String inTunnel = tunnelNow();
