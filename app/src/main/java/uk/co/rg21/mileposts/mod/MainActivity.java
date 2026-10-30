@@ -2422,9 +2422,9 @@ public class MainActivity extends Activity implements LocationListener {
         if (approach != null) sb.append(approach).append("\n");
         if (next != null) {
             float toJ = Math.max(0f, r.cum[next.index] - d0);
-            String dir = turnText(next.turnDegrees);
-            // no junctionwording: just say where we are and where the route continues
-            sb.append("On ").append(line).append(",  in ").append(dist(toJ))
+            // "In 1.2 mi continue onto CGJ6 towards Preston" - the ELR we are on is
+            // already read out at the foot of the map, so it is not repeated here
+            sb.append("In ").append(dist(toJ))
                     .append(" continue onto ").append(next.toLine);
             if (!next.towards.isEmpty()) sb.append(" towards ").append(next.towards);
         }
@@ -3711,7 +3711,22 @@ public class MainActivity extends Activity implements LocationListener {
             destBox.setText(dl == null ? "" : dl);
             destBox.setVisibility(dl == null ? View.GONE : View.VISIBLE);
         }
-        // inside a tunnel that cue comes first: it is the one that matters
+        // The navigation instruction is the one line that must never be pushed down, so
+        // it is taken out of the guidance block and put above everything else.
+        java.util.ArrayList<String> guidanceLines = new java.util.ArrayList<>();
+        String guidance = guidanceText();
+        if (guidance != null && !guidance.isEmpty()) {
+            for (String line : guidance.split("\n")) {
+                if (!line.trim().isEmpty()) guidanceLines.add(line.trim());
+            }
+        }
+        for (String line : guidanceLines) {
+            if (line.contains("continue onto")) {
+                info.add(0, line);
+                break;
+            }
+        }
+        // inside a tunnel that cue comes next: it is the one that matters after that
         String inTunnel = tunnelNow();
         if (inTunnel != null) info.add("In " + inTunnel);
         String atStation = atStationName();
@@ -3760,13 +3775,11 @@ public class MainActivity extends Activity implements LocationListener {
                 offsetText.setVisibility(View.GONE);
             }
         }
-        // route guidance keeps every line it produced, one badge each
-        String guidance = guidanceText();
-        if (guidance != null && !guidance.isEmpty()) {
-            for (String line : guidance.split("\n")) {
-                if (!line.trim().isEmpty()) info.add(line.trim());
-            }
-        } else if (inTunnel == null) {
+        // any other guidance lines - the crossing and junction approaches - follow
+        for (String line : guidanceLines) {
+            if (!line.contains("continue onto")) info.add(line);
+        }
+        if (guidanceLines.isEmpty() && inTunnel == null) {
             // no route: still call out what we are coming up on
             String ap = approachAhead();
             if (ap != null) info.add(ap);
