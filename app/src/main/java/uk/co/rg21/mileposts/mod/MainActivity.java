@@ -923,7 +923,7 @@ public class MainActivity extends Activity implements LocationListener {
         final android.widget.RadioGroup kinds = new android.widget.RadioGroup(this);
         kinds.setOrientation(android.widget.RadioGroup.VERTICAL);
         final String[] kindNames = {"Station", "Junction", "Tunnel", "Level crossing",
-                "Other location"};
+                "Town/Village", "Other location"};
         for (int i = 0; i < kindNames.length; i++) {
             android.widget.RadioButton rb = new android.widget.RadioButton(this);
             rb.setId(i + 1);
@@ -962,9 +962,12 @@ public class MainActivity extends Activity implements LocationListener {
                     }
                     int kind = kinds.getCheckedRadioButtonId();
                     java.util.List<String> edits = locEdits();
+                    // 1 station, 2 junction, 3 tunnel, 4 level crossing, 5 town/village,
+                    // 6 other location. The railway ones are features, the rest waypoints.
                     char featureType = kind == 2 ? RailFeatures.JUNCTION
                             : kind == 3 ? RailFeatures.TUNNEL
-                            : kind == 4 ? RailFeatures.CROSSING : 0;
+                            : kind == 4 ? RailFeatures.CROSSING
+                            : kind == 5 ? RailFeatures.TOWN : 0;
                     if (featureType != 0) {
                         edits.add("FADD\t" + featureType + "\t" + name
                                 + "\t" + ax + "\t" + ay);

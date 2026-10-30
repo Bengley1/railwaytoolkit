@@ -669,18 +669,19 @@ public class MapView extends View {
                 float reachPx = (float) Math.hypot(w, h) / 2f + 40f + anchorReach;
                 if (Math.abs(fx - halfW) > reachPx || Math.abs(fy - halfH) > reachPx) continue;
                 if (town) {
-                    // a town is useful further out than a village
-                    if (mpp > 45f) continue;
+                    // a town is useful further out than a village; one the user added is
+                    // always shown, whatever the zoom
+                    if (mpp > 45f && !ft.added) continue;
                     canvas.drawCircle(fx, fy, 5f, pPlaceMark);
-                    if (!ft.name.isEmpty() && townLabels < 16) {
-                        townLabels++;
+                    if (!ft.name.isEmpty() && (ft.added || townLabels < 16)) {
+                        if (!ft.added) townLabels++;
                         drawTextUpright(canvas, ft.name, fx + 12f, fy - 9f, pPlace, pPlaceHalo);
                     }
                 } else {
-                    if (mpp > 18f) continue;
+                    if (mpp > 18f && !ft.added) continue;
                     canvas.drawCircle(fx, fy, 2.5f, pPlaceMark);
-                    if (!ft.name.isEmpty() && villageLabels < 14) {
-                        villageLabels++;
+                    if (!ft.name.isEmpty() && (ft.added || villageLabels < 14)) {
+                        if (!ft.added) villageLabels++;
                         drawTextUpright(canvas, ft.name, fx + 10f, fy - 8f, pPlace, pPlaceHalo);
                     }
                 }
