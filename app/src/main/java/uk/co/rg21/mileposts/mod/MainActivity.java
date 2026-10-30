@@ -2828,6 +2828,33 @@ public class MainActivity extends Activity implements LocationListener {
         }
     }
 
+    /**
+     * Stations within 300 m of one route segment.
+     *
+     * <p>Scans the cells covering the segment's bounding box. Scanning a fixed window
+     * around each route NODE loses every station between two widely spaced nodes, which
+     * is how Layton disappeared from a Blackpool North to Preston route: its station sat
+     * 1.8 km from the nearest node on either side, far outside any small node window.
+     */
+    private void stationsNearSegment(float px, float py, float nx, float ny,
+                                     java.util.ArrayList<RailData.Wpt> out) {
+        if (stationCells == null) return;
+        float pad = 300f;
+        int x0 = Math.round((Math.min(px, nx) - pad) / 200f) - 1;
+        int x1 = Math.round((Math.max(px, nx) + pad) / 200f) + 1;
+        int y0 = Math.round((Math.min(py, ny) - pad) / 200f) - 1;
+        int y1 = Math.round((Math.max(py, ny) + pad) / 200f) + 1;
+        for (int cx = x0; cx <= x1; cx++) {
+            for (int cy = y0; cy <= y1; cy++) {
+                java.util.ArrayList<RailData.Wpt> cell = stationCells.get(cellKey(cx, cy));
+                if (cell == null) continue;
+                for (RailData.Wpt w : cell) {
+                    if (distToSegment(w.x, w.y, px, py, nx, ny) <= 300f) out.add(w);
+                }
+            }
+        }
+    }
+
     /** Distance from a point to a line segment, in metres. */
     private static float distToSegment(float x, float y, float ax, float ay, float bx, float by) {
         float dx = bx - ax, dy = by - ay;
@@ -2891,29 +2918,23 @@ public class MainActivity extends Activity implements LocationListener {
         if (r == null || g == null || r.nodes.length < 2 || data == null) return out;
         buildStationCells();
         if (stationCells == null) return out;
+        java.util.ArrayList<RailData.Wpt> seg = new java.util.ArrayList<>();
         for (int i = 1; i < r.nodes.length; i++) {
             float nx = g.nodeX(r.nodes[i]), ny = g.nodeY(r.nodes[i]);
             float px = g.nodeX(r.nodes[i - 1]), py = g.nodeY(r.nodes[i - 1]);
-            int bx = Math.round(nx / 200f), by = Math.round(ny / 200f);
-            for (int ax = -2; ax <= 2; ax++) {
-                for (int ay = -2; ay <= 2; ay++) {
-                    java.util.ArrayList<RailData.Wpt> cell =
-                            stationCells.get(cellKey(bx + ax, by + ay));
-                    if (cell == null) continue;
-                    for (RailData.Wpt w : cell) {
-                        if (distToSegment(w.x, w.y, px, py, nx, ny) > 300f) continue;
-                        // one entry per physical station, however many lines record it
-                        boolean dup = false;
-                        for (RouteStop s : out) {
-                            if (Math.hypot(s.wpt.x - w.x, s.wpt.y - w.y) < 250f) {
-                                dup = true;
-                                break;
-                            }
-                        }
-                        if (dup) continue;
-                        out.add(new RouteStop(w, alongOnRoute(r, g, i, w.x, w.y)));
+            seg.clear();
+            stationsNearSegment(px, py, nx, ny, seg);
+            for (RailData.Wpt w : seg) {
+                // one entry per physical station, however many lines record it
+                boolean dup = false;
+                for (RouteStop s : out) {
+                    if (Math.hypot(s.wpt.x - w.x, s.wpt.y - w.y) < 250f) {
+                        dup = true;
+                        break;
                     }
                 }
+                if (dup) continue;
+                out.add(new RouteStop(w, alongOnRoute(r, g, i, w.x, w.y)));
             }
         }
         out.sort((a, b) -> Float.compare(a.alongM, b.alongM));
@@ -3068,6 +3089,7 @@ public class MainActivity extends Activity implements LocationListener {
         float pickDist = Float.MAX_VALUE;
         float pickAlong = 0f;
         float pickScore = Float.MAX_VALUE;
+        java.util.ArrayList<RailData.Wpt> seg = new java.util.ArrayList<>();
         for (int i = best + 1; i < r.nodes.length; i++) {
             // measure from the station's own dot, not from a nearby route node, so we
             // only move on once we are actually past the marker on the map
@@ -3077,48 +3099,31 @@ public class MainActivity extends Activity implements LocationListener {
             if (pick != null && along > pickAlong + 3200f) break;
             float nx = g.nodeX(r.nodes[i]), ny = g.nodeY(r.nodes[i]);
             float px = g.nodeX(r.nodes[i - 1]), py = g.nodeY(r.nodes[i - 1]);
-            int bx = Math.round(nx / 200f), by = Math.round(ny / 200f);
-            for (int ax = -2; ax <= 2; ax++) {
-                for (int ay = -2; ay <= 2; ay++) {
-                    java.util.ArrayList<RailData.Wpt> cell =
-                            stationCells.get(cellKey(bx + ax, by + ay));
-                    if (cell == null) continue;
-                    for (RailData.Wpt w : cell) {
-                    float stA = alongOnRoute(r, g, i, w.x, w.y);
-                    float alongW = stA - d0;
-                    if (isAtStation(w)) continue;   // the platform we are standing at
-                    if (isSkippedStop(w)) continue; // unticked in the stopping pattern
-                    if (alongW < 40f) {
-                        android.util.Log.d("PickDbg", "skip " + w.name
-                                + " alongW=" + Math.round(alongW) + " d0=" + Math.round(d0)
-                                + " stA=" + Math.round(stA));
-                        continue;
+            seg.clear();
+            stationsNearSegment(px, py, nx, ny, seg);
+            for (RailData.Wpt w : seg) {
+                float stA = alongOnRoute(r, g, i, w.x, w.y);
+                float alongW = stA - d0;
+                if (isAtStation(w)) continue;   // the platform we are standing at
+                if (isSkippedStop(w)) continue; // unticked in the stopping pattern
+                if (alongW < 40f) continue;     // already passed it
+                float d = distToSegment(w.x, w.y, px, py, nx, ny);
+                if (d > 300f) continue;        // same railway, generous offset
+                boolean duplicate = false;
+                for (float[] pp : passed) {
+                    if (Math.hypot(w.x - pp[0], w.y - pp[1]) < 250f) {
+                        duplicate = true;
+                        break;
                     }
-                    float d = distToSegment(w.x, w.y, px, py, nx, ny);
-                    if (d > 300f) continue;        // same railway, generous offset
-                    boolean duplicate = false;
-                    for (float[] pp : passed) {
-                        if (Math.hypot(w.x - pp[0], w.y - pp[1]) < 250f) {
-                            duplicate = true;
-                            break;
-                        }
-                    }
-                    if (w.name != null && (w.name.contains("Wigan") || w.name.contains("Euxton")
-                            || w.name.contains("Leyland"))) {
-                    }
-                    if (duplicate) continue;
-                    // the route must actually be running on this station's line nearby:
-                    // Wigan Wallgate sits metres from North Western on another ELR
-
-                    // earliest station ALONG the route wins: offsets vary widely between
-                    // the dataset and the drawn track, but order along the line does not
-                    if (pick == null || alongW < pickAlong - 2f
-                            || (Math.abs(alongW - pickAlong) <= 2f && d < pickDist)) {
-                        pickDist = d;
-                        pick = w;
-                        pickAlong = alongW;
-                    }
-                    }
+                }
+                if (duplicate) continue;
+                // earliest station ALONG the route wins: offsets vary widely between
+                // the dataset and the drawn track, but order along the line does not
+                if (pick == null || alongW < pickAlong - 2f
+                        || (Math.abs(alongW - pickAlong) <= 2f && d < pickDist)) {
+                    pickDist = d;
+                    pick = w;
+                    pickAlong = alongW;
                 }
             }
         }
