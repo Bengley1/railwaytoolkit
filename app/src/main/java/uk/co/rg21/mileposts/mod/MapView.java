@@ -96,6 +96,9 @@ public class MapView extends View {
     private String readout;
 
     private final Paint pMark = new Paint(Paint.ANTI_ALIAS_FLAG);
+    /** Dark edge around the train arrow, so it reads against bright imagery. */
+    private final Paint pTrainEdge = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Path trainPath = new Path();
     private final Path path = new Path();
 
     private final GestureDetector gesture;
@@ -147,7 +150,12 @@ public class MapView extends View {
         pReadoutBg.setStyle(Paint.Style.FILL);
         pPlaceHalo.setStrokeJoin(Paint.Join.ROUND);
         pPlaceHalo.setStrokeCap(Paint.Cap.ROUND);
-        pMark.setColor(0xFFF2E8A2);
+        // the train arrow: red so it stands apart from the pale station dots
+        pMark.setColor(0xFFFF3B30);
+        pTrainEdge.setColor(0xCC000000);
+        pTrainEdge.setStyle(Paint.Style.STROKE);
+        pTrainEdge.setStrokeWidth(3.5f);
+        pTrainEdge.setStrokeJoin(Paint.Join.ROUND);
         pCross.setColor(0xFFFFB74D);
         pCross.setStyle(Paint.Style.STROKE);
         pCross.setStrokeWidth(2.5f);
@@ -948,8 +956,20 @@ public class MapView extends View {
         if (pos != null && pos.valid) {
             float sx = halfW + (pos.x - centreX) / mpp;
             float sy = halfH - (pos.y - centreY) / mpp;
-            canvas.drawCircle(sx, sy, 10f, pMark);
-            canvas.drawCircle(sx, sy, 16f, pWpt);
+            // Arrow, tip pointing along the direction of travel. The canvas is already
+            // rotated by -bearing in heading-up, so rotating the arrow by +bearing points
+            // it up the screen there and along the track in north-up.
+            canvas.save();
+            canvas.rotate(bearing, sx, sy);
+            trainPath.reset();
+            trainPath.moveTo(sx, sy - 21f);          // tip
+            trainPath.lineTo(sx + 14f, sy + 15f);    // right rear
+            trainPath.lineTo(sx, sy + 7f);           // notch, so it reads as an arrow
+            trainPath.lineTo(sx - 14f, sy + 15f);    // left rear
+            trainPath.close();
+            canvas.drawPath(trainPath, pTrainEdge);
+            canvas.drawPath(trainPath, pMark);
+            canvas.restore();
         }
 
             if (headingUp) canvas.restore();
