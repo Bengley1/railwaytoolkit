@@ -1,0 +1,684 @@
+# junction TIPLOCs missing from the mapped data (type, name, lat, lon)
+J	Abbey Street Junction	51.4978027	-0.0726034
+J	Abbotswood North Junction	52.1516571	-2.1620789
+J	Aberbeeg Junction	51.7075195	-3.144259
+J	Aberdeen Ferryhill Junction	57.1359062	-2.09763
+J	Adswood Road Junction	53.3870392	-2.1760199
+J	Agecroft Junction	53.5184517	-2.3088391
+J	Aintree Sefton Junction	53.471859	-2.9573433
+J	Albion Junction	52.513401	-2.0200019
+J	Alexandra Dock Jn. T.C.	51.5721207	-3.0061691
+J	Alexandra Dock Junction Yard Locomotive Holding Siding	51.5719986	-3.0060802
+J	Alrewas Jn (LN3340)	52.7311516	-1.7377847
+J	Alsager East Junction	53.0933228	-2.2959938
+J	Appleford Junction	51.6319351	-1.2432799
+J	Ardwick East Junction	53.4710121	-2.2091899
+J	Armitage Junction	52.7456322	-1.8830792
+J	Asfordby Jn G.F.	52.7637329	-0.9180439
+J	Ash Vale Jn (Hw)	51.2746277	-0.7198879
+J	Ashford East Jn (Ctrl)	51.1311684	0.899647
+J	Ashford East Junction	51.1394081	0.8831811
+J	Ashford West Junction	51.1476135	0.8597952
+J	Ashington Junction	55.1837616	-1.5732685
+J	Ashton Jn. L.C.	51.4394722	-2.6241035
+J	Ashton Junction	51.4464035	-2.6257267
+J	Ashton Junction Civil Engineering	51.4397507	-2.6242747
+J	Astley Bridge Junction	53.5890656	-2.4170575
+J	Attleborough Junction	52.5083923	-1.4464298
+J	Attleborough North Junction	52.5123177	-1.4486355
+J	Attleborough South Junction	52.5023193	-1.444492
+J	Avonmouth Dock Jn. L.C.	51.4912758	-2.6905677
+J	Avonmouth Dock Junction	51.4914322	-2.6906433
+J	Axminster East Junction	50.7944603	-2.9882803
+J	Axminster West Junction	50.7644958	-3.0302281
+J	Aylesbury Vale Junction	51.8295822	-0.8576231
+J	Aynho Park Junction	51.9884109	-1.273699
+J	Bagworth Jn Refuge Sidings	52.6863365	-1.3505104
+J	Baker Jn (Construction)	53.6826668	-1.6453596
+J	Balshaw Lane Junction	53.6480865	-2.6683924
+J	Banbury Junction	52.0755234	-1.3278022
+J	Banbury North Junction	52.0651627	-1.3303922
+J	Banbury Reservoir Junction	52.0768089	-1.3274302
+J	Barassie Jn DPL	55.5528488	-4.6538677
+J	Barassie Jn UGL	55.55373	-4.6535373
+J	Barassie Junction	55.5627022	-4.6493616
+J	Bargoed Single Line Junction	51.6934853	-3.2306459
+J	Barking Ripple Road Junction	51.5348053	0.0899623
+J	Barking Riverside Up Junction	51.5369835	0.0854532
+J	Barlby North Junction	53.7872849	-1.0537554
+J	Barlby South Junction	53.7848473	-1.0616775
+J	Barnhill Jn (Perth)	56.3890076	-3.421092
+J	Barnsbury Junction	51.5431252	-0.1169442
+J	Barrow Hill South Junction	53.2710342	-1.396282
+J	Barry Single Line Junction	51.3943596	-3.2844367
+J	Bath Road Junction	51.5122452	-0.5974643
+J	Bathampton Junction	51.3976898	-2.3230543
+J	Batley East Junction	53.7147522	-1.6240312
+J	Beam Mill Junction	54.5856209	-1.164476
+J	Bearley Junction	52.2360725	-1.7558892
+J	Beckenham Junction	51.4114418	-0.0336742
+J	Beckenham Junction (C)	51.4110184	-0.0265787
+J	Beighton Station Junction	53.3511848	-1.3355348
+J	Bellwater Jn S.B.	53.1100578	0.1231418
+J	Benhar Jn Civil Engineering	55.8244667	-3.7352228
+J	Benhar Junction	55.8253174	-3.7400997
+J	Benton East Junction	55.0215454	-1.5464567
+J	Berkeley Road Junction	51.7016525	-2.4071958
+J	Berryden Junction	57.1551094	-2.111588
+J	Blackburn Taylor Street Junction	53.739727	-2.4903352
+J	Blackford South Junction	56.2638779	-3.7885356
+J	Blackrod Jn. S.b.	53.5922356	-2.5713344
+J	Blackrod Junction	53.5945129	-2.5744116
+J	Blake Street Junction	52.60252	-1.8437942
+J	Bletchley Drayton Road Junction	51.9900093	-0.7347357
+J	Bletchley Flyover North Junction	52.0065994	-0.7410059
+J	Bletchley West Junction	51.9856339	-0.7607881
+J	Bolton East Junction	53.570179	-2.4220512
+J	Bootle Jn Stop Board (Down)	53.4461136	-2.9993997
+J	Bottesford West Junction	52.9496651	-0.8184976
+J	Bradford Hammerton Street Junction	53.7894402	-1.7317573
+J	Bradwell Junction	53.0580292	-2.2264862
+J	Breadsall Junction	52.9537735	-1.4624691
+J	Brecon Curve Junction	52.0669975	-2.7153687
+J	Bricklayers Arms Jn Tl4449	51.485096	-0.0477467
+J	Brightside Junction	53.4093437	-1.4253019
+J	Bristol East Junction	51.4517479	-2.5738487
+J	Bristol Marsh Jn Up G.F.	51.4468231	-2.5795929
+J	Bristol West Junction	51.4444542	-2.5824256
+J	Briton Ferry U.F.L. Junction	51.6348572	-3.8207245
+J	Brocklesby West Junction	53.6060905	-0.3119277
+J	Brockley Whins Green Lane Jn (Public Transport Authority Boundary)	54.9683075	-1.448153
+J	Bromley Junction	51.4057999	-0.0703984
+J	Bromley Street Junction	53.4906921	-2.2333863
+J	Bromsgrove North Junction	52.3222961	-2.0473509
+J	Brunswick Court Junction	51.5013351	-0.0792121
+J	Buckshaw Parkway Junction	53.6724014	-2.6548502
+J	Bulwell South Junction	52.9970551	-1.1957582
+J	Burntisland Junction	56.0575562	-3.2315359
+J	Burscough Junction	53.5974579	-2.8406179
+J	Burton Salmon Jn (Former)	53.7679367	-1.2384568
+J	Burton Wetmore Junction	52.8208389	-1.6237597
+J	Bushbury Jn, D.G.L.	52.6157379	-2.1250627
+J	Buxton Junction Bridge	53.2553444	-1.8394883
+J	Caerwent Branch Junction	51.585537	-2.7342455
+J	Caldew Junction	54.8972931	-2.9451666
+J	Cambridge North Junction	52.199379	0.1414772
+J	Cambus Junction	56.1167603	-3.7762704
+J	Camden South Junction	51.5395889	-0.1492948
+J	Camperdown Junction	56.4631233	-2.9587941
+J	Canonbury East Junction	51.5488319	-0.0914714
+J	Canonbury West Junction	51.5475693	-0.0975137
+J	Cardiff Queen St South Junction	51.4789963	-3.1704304
+J	Cardiff West Junction	51.476181	-3.1898553
+J	Carlisle Upperby Junction	54.8791275	-2.9196641
+J	Carmondean Junction	55.8990326	-3.5518546
+J	Carnforth South Junction	54.1238632	-2.7791495
+J	Carnforth Station Jn S.B.	54.1316872	-2.7718961
+J	Carterhouse Junction	53.3845558	-2.6155262
+J	Castle Donington Junction	52.8525734	-1.3334419
+J	Cawburn Junction	55.9199982	-3.4854019
+J	Cemetery North Jn.	54.7103424	-1.2224395
+J	Chadwell Heath Junction	51.567955	0.1281277
+J	Challow Junction	51.6124649	-1.4917814
+J	Chard Jn. S.B.	50.8395805	-2.9363718
+J	Chester Line Junction	51.6114731	-1.2433262
+J	Chesterfield South Junction	53.2248764	-1.4213909
+J	Chesterton Jn (FLHH)	52.2299232	0.1626515
+J	Chesterton Jn (GBRf)	52.2298164	0.1625485
+J	Chesterton Jn Ballast	52.2251015	0.1588176
+J	Chesterton Jn Yardd North	52.2296066	0.1629181
+J	Chilvers Coton Junction	52.5161209	-1.4652249
+J	Church Fenton South Junction	53.8243484	-1.2287822
+J	Church Lane Junction	50.9119225	-1.4443676
+J	Clapham Jn Kensington Siding	51.465065	-0.1733968
+J	Clapham Jn Middle Siding	51.4638405	-0.1758139
+J	Clapham Jn Pig Hill Sidings	51.4652901	-0.1675693
+J	Clapham Jn.	51.3748322	-0.0923743
+J	Clapham Junction (B)	51.4652977	-0.1717874
+J	Clapham Junction (C)	51.4640503	-0.1699015
+J	Clapham Junction (M)	51.4639816	-0.1709434
+J	Clapham Junction (W)	51.4650307	-0.1705453
+J	Clapham Junction Carriage Maintenance Depot	51.4633865	-0.1736611
+J	Clapham Junction Carriage Sidings	51.4633293	-0.1736289
+J	Clapham Junction Loop	51.4634132	-0.1737201
+J	Clapham Junction Plats 0-2	51.4651566	-0.1707746
+J	Clarence Road Junction	54.6891098	-1.2113857
+J	Clay Cross North Junction	53.1933937	-1.4035927
+J	Clay Cross South Jn (DGL)	53.1807938	-1.4016097
+J	Claydon East Junction	51.9306526	-0.9721359
+J	Claydon L&Ne Jcn S.B. (43M05ch)	51.8558769	-0.903351
+J	Claydon L&Ne Jn S.B.	51.9294357	-0.9801274
+J	Claydon L.N.E. Junction	51.9256554	-1.0042362
+J	Claydon West Jn (Mcj4)	51.9259338	-1.0023657
+J	Cliffe House Junction	54.6643181	-1.1997515
+J	Coatsworth Junction	55.1432915	-1.5770988
+J	Codnor Park Jn.	53.0604362	-1.3443313
+J	Coke Ovens Junction	52.4756927	1.7339808
+J	Collingtree Road Junction	52.1940155	-0.9195839
+J	Colton North Junction	53.9006195	-1.1539928
+J	Colton South Junction	53.8827896	-1.1794281
+J	Colwich South Junction	52.7889824	-1.9845924
+J	Conington South Junction	52.4473801	-0.2356686
+J	Coombe Junction Halt	50.4453583	-4.4814391
+J	Copthall Jn, Former Site Of	51.5758972	-0.4736496
+J	Corby South Station Junction	52.4856415	-0.6895949
+J	Corby Station North Junction	52.493042	-0.6857388
+J	Cornbrook Junction	53.468544	-2.2694206
+J	Courteenhall Junction	52.1749878	-0.9116946
+J	Courthill Loop South Junction	51.4581108	-0.0126926
+J	Coventry North Jn Limit Of Electrification Up Bedworth	52.4052887	-1.5269729
+J	Coventry Park Junction	52.3939781	-1.5134906
+J	Craigendoran Jn Civil Engineering	55.9924507	-4.7013588
+J	Crediton Single Line Junction	50.7815323	-3.6386228
+J	Crew Junction	52.7139854	-2.7500749
+J	Crewe South Jn Head Shunt	53.0805473	-2.4232011
+J	Crigglestone Junction	53.6383781	-1.5457935
+J	Crismill Jn (Inc)	51.2638397	0.6164408
+J	Crosskeys Junction	51.6220779	-3.1283596
+J	Custom House East Jn (Crossrail)	51.5098114	0.031509
+J	Custom House West Jn (Crossrail)	51.5097275	0.0227742
+J	Dallam Junction	53.3962364	-2.6017842
+J	Darlaston Jn OHNS	52.5723648	-1.9967238
+J	Dartford West Junction	51.448349	0.2169349
+J	Darwen North Junction	53.7102394	-2.4683459
+J	Darwen South Junction	53.6856728	-2.451901
+J	Dearne Junction	53.5100327	-1.3118302
+J	Denbigh Hall North Junction	52.0200844	-0.7563989
+J	Derby L.N.W. Junction	52.9036179	-1.4662974
+J	Derby London Rd Junction	52.9124718	-1.4623913
+J	Derby Station North Junction	52.9185486	-1.4633012
+J	Derby Way And Works Junction	52.9093132	-1.4516367
+J	Dickens Junction	51.5041885	-0.0996072
+J	Didcot East Junction	51.6069298	-1.2295282
+J	Didcot North Junction	51.6222229	-1.2441362
+J	Diggle Jn Down Passenger Loop	53.5672112	-1.9933215
+J	Diggle Junction	53.5656128	-1.9953372
+J	Digswell Junction	51.8141708	-0.1969475
+J	Dock Jn South	51.5396614	-0.1298519
+J	Dockfield Junction	53.8361511	-1.7674996
+J	Dolphin Junction	51.5092278	-0.5643443
+J	Donc. Marshgate Junction	53.5275459	-1.1397247
+J	Doncaster Decoy South Junction	53.4983215	-1.1050504
+J	Dore West Junction	53.3219719	-1.5215862
+J	Double To Single Junction	52.1263313	-0.4672655
+J	Dovey Junction Down Loop	52.5666847	-3.9233327
+J	Down Yard East Jn G (Ashford)	51.1458015	0.8911692
+J	Drakelow East Curve Junction	52.7807159	-1.6290028
+J	Drakelow West Curve Junction	52.786068	-1.6374356
+J	Dringhouses North Junction	53.946785	-1.1079755
+J	Dumfries South Junction	55.0702515	-3.6018653
+J	Dundee Central Jn Civil Engineering	56.4522858	-2.986737
+J	East Somerset Junction	51.1650505	-2.3701038
+J	East Usk Jn.N.Y.	51.5867805	-2.9740636
+J	Eastleigh Single Line Junction	50.9738159	-1.3628399
+J	Ebbsfleet East Jn (CTRL)	51.4347878	0.323995
+J	Eckington South Junction	52.0621223	-2.1116831
+J	Edge Hill West Junction	53.4034004	-2.9519351
+J	Edward Street Junction	51.4784164	-0.0341132
+J	Effingham Junction	51.2864418	-0.4263397
+J	Effingham Junction Neck	51.2872238	-0.4252057
+J	Eggesford Single Line Junction	50.889637	-3.877964
+J	Egginton Junction	52.8625565	-1.619435
+J	Elstow Junction	52.0975723	-0.4824464
+J	Elworth Junction	53.1606598	-2.3984206
+J	Engine Shed Jn Goole	53.6861076	-0.9286484
+J	Euxton Jn (OHNS)	53.6768379	-2.6769853
+J	Evesham West Junction	52.1076431	-1.9637728
+J	Exmouth Jn Civil Engineering Works	50.7334023	-3.5051777
+J	Exmouth Jn Isu (Civil Engineering)	50.7334328	-3.5051906
+J	Fareham North Junction	50.8565102	-1.1944103
+J	Farington Junction	53.7151299	-2.6942272
+J	Farlington Junction	50.8389282	-1.0425661
+J	Farnham Single Line Junction	51.2065887	-0.8057946
+J	Fawkham Jn Nr/ctrl Bndry	51.3997955	0.2839463
+J	Fazakerley Junction	53.473793	-2.9273734
+J	Felixstowe Dock Junction	51.949028	1.3274471
+J	Filton Jn HABD	51.510994	-2.5611532
+J	Filton Junction	51.5115891	-2.5614965
+J	Filton South Junction	51.497467	-2.56828
+J	Filton West Junction	51.5166092	-2.568835
+J	Fisher St East Jn (Crossrail)	51.5194054	-0.1175184
+J	Fisher St West Jn (Crossrail)	51.5186386	-0.1194247
+J	Fiskerton Jn Lc Mgw	53.0575142	-0.9186714
+J	Flint Junction	53.2445297	-3.1214266
+J	Former Aberbeeg Junction	51.7077332	-3.1442499
+J	Former Firsby South Junction	53.1485558	0.1729348
+J	Foundry Wood Junction	52.2855835	-1.5454897
+J	Four Ashes South Junction	52.6733017	-2.1247263
+J	Four Oaks Junction	52.5779152	-1.826324
+J	Foxlow Junction	53.2799225	-1.3543482
+J	Fratton East Junction	50.8009987	-1.0683088
+J	Frimley Junction	51.3012085	-0.7329976
+J	Frodsham Jn S.B.	53.3070221	-2.6992366
+J	Fron Junction	52.6194344	-3.1473396
+J	Ft William Jn FLT	56.8257904	-5.0890188
+J	Gavray Junction	51.8973007	-1.1431046
+J	Georgemas Junction Civil Engineering	58.5141945	-3.4461865
+J	Gibbet Hill Junction	52.3740883	-1.5401406
+J	Gidea Park C/End Junction	51.5874939	0.2200266
+J	Gillingham East Junction	51.0350914	-2.2688899
+J	Gillingham West Junction	51.0327606	-2.2766428
+J	Glasgow Bridge Street Junction	55.8508644	-4.2604418
+J	Goonbarrow Jn (Imerys)	50.3949089	-4.7766981
+J	Goonbarrow Junction (DB Cargo)	50.3969498	-4.7876167
+J	Goostrey Junction	53.218338	-2.3308592
+J	Gowdall Lane Junction	53.6934357	-1.0673395
+J	Gower Street Junction	55.8482971	-4.2962379
+J	Grand Canal Junction	51.5258904	-0.2317307
+J	Gravelly Hill Junction	52.5105591	-1.8697854
+J	Great Rocks Junction	53.2770157	-1.8560898
+J	Greenhill Jn Sig. Gj 360	55.9960442	-3.8549757
+J	Grest Green East Junction	53.0782852	-2.4413397
+J	Gun Lane Junction	51.9882545	1.3036
+J	Gunhouse Junction	53.5857735	-0.7037841
+J	Halesowen Junction	52.3962021	-1.9814169
+J	Hallen Marsh Junction	51.524437	-2.6892817
+J	Hansacre Jn (Future Site Of)	52.7450523	-1.8809749
+J	Harlington Junction	51.9577103	-0.4954602
+J	Hartford Junction	53.2504272	-2.5710816
+J	Healey Mills A Junction	53.6699486	-1.6040148
+J	Healey Mills B Junction	53.6616402	-1.5790963
+J	Healey Mills C Junction	53.6639595	-1.5837377
+J	Healey Mills D Junction	53.6600838	-1.5718949
+J	Heathrow Airport Jn OHNS	51.5048141	-0.4382228
+J	Heathrow Airport Junction	51.5031509	-0.4232976
+J	Heathrow Tunnel Junction	51.5037575	-0.4490797
+J	Heaton Lodge West Junction	53.6800766	-1.7189256
+J	Heaton South Junction	54.9809608	-1.5784968
+J	Hednesford Junction	52.7061234	-2.0052893
+J	Helen Street Junction	55.8507347	-4.3203144
+J	Helsby West Cheshire Junction	53.2744446	-2.7859526
+J	Hemel Hempstead South Junction	51.7406502	-0.4839228
+J	Hessle East Jn Sidings	53.7214012	-0.4145982
+J	High St Junction	55.8575554	-4.2310777
+J	Highbury Vale Junction	51.553772	-0.1058566
+J	Highdyke Junction	52.8561211	-0.6102348
+J	Hillhouse East Junction	53.663765	-1.7679772
+J	Hillhouse Jn (Exc.)	53.6585045	-1.7766618
+J	Hillhouse West Junction	53.6555748	-1.779493
+J	Hilton Jn Hj13 Sig.	56.3558044	-3.4297149
+J	Holehouse Jn G.F.	55.3903656	-4.5169945
+J	Holehouse Junction	55.3890343	-4.5177021
+J	Holme Junction	52.4715538	-0.2373268
+J	Hoo Jn Staff Halt	51.4368286	0.4351052
+J	Hoo Junction Down Yard	51.4356766	0.4477307
+J	Hoo Junction Fuel Point	51.436367	0.4375582
+J	Hoo Junction Up Yard	51.4353752	0.4467232
+J	Hoo Junction-lwr Higham Rd	51.4433098	0.3682238
+J	Horbury Jn G.F.	53.6565132	-1.5400465
+J	Horfield Junction	51.4945946	-2.5691381
+J	Huddersfield West Junction	53.6471367	-1.7858894
+J	Humberstone Rd Junction	52.6462326	-1.1082604
+J	Hunslet Stn Junction	53.7773514	-1.5341766
+J	Hunwick Junction	51.8949242	0.9162817
+J	Ibrox Junction	55.8498116	-4.3112044
+J	Ilkeston Junction	52.967289	-1.2898
+J	Ipswich Halifax Junction	52.0404358	1.1505919
+J	Jersey Marine Sth Jn PT470	51.6428413	-3.8433101
+J	Keadby Canal Junction L.C.	53.5938606	-0.754964
+J	Kemble Single Line Junction	51.6745224	-2.0223899
+J	Kennet Bridge Junction	51.4584808	-0.9570146
+J	Kensal Green East Junction	51.5257492	-0.2223898
+J	Kettering Station Junction	52.3967133	-0.7341807
+J	Kew East Jn (Ke) S.B.	51.4937935	-0.282985
+J	Kidderminster Jn S.B.	52.379818	-2.2409277
+J	Kidwelly Junction	51.7299042	-4.3090658
+J	Kings Lynn Harbour Junction	52.7356796	0.4031975
+J	Kingswinford Junction	52.4763527	-2.1350968
+J	Kirkham West Junction	53.7863274	-2.9034469
+J	Knightswood Junction	55.8999748	-4.3252673
+J	Knowlhill Junction	52.0241585	-0.7617645
+J	Ladbroke Grove Junction	51.5246429	-0.2146692
+J	Ladyburn Junction	55.9376678	-4.7153888
+J	Laisterdyke West Jn (Former)	53.7899895	-1.7278816
+J	Lancaster North Junction	54.053566	-2.8086753
+J	Lancaster South Jn U.G.L.	54.0422859	-2.8058138
+J	Landore East Junction	51.6446152	-3.9365897
+J	Landore West Junction	51.6388321	-3.9378126
+J	Langham Junction	52.6876717	-0.7265604
+J	Langley Jn K209 Sig.	51.8808975	-0.1892634
+J	Langley Jn K651	51.8843536	-0.1952245
+J	Langley Jn K938	51.8806267	-0.1891964
+J	Langley Jn K940	51.8829727	-0.1923361
+J	Larbert North Junction	56.0293694	-3.8313651
+J	Laverstock North Junction	51.0809097	-1.7789093
+J	Law Jn (road Rail Ts)	55.7544327	-3.872602
+J	Law Jn D.P.L.	55.7557945	-3.8757043
+J	Law Jn Down Sidings	55.7544479	-3.8726504
+J	Law Jn U.P.L.	55.7559204	-3.8755803
+J	Law Jn Up Civil Engineering	55.7523499	-3.8678172
+J	Lea Junction Loop	51.5427704	-0.0143341
+J	Leamington Spa South Junction	52.2844086	-1.533635
+J	Leeds East Junction	53.7950821	-1.5412806
+J	Leeds Street Junction	53.4167023	-2.9955583
+J	Leicester Knighton Jn Sidings	52.6138878	-1.1320589
+J	Leicester North Junction	52.6340294	-1.121586
+J	Leicester South Junction	52.6236496	-1.1297169
+J	Leiston West Junction	52.2060013	1.5923866
+J	Lichfield T.V. Junction	52.6877251	-1.7960275
+J	Lichfield TV North Jn (LL)	52.694561	-1.8111875
+J	Lindleys Lane (Kirkby South Jn)	53.0898399	-1.2475408
+J	Little Mill Jn Siding	51.7158546	-2.9925878
+J	Llandeilo Jn East Down Siding G.F.	51.6695595	-4.1257892
+J	Llandeilo Jn Up Reception	51.6724777	-4.1502671
+J	Llandeilo Jn West Sidings G.F.	51.6703873	-4.1334825
+J	Llandeilo West Junction	51.670536	-4.1339073
+J	Llandovery Junction	51.9969597	-3.8009934
+J	Llandudno Jn Otm Sidings	53.2842255	-3.8106041
+J	Llandudno Jn Tc (FLHH)	53.2835388	-3.8081961
+J	Llandudno Jn Tc (GBRf)	53.28339	-3.8073282
+J	Llandudno Jn Tc Colas	53.2836647	-3.8096032
+J	Llandudno Junction Loco Holding Sidings	53.2831039	-3.8090701
+J	Llandudno Junction Terminal Complex	53.2836533	-3.8090301
+J	Llanelli Dock Jn East	51.6722298	-4.14849
+J	Llanelli Dock Jn East G.F.	51.672287	-4.148427
+J	Llanwern West Junction	51.5831795	-2.9501016
+J	Llynfi Jn (GW900)	51.5095253	-3.5769403
+J	Lochridge Junction	55.6691818	-4.5217085
+J	Long Dyke Junction	51.47995	-3.1617403
+J	Loop Jn (North)	55.0153389	-3.0710895
+J	Lostock Hall Jn 495	53.7232208	-2.6873744
+J	Lounge Junction	52.7428513	-1.4564508
+J	Lydney Junction	51.7149124	-2.5287364
+J	Macclesfield North Junction	53.2617912	-2.1229937
+J	Macclesfield South Junction	53.2571106	-2.1208732
+J	Madeley Jn (salop)	52.6725502	-2.4129004
+J	Maidenhead East Junction	51.5197945	-0.7138413
+J	Manchester Victoria West Junction	53.4860458	-2.2487044
+J	Manor Park Junction	51.5527458	0.0469551
+J	Manton Jn ACE Siding	52.6233788	-0.6949537
+J	Margam Abbey West Junction	51.5555801	-3.7508783
+J	Maritime East Junction	50.912075	-1.4501644
+J	Maritime West Junction	50.9162292	-1.462907
+J	Market Harborough Junction	52.483326	-0.908316
+J	Marsh Lane Jn Leeds	53.7959747	-1.5248686
+J	Maryland West Junction	51.5460205	0.0056971
+J	Masborough Jn Shunt	53.4361115	-1.3672034
+J	Melton Jn (Ferriby)	53.7196426	-0.5373072
+J	Menai Bridge North Junction	53.2193985	-4.1936641
+J	Menai Bridge South Junction	53.2142143	-4.1768909
+J	Merehead Quarry Junction	51.1847916	-2.4325671
+J	Merthyr Jn G.F.	51.7426262	-3.3755021
+J	Merthyr Junction	51.7432747	-3.3762701
+J	Mid Cannock Junction	52.674221	-2.0238342
+J	Middlewich Loop East Junction	53.1933441	-2.4394834
+J	Midland Junction	53.4788208	-2.2089224
+J	Milford and Brocton Junction	52.7903252	-2.0376618
+J	Milton Keynes North Junction	52.037529	-0.77929
+J	Milton Keynes South Junction	52.031929	-0.771905
+J	Mirehouse Junction	54.5336494	-3.5789785
+J	Mitcham Junction	51.3927841	-0.157203
+J	Moira West Jn S.B.	52.7456207	-1.5555167
+J	Mold Jn S.B.	53.1802406	-2.9480133
+J	Mold Junction	53.1802711	-2.9482064
+J	Molewood Junction	51.8222694	-0.0952924
+J	Montrose South Junction	56.7081337	-2.4754877
+J	Monument Lane North Junction	52.4840584	-1.9281478
+J	Monument Lane South Junction	52.4799881	-1.9175898
+J	Moorland Road Junction	51.4875832	-3.1502831
+J	Moorthorpe South Junction	53.5946121	-1.3048434
+J	Morton Junction	53.1411018	-1.3823487
+J	Mostyn East Junction	53.3138123	-3.2601583
+J	Moy Loop North Junction	57.385376	-4.0603848
+J	Moy Loop South Junction	57.3819275	-4.0514464
+J	Neath & Brecon Jn Dwn Loop	51.6618042	-3.813787
+J	New England North Junction	52.5969696	-0.2656149
+J	Newark South Junction	53.0789375	-0.7981178
+J	Newbridge Jn D.P.L.	55.9334717	-3.4086084
+J	Newcastle Jn (Staffs)	53.0127716	-2.1908193
+J	Newhaven Town Yard Junction	50.8034668	0.0502896
+J	Newport East Jn (Teesside)	54.5732346	-1.2572105
+J	Newton Heath East Junction	53.506115	-2.1862264
+J	Newton Heath Junction	53.503315	-2.1888158
+J	Newtown Junction	51.4792404	-3.1639886
+J	North Lincoln Junction	53.5957069	-0.6208964
+J	Northfleet Junction	51.4473724	0.320264
+J	Norton Bridge North Junction	52.8667564	-2.1999226
+J	Norton Jn S.B.	52.1559258	-2.16926
+J	Nuneaton Abbey Junction	52.5296898	-1.4791294
+J	Nuneaton Midland Junction	52.5223198	-1.4455309
+J	Ollerton Colly Junction	53.1979561	-0.9948686
+J	Olympic Park Junction	51.5462914	-0.0037413
+J	Oxford Canal Junction	51.7747917	-1.2760623
+J	Oxford Road East Junction	53.4740639	-2.2392261
+J	Oxford Road West Junction	53.4738731	-2.2459371
+J	Oxford Station North Junction	51.7561035	-1.27114
+J	Oxford Station South Junction	51.7518196	-1.269882
+J	Oxley Depot Up Sidings Junction	52.6087036	-2.1403794
+J	Paddock Wood Junction	51.1864395	0.3975548
+J	Park Lane Jn (W Midlands)	52.5236206	-1.77617
+J	Park North Junction	51.573204	-3.0314038
+J	Parton South Junction	54.5768738	-3.5810261
+J	Patchway Jn No.1	51.5241051	-2.5616174
+J	Pelaw North Junction	54.9534531	-1.5333675
+J	Penrith Middle Junction	54.6580391	-2.7625751
+J	Penrith North Junction	54.663662	-2.7585485
+J	Penrith South Junction	54.6489487	-2.7658639
+J	Pentre-Bach Junction	51.7258873	-3.3651576
+J	Perth Central Jn & S.B.	56.3882408	-3.4372127
+J	Perth Muirton Junction	56.4061813	-3.4500759
+J	Peterborough East Junction	52.5665359	-0.2408324
+J	Peterborough Eastfield Junction	52.5836868	-0.2554517
+J	Petts Wood Junction	51.3940315	0.0690691
+J	Plean Junction	56.0745811	-3.8725886
+J	Plumstead East Junction	51.4905396	0.1030141
+J	Polmadie Junction	55.8377647	-4.2455373
+J	Port Clarence Junction	54.5864944	-1.2263268
+J	Port Talbot West Junction	51.5970306	-3.7872076
+J	Portobello Jn (London)	51.5216713	-0.2027576
+J	Portobello Junction L.C.	52.5850983	-2.0743077
+J	Preston Fylde Junction	53.7611008	-2.7119882
+J	Pyewipe Junction	53.2364082	-0.5754466
+J	Quarry Jn (Former)	53.5485573	-1.4657595
+J	Radlett Depot Junction	51.701149	-0.3254274
+J	Radyr Quarry Jn S.b.	51.5166168	-3.2492113
+J	Rail Over Bridge (Bicester South Jn)	51.8956299	-1.1278362
+J	Reading East Junction	51.4587402	-0.9662205
+J	Reading Spur Junction	51.4579544	-0.9529385
+J	Reading West Jn. N.y.	51.4614334	-0.9894134
+J	Reading West Junction	51.4622612	-0.9990044
+J	Reading Wst Jn New Yd Gbrf	51.4613342	-0.9883402
+J	Rectory Junction Colwick (Colas)	52.9582214	-1.0620273
+J	Rectory Junction Colwick (FLHH)	52.9581871	-1.0621142
+J	Red House Farm Junction	55.087532	-1.5129515
+J	Redcar Ore Terminal Junction	54.6038208	-1.1251208
+J	Regents Canal Jn (STPX)	51.536911	-0.1296784
+J	Rhyl Junction	53.3212013	-3.481879
+J	Rickerscote Junction	52.7854652	-2.1101415
+J	Ripple Lane East Jn (Down Tilbury/Goods)	51.5269814	0.1303331
+J	Ripple Lane East Jn (Up/Tilbury/Goods)	51.5274086	0.1258897
+J	Ripple Lane Renwick Rd Junction	51.5295105	0.1154351
+J	Ripple Lane West Yard Junction	51.5311852	0.1025554
+J	Risca South Junction	51.5991516	-3.0715771
+J	Roby Junction	53.4099503	-2.8662059
+J	Rochdale West Junction	53.6079865	-2.1580701
+J	Rodbourne Junction	51.5702477	-1.8056031
+J	Romford London End Junction	51.5736084	0.1786801
+J	Romsey Single Line Junction	50.9919472	-1.4776244
+J	Rose Grove West Junction	53.7848015	-2.2878659
+J	Roskear Junction L.C.	50.2118568	-5.2932348
+J	Rossett Junction	53.108429	-2.9547269
+J	Rotherham Parkgate Junction	53.4418488	-1.3471144
+J	Rugby Long Lawford Junction	52.3783798	-1.2919471
+J	Rugby North Junction	52.3805199	-1.2590301
+J	Rugby South Junction	52.3776131	-1.2441044
+J	Rugeley South Junction	52.7674103	-1.927411
+J	Ruislip Gardens Junction	51.5652847	-0.4239948
+J	Rumney River Bridge Junction	51.4995651	-3.1317739
+J	Ruscombe Junction	51.4851837	-0.8329796
+J	Salford West Junction	53.4818649	-2.258178
+J	Salthouse Jn G.F.	54.1094093	-3.2013752
+J	Saltwood Junction	51.091114	1.0885026
+J	Sandon Jn (Beds)	51.9375305	-0.4962277
+J	Sandy North Junction	52.1348953	-0.282571
+J	Sandy South Junction	52.12043	-0.2784644
+J	Saxondale Junction L.C.	52.9550743	-0.9845114
+J	School Junction	51.4634666	-0.0170686
+J	Scours Lane Junction	51.4641724	-1.0105894
+J	Scunthorpe Fob Jn Los/S363	53.5983925	-0.5872325
+J	Scunthorpe Fob Junction	53.5982819	-0.5877374
+J	Seaton Junction	50.7638054	-3.0675471
+J	Seghill Junction	55.0631866	-1.5423884
+J	Selsdon Road Junction	51.3558311	-0.092467
+J	Severn Tunnel Jn Sidings	51.5836372	-2.7959852
+J	Severn Tunnel Junction	51.5834923	-2.7965143
+J	Shap Hardendale Quarry Junction	54.5154724	-2.6684701
+J	Sharston Junction	53.3977051	-2.2331157
+J	Shawford Junction	51.0316925	-1.3261023
+J	Shawford Up Junction	51.014389	-1.3305861
+J	Shenfield London End Junction	51.6245766	0.3267529
+J	Shepherds Lane Junction	51.4634438	-0.1233727
+J	Shieldmuir North Junction	55.7761536	-3.9545584
+J	Shields Jn No.1 Line	55.8474197	-4.2925892
+J	Shrewsbury Crewe Jn S.B.	52.7157135	-2.7494192
+J	Site Of Former Taff Bargoed Branch Junction	51.6599045	-3.2906718
+J	Skellow Jn Amoco	53.5791206	-1.1695766
+J	Slough West Junction	51.5149651	-0.6061205
+J	Small Heath North Junction	52.4645233	-1.8618251
+J	Soham Junction	52.3344269	0.32798
+J	Soho Curve North Junction	52.4962616	-1.9562201
+J	Soho North Junction	52.4961739	-1.9536303
+J	Southcote Junction	51.4429855	-0.9961159
+J	Southport North Junction	53.6440735	-2.9954836
+J	Southwark Bridge Junction	51.498848	-0.0997275
+J	Southwark Park Road Junction	51.4937668	-0.0632763
+J	Speke West Junction	53.35326	-2.8682234
+J	Spetchley North Junction	52.1825714	-2.1425197
+J	Spetchley South Junction	52.176754	-2.1452894
+J	Spital South Junction P458	52.5799332	-0.2536112
+J	Splott Junction	51.4727287	-3.1417067
+J	Springhead Junction	51.441494	0.3306026
+J	Springs Branch (Slow Lines) Junction	53.5331116	-2.6204245
+J	St Catherines Junction	53.4824867	-1.1093405
+J	St. Helens Junction	53.433754	-2.7002211
+J	St. James Bridge Junction	54.9577255	-1.5878106
+J	St. Mary's Junction	52.9372177	-1.4679894
+J	St. Mary's North Junction	52.9447823	-1.4641079
+J	St. Neots North Junction	52.2398567	-0.243792
+J	St. Neots South Junction	52.2278748	-0.2495876
+J	Stanley Jn S.B.	56.487133	-3.4437044
+J	Stockley Bridge Junction	51.5067787	-0.4480016
+J	Stockley Junction	51.5064392	-0.4465514
+J	Stoke Gifford East Junction	51.5139694	-2.5327945
+J	Stoke Gifford Jn No.1	51.5145035	-2.5472887
+J	Stoke Gifford West Junction	51.5142822	-2.5461719
+J	Stormstown Junction	51.6389999	-3.332597
+J	Stourbridge Jn (Town Plat)	52.4474258	-2.1342769
+J	Stourbridge Jn Depot	52.4496117	-2.1342664
+J	Stourbridge Jn Goods Loop	52.4511108	-2.1339219
+J	Stourbridge Jn Headshunt	52.4549255	-2.1336558
+J	Stourbridge Junction	52.4475021	-2.1340404
+J	Stourton Jn Reverse	53.7696609	-1.512668
+J	Stranton Junction	54.6832161	-1.2006316
+J	Stratford Central Junction	51.5404663	-0.0067591
+J	Stratford Country End Junction	51.5424805	-0.003299
+J	Streatham S Junction	51.4188766	-0.1409271
+J	Styal Junction	53.330658	-2.2250569
+J	Summer Lane Junction	53.5572662	-1.489188
+J	Sundon South Junction	51.9375343	-0.4961183
+J	Surrey Canal Road Junction	51.4857025	-0.0437597
+J	Sutton Junction L.C.	53.1208267	-1.2394468
+J	Swalwell Junction	54.9630089	-1.6760308
+J	Swindon South Marston Junction	51.5796356	-1.7276675
+J	Swinton Jn North	53.4865303	-1.3056757
+J	Taffs Well Junction	51.5398445	-3.2625287
+J	Tallington Junction	52.6618881	-0.3779834
+J	Tanners Hill Jn (NX)	51.4708023	-0.0262167
+J	Taunton East Junction	51.0245056	-3.0879197
+J	Tavistock Jn Down Siding	50.3898964	-4.0779753
+J	Tavistock Jn Plant Depot	50.3907089	-4.0807877
+J	Thingley East Junction	51.4469681	-2.1353438
+J	Thingley Junction Sidings	51.436161	-2.142822
+J	Thoresby Coll Junction	53.1909294	-1.0501823
+J	Thoresby Collery Jn (FLHH)	53.1921501	-1.0435777
+J	Thoresby Colliery Jn (GBRf)	53.1920738	-1.0435394
+J	Thornhill Jn Crossover	53.676342	-1.6497486
+J	Thrumpton West Junction	53.3111572	-0.9668038
+J	Tilehurst East Junction	51.4697266	-1.02586
+J	Tinsley Green Junction	51.1449966	-0.1608982
+J	Tinsley Park Jn.	53.4034843	-1.3928411
+J	Todmorden Junction Lor	53.7144127	-2.0985079
+J	Tollerton Junction	54.0726204	-1.2127593
+J	Tonbridge Post Office Junction	51.1903648	0.2812977
+J	Toton Centre Junction	52.9114723	-1.2761726
+J	Toton North Jn (Inc)	52.9202805	-1.281594
+J	Tottenham Sth Junction	51.5825157	-0.0609876
+J	Trowell Jn Sigs Tc4635/37	52.9540787	-1.2876726
+J	Trowell Junction	52.9580727	-1.2884265
+J	Trowse Lakenham Junction	52.6100006	1.302861
+J	Tuffley Junction	51.8407822	-2.2449758
+J	Twyford West Junction	51.4703255	-0.8791554
+J	Tynehead Junction	55.8181915	-2.9667406
+J	Tyseley Up & Down Slow Junction	52.4556503	-1.8450761
+J	Upperby Jn. D.g.l.	54.8791656	-2.9186056
+J	Uttley Junction	51.4840202	-0.0528073
+J	Valence Road Jn (Crossrail)	51.5201225	-0.0624618
+J	Verney Junction, Former Site Of	51.9406471	-0.9294995
+J	Wakefield East Junction	53.6791458	-1.483528
+J	Walsall North Junction	52.5860023	-1.9831785
+J	Walton Old Jn Yard	53.3697891	-2.6113441
+J	Walton Old Jn.M.S.C.Sdgs	53.3695488	-2.6102283
+J	Washwood Heath East Junction	52.5049744	-1.8313792
+J	Washwood Heath Rail Overbridge (Grand Jn lines)	52.4988861	-1.85734
+J	Washwood Heath West Junction	52.4980354	-1.8588206
+J	Waterloo Carlisle Lane Junction	51.4960251	-0.1156647
+J	Watford High St Junction	51.6495056	-0.395256
+J	Watford Junction	51.6643944	-0.396345
+J	Watford Junction (DC)	51.663311	-0.3959435
+J	Watford Junction Carriage Sidings	51.6590843	-0.3907478
+J	Watford South Jn - (Met)	51.6390724	-0.4479722
+J	Weights Lane Junction	52.3248825	-1.9525412
+J	Wellingborough North Junction	52.3077774	-0.6760947
+J	Wellingborough South Junction	52.2972946	-0.6645983
+J	Wells Tunnel Junction	51.1378059	0.2661476
+J	Wembley Brent New Junction	51.546196	-0.2882778
+J	Wembley Yard South Junction	51.540638	-0.2715878
+J	Wentloog Freight Terminal East Junction	51.5172539	-3.0857553
+J	Wentloog Freight Terminal West Junction	51.5110435	-3.0991483
+J	West Cheshire Junction	53.2744408	-2.785954
+J	West Drayton East Jn (Inc.)	51.5090485	-0.4624453
+J	West Hampstead South Junction	51.5483665	-0.1856997
+J	Westbourne Park Junction	51.5212746	-0.2003302
+J	Westbury Line Junction	51.4596901	-0.981284
+J	Wheler Street Junction	51.5226593	-0.0727373
+J	Whitehouse Jn (Teesside)	54.5768585	-1.2138796
+J	Whitehouse Junction	52.7935905	-2.0624804
+J	Wigan North Junction	53.5443687	-2.6355398
+J	Wigan South Junction	53.5387039	-2.6251149
+J	Willesden Jn HL Turnback	51.5328102	-0.2365043
+J	Willesden Jn LL Down EMU C-O	51.5322685	-0.2396072
+J	Willesden Jn LL Up EMU C-O	51.5323067	-0.2396152
+J	Willesden Junction	51.5292358	-0.243989
+J	Willesden Junction High Level	51.5320396	-0.2433501
+J	Willesden Junction Low Level	51.5324326	-0.2447442
+J	Willesden Junction Low Level Bay	51.5324478	-0.2448682
+J	Willesden North Junction	51.5336533	-0.2514432
+J	Willesden South Junction	51.5307121	-0.2403311
+J	Willesden Sudbury Junction	51.5430031	-0.2797476
+J	Wilton Jn G.F.	51.0812988	-1.8479272
+J	Wilton Junction	51.0818939	-1.8500037
+J	Wolvercot South Junction	51.7873802	-1.289499
+J	Wolvercote Junction	51.7898636	-1.2920765
+J	Wolverhamptn Heath Town Junction	52.590271	-2.1063917
+J	Wooden Gate Junction	55.381073	-1.6267107
+J	Woodhorn Junction	55.202198	-1.522961
+J	Woodhouse Jn Sidings (DBCargo)	53.3617592	-1.3537441
+J	Woodhouse Jn Sidings (FHH)	53.3618431	-1.3536679
+J	Woodstock Road Junction	51.7919197	-1.2806478
+J	Woodwalton Junction	52.4207344	-0.2240997
+J	Worcester Tun Junction	52.1988297	-2.2093499
+J	Worksop East Junction	53.3108788	-1.1203481
+J	Worting Junction	51.2595444	-1.1414078
+J	Wrexham North Junction	53.0601082	-3.0019591
+J	Wye Valley Jn G.F.	51.6468353	-2.658438
+J	Wylde Green Junction	52.5510178	-1.8310927
+J	Wylds Lane Junction	52.1899414	-2.2063007
+J	Yate Middle Junction	51.5438194	-2.4320345
+J	Yate West Single Line Junction	51.5454597	-2.4346795
+J	Yeovil Jn Coal Depot	50.9252625	-2.6119795
+J	Yeovil Jn Down Main Platform	50.9244194	-2.6129043
+J	Yeovil Jn Down Main Sidings	50.9248734	-2.6117513
+J	Yeovil Junction	50.9271698	-2.6001582
+J	Yeovil Junction Sidings	50.9253693	-2.6111572
+J	York Way South Junction	51.5401993	-0.1250336
+J	hessle East Junction	53.723175	-0.4040332

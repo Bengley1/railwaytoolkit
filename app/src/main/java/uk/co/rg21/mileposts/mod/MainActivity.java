@@ -1925,9 +1925,11 @@ public class MainActivity extends Activity implements LocationListener {
                     new Thread(() -> {
                         String feat = "linedata_gb.txt".equals(file) ? "features_gb.txt" : null;
                         if (feat != null) {
-                            // town and village names ship separately, and only for GB
+                            // town/village names and the junction TIPLOCs that OSM does
+                            // not map ship as their own files, GB only
                             final RailFeatures rf = RailFeatures.loadAll(getAssets(),
-                                    d.projection, feat, "places_gb.txt");
+                                    d.projection, feat, "places_gb.txt",
+                                    "tiploc_junctions_gb.txt");
                             final LineSpeeds ls = LineSpeeds.load(getAssets(), "speeds_gb.txt");
                             final MaxSpeeds ms = MaxSpeeds.load(getAssets(), "maxspeed_gb.txt");
                             runOnUiThread(() -> {
