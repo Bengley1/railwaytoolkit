@@ -40,6 +40,61 @@ public class MapView extends View {
     private final android.graphics.Matrix tiltMatrix = new android.graphics.Matrix();
     private final android.graphics.Matrix tiltInverse = new android.graphics.Matrix();
     private boolean tiltActive;
+    /** Per-location label nudges, in grid metres, keyed by {@link #wptKey}/{@link #featKey}. */
+    private java.util.HashMap<String, float[]> labelOffsets = new java.util.HashMap<>();
+    private boolean draggingLabel;
+    private String labelDragKey;
+    private String labelDragName;
+    private float labelDragNodeX, labelDragNodeY;
+    private float labelDragX, labelDragY;
+
+    /** Called when the user lets go of a repositioned label; dx/dy are in grid metres. */
+    public interface LabelDragListener {
+        void onLabelDragEnd(String key, float dx, float dy);
+    }
+
+    private LabelDragListener labelDragListener;
+
+    public void setLabelDragListener(LabelDragListener l) {
+        labelDragListener = l;
+    }
+
+    public void setLabelOffsets(java.util.HashMap<String, float[]> offsets) {
+        labelOffsets = offsets == null ? new java.util.HashMap<>() : offsets;
+        invalidate();
+    }
+
+    public static String wptKey(RailData.Wpt w) {
+        return "W|" + w.line + "|" + w.dist;
+    }
+
+    public static String featKey(RailFeatures.Feature f) {
+        return "F|" + Math.round(f.x) + "|" + Math.round(f.y);
+    }
+
+    /** Start dragging the label of one location; the node itself never moves. */
+    public void startLabelDrag(String key, String name, float nodeX, float nodeY) {
+        draggingLabel = true;
+        labelDragKey = key;
+        labelDragName = name;
+        labelDragNodeX = nodeX;
+        labelDragNodeY = nodeY;
+        float[] off = labelOffsets.get(key);
+        float ox = off == null ? 0f : off[0];
+        float oy = off == null ? 0f : off[1];
+        float[] p = {getWidth() / 2f + (nodeX + ox - centreX) / mpp,
+                getHeight() / 2f - (nodeY + oy - centreY) / mpp};
+        screenPoint(p);
+        labelDragX = p[0];
+        labelDragY = p[1];
+        invalidate();
+    }
+
+    public void stopLabelDrag() {
+        draggingLabel = false;
+        labelDragName = null;
+        invalidate();
+    }
     private long lastInteraction = 0L;
     private long movingSince = 0L;
     private float speedMps = 0f;
@@ -536,16 +591,38 @@ public class MapView extends View {
         halo.setStrokeWidth(p.getTextSize() * HALO_STROKE_RATIO);
         float[] pos = {x, y};
         screenPoint(pos);
+        drawTextScreen(c, s, pos[0], pos[1], p, halo);
+    }
+
+    /** Draw text already positioned in screen coordinates. */
+    private void drawTextScreen(Canvas c, String s, float x, float y, Paint p, Paint halo) {
         c.save();
         c.setMatrix(null);
-        c.drawText(s, pos[0], pos[1], halo);
-        c.drawText(s, pos[0], pos[1], p);
+        c.drawText(s, x, y, halo);
+        c.drawText(s, x, y, p);
         c.restore();
+    }
+
+    /** Railway feature label, honouring a nudge the user has given it. */
+    private void drawFeatureLabel(Canvas c, RailFeatures.Feature ft, float fx, float fy) {
+        float[] fo = labelOffsets.get(featKey(ft));
+        float ox = fo == null ? 0f : fo[0] / mpp;
+        float oy = fo == null ? 0f : -fo[1] / mpp;
+        drawTextUpright(c, ft.name, fx + 16f + ox, fy - 15f + oy, pText);
+    }
+
+    /** Town or village label, honouring a nudge the user has given it. */
+    private void drawPlaceLabel(Canvas c, RailFeatures.Feature ft, float fx, float fy,
+                                float dx, float dy) {
+        float[] fo = labelOffsets.get(featKey(ft));
+        float ox = fo == null ? 0f : fo[0] / mpp;
+        float oy = fo == null ? 0f : -fo[1] / mpp;
+        drawTextUpright(c, ft.name, fx + dx + ox, fy + dy + oy, pPlace, pPlaceHalo);
     }
 
     @Override
     public boolean onTouchEvent(MotionEvent e) {
-        if (tiltActive) {
+        if (tiltActive && !draggingLabel) {
             // The map is drawn through a perspective transform, so a touch has to be
             // mapped back onto the flat map before hit-testing. MotionEvent.transform
             // ignores the perspective terms, so the point is mapped explicitly and the
@@ -564,6 +641,34 @@ public class MapView extends View {
     private boolean handleTouch(MotionEvent e) {
         if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
             lastInteraction = android.os.SystemClock.uptimeMillis();
+        }
+        if (draggingLabel) {
+            if (e.getActionMasked() == MotionEvent.ACTION_MOVE) {
+                labelDragX = e.getX();
+                labelDragY = e.getY();
+                invalidate();
+                return true;
+            }
+            if (e.getActionMasked() == MotionEvent.ACTION_UP
+                    || e.getActionMasked() == MotionEvent.ACTION_CANCEL) {
+                labelDragX = e.getX();
+                labelDragY = e.getY();
+                draggingLabel = false;
+                // back to grid metres so the nudge keeps its meaning at any zoom; the
+                // finger is in screen space, so undo the tilt first
+                float[] flat = {labelDragX, labelDragY};
+                if (tiltActive) tiltInverse.mapPoints(flat);
+                float[] w = new float[2];
+                screenToWorld(flat[0], flat[1], w);
+                if (labelDragListener != null) {
+                    labelDragListener.onLabelDragEnd(labelDragKey,
+                            w[0] - labelDragNodeX, w[1] - labelDragNodeY);
+                }
+                labelDragName = null;
+                invalidate();
+                return true;
+            }
+            return true;
         }
         if (draggingRoute) {
             if (e.getActionMasked() == MotionEvent.ACTION_MOVE) {
@@ -779,14 +884,14 @@ public class MapView extends View {
                     canvas.drawCircle(fx, fy, 5f, pPlaceMark);
                     if (!ft.name.isEmpty() && (ft.added || townLabels < 16)) {
                         if (!ft.added) townLabels++;
-                        drawTextUpright(canvas, ft.name, fx + 12f, fy - 9f, pPlace, pPlaceHalo);
+                        drawPlaceLabel(canvas, ft, fx, fy, 12f, -9f);
                     }
                 } else {
                     if (mpp > 18f && !ft.added) continue;
                     canvas.drawCircle(fx, fy, 2.5f, pPlaceMark);
                     if (!ft.name.isEmpty() && (ft.added || villageLabels < 14)) {
                         if (!ft.added) villageLabels++;
-                        drawTextUpright(canvas, ft.name, fx + 10f, fy - 8f, pPlace, pPlaceHalo);
+                        drawPlaceLabel(canvas, ft, fx, fy, 10f, -8f);
                     }
                 }
             }
@@ -813,8 +918,13 @@ public class MapView extends View {
             boolean dup = !seenNames.add(wp.name);
             if ((wp.added || labels < 25) && !wp.name.isEmpty() && !dup && candidates.isEmpty()) {
                 float wox = labelOffsetX(18f) / mpp, woy = labelOffsetY(18f) / mpp;
+                // a label the user has repositioned sits at its own offset; the node
+                // itself is untouched, which is the whole point of the feature
+                float[] lo = labelOffsets.get(wptKey(wp));
+                float lox = lo == null ? 0f : lo[0] / mpp;
+                float loy = lo == null ? 0f : -lo[1] / mpp;
                 drawTextUpright(canvas, wp.name,
-                        sx + 18f + wox, sy - 12f - woy, pText);
+                        sx + 18f + wox + lox, sy - 12f - woy + loy, pText);
                 labels++;
             }
         }
@@ -862,7 +972,7 @@ public class MapView extends View {
                     // a crossing the user named should read as a name, not just a cross
                     if (!ft.name.isEmpty() && (ft.added || named < 26)) {
                         if (!ft.added) named++;
-                        drawTextUpright(canvas, ft.name, fx + 16f, fy - 15f, pText);
+                        drawFeatureLabel(canvas, ft, fx, fy);
                     }
                 } else if (ft.type == RailFeatures.TUNNEL) {
                     if (mpp > 25 && !ft.added) continue;
@@ -870,14 +980,14 @@ public class MapView extends View {
                     canvas.drawRect(fx - 7, fy - 8, fx + 7, fy + 8, pCross);
                     if (!ft.name.isEmpty() && (ft.added || named < 26)) {
                         if (!ft.added) named++;
-                        drawTextUpright(canvas, ft.name, fx + 16f, fy - 15f, pText);
+                        drawFeatureLabel(canvas, ft, fx, fy);
                     }
                 } else if (ft.type == RailFeatures.SIGNAL_BOX) {
                     if (mpp > 30 && !ft.added) continue;
                     canvas.drawRect(fx - 6, fy - 6, fx + 6, fy + 6, pCross);
                     if ((ft.added || mpp < 20) && !ft.name.isEmpty() && named < 26) {
                         named++;
-                        drawTextUpright(canvas, ft.name, fx + 16f, fy - 15f, pText);
+                        drawFeatureLabel(canvas, ft, fx, fy);
                     }
                 } else {
                     if (mpp > 70 && !ft.added) continue;
@@ -890,7 +1000,7 @@ public class MapView extends View {
                     canvas.drawPath(dia, pJunc);
                     if (!ft.name.isEmpty() && (ft.added || (mpp < 45 && named < 26))) {
                         if (!ft.added) named++;
-                        drawTextUpright(canvas, ft.name, fx + 16f, fy - 15f, pText);
+                        drawFeatureLabel(canvas, ft, fx, fy);
                     }
                 }
             }
@@ -909,6 +1019,12 @@ public class MapView extends View {
             float sy = halfH - (pos.y - centreY) / mpp;
             canvas.drawCircle(sx, sy, 10f, pMark);
             canvas.drawCircle(sx, sy, 16f, pWpt);
+        }
+
+        // the label being repositioned follows the finger, drawn last so it is never
+        // hidden behind anything, and in screen space so it stays upright
+        if (draggingLabel && labelDragName != null) {
+            drawTextScreen(canvas, labelDragName, labelDragX, labelDragY, pText, pTextHalo);
         }
             if (headingUp) canvas.restore();
         // attribution is fixed to the screen, never rotated with the map

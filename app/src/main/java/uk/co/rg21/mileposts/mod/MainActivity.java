@@ -483,6 +483,13 @@ public class MainActivity extends Activity implements LocationListener {
         });
 
         mapView.setLongPressListener((wx, wy) -> onMapLongPress(wx, wy));
+        mapView.setLabelDragListener((key, dx, dy) -> {
+            // half-metre steps: a label nudge is a visual nicety, not a survey
+            labelOffsets.put(key, new float[]{Math.round(dx * 2f) / 2f,
+                    Math.round(dy * 2f) / 2f});
+            saveLabelOffsets();
+            mapView.setLabelOffsets(labelOffsets);
+        });
         mapView.setRouteDragListener(new MapView.RouteDragListener() {
             @Override
             public void onRouteDragStart() {
@@ -501,6 +508,7 @@ public class MainActivity extends Activity implements LocationListener {
         root.requestApplyInsets();
         applyOptions();
         loadData();
+        loadLabelOffsets();
     }
 
     private int actionBarHeight() {
@@ -900,6 +908,34 @@ public class MainActivity extends Activity implements LocationListener {
 
     /** User edits to named locations: DEL / REN / ADD lines in preferences. */
     private static final String LOC_KEY = "locationEdits";
+    /** Where the user has dragged individual labels to: key \t dx \t dy in grid metres. */
+    private static final String LOFF_KEY = "labelOffsets";
+    private final java.util.HashMap<String, float[]> labelOffsets = new java.util.HashMap<>();
+
+    private void loadLabelOffsets() {
+        labelOffsets.clear();
+        String s = prefs.getString(LOFF_KEY, "");
+        for (String ln : s.split("\n")) {
+            String[] p = ln.split("\t", -1);
+            if (p.length < 3) continue;
+            try {
+                labelOffsets.put(p[0], new float[]{Float.parseFloat(p[1]),
+                        Float.parseFloat(p[2])});
+            } catch (NumberFormatException ignored) {
+                // a malformed line is not worth failing the whole load for
+            }
+        }
+        if (mapView != null) mapView.setLabelOffsets(labelOffsets);
+    }
+
+    private void saveLabelOffsets() {
+        StringBuilder sb = new StringBuilder();
+        for (java.util.Map.Entry<String, float[]> e : labelOffsets.entrySet()) {
+            sb.append(e.getKey()).append('\t').append(e.getValue()[0])
+                    .append('\t').append(e.getValue()[1]).append('\n');
+        }
+        prefs.edit().putString(LOFF_KEY, sb.toString()).apply();
+    }
 
     private java.util.List<String> locEdits() {
         java.util.ArrayList<String> out = new java.util.ArrayList<>();
@@ -1058,6 +1094,11 @@ public class MainActivity extends Activity implements LocationListener {
             labels.add("Navigate here");
             if (RouteHolder.destination != null) labels.add("Add as via");
             labels.add("Rename \u201c" + name + "\u201d");
+            labels.add("Reposition label");
+            // only offer the undo when there is something to undo
+            String lk = wNear != null ? MapView.wptKey(wNear)
+                    : (fNear != null ? MapView.featKey(fNear) : null);
+            if (lk != null && labelOffsets.containsKey(lk)) labels.add("Reset label position");
             labels.add("Delete \u201c" + name + "\u201d");
         }
         labels.add("Add a location here");
@@ -1107,6 +1148,25 @@ public class MainActivity extends Activity implements LocationListener {
                             RouteHolder.vias.clear();
                             buildRoute();
                             followTrainInHeadingUp();
+                        }
+                    } else if (pick.equals("Reset label position")) {
+                        String lk = wNear != null ? MapView.wptKey(wNear)
+                                : (fNear != null ? MapView.featKey(fNear) : null);
+                        if (lk != null && labelOffsets.remove(lk) != null) {
+                            saveLabelOffsets();
+                            mapView.setLabelOffsets(labelOffsets);
+                        }
+                    } else if (pick.equals("Reposition label")) {
+                        // the node stays put; only its label is dragged
+                        android.widget.Toast.makeText(MainActivity.this,
+                                "Drag the label where you want it",
+                                android.widget.Toast.LENGTH_SHORT).show();
+                        if (wNear != null) {
+                            mapView.startLabelDrag(MapView.wptKey(wNear), wNear.name,
+                                    wNear.x, wNear.y);
+                        } else if (fNear != null) {
+                            mapView.startLabelDrag(MapView.featKey(fNear), fNear.name,
+                                    fNear.x, fNear.y);
                         }
                     } else if (pick.startsWith("Rename")) {
                         if (wNear != null) renameLocation(wNear); else renameFeature(fNear);
