@@ -353,8 +353,10 @@ public class MainActivity extends Activity implements LocationListener {
         followHandler.postDelayed(followTick, 400);
         followChip.setOnClickListener(v -> {
             if (mapView != null) {
-                mapView.setAutoTrack(true);
+                // centre first: centreOn deliberately releases follow, so following
+                // has to be requested after it
                 if (pos != null) mapView.centreOn(pos.x, pos.y, mapView.getMetresPerPixel());
+                mapView.setAutoTrack(true);
             }
             followChip.setVisibility(View.GONE);
         });

@@ -241,8 +241,18 @@ public class MapView extends View {
 
     public float getMetresPerPixel() { return mpp; }
 
-    /** Jump straight to a world position at a chosen zoom. */
+    /**
+     * Jump straight to a world position at a chosen zoom.
+     *
+     * <p>Looking at somewhere the user picked means they are not asking to follow the
+     * train, so this releases follow and restarts the idle timer. Without that the
+     * next GPS fix snapped the map straight back to the current position, which made
+     * it impossible to pick a search result while the train was moving.
+     */
     public void centreOn(float x, float y, float metresPerPixel) {
+        setFollow(false);
+        lastInteraction = android.os.SystemClock.uptimeMillis();
+        movingSince = 0L;
         centreX = x;
         centreY = y;
         haveCentre = true;
@@ -329,10 +339,12 @@ public class MapView extends View {
             } else {
                 movingSince = 0L;
             }
-            // moving for 10 s without being touched: follow the train again
+            // moving for 10 s without being touched: follow the train again. Not while
+            // search pins are up, though: the user is choosing somewhere to go.
             if (!autoTrack && movingSince != 0L
                     && nowMs - movingSince > 10000L
-                    && nowMs - lastInteraction > 10000L) {
+                    && nowMs - lastInteraction > 10000L
+                    && candidates.isEmpty()) {
                 setFollow(true);
                 centreX = p.x;
                 centreY = p.y;
@@ -638,7 +650,13 @@ public class MapView extends View {
             if (Math.abs(ly - lastLabelY) < 36f) ly = lastLabelY + 36f;
             lastLabelY = ly;
             float tw = pText.measureText(label);
+            // The chip backs upright text, so it has to be drawn in the same
+            // counter-rotated frame. Drawn in map space it swung away from its label
+            // in heading-up and appeared as a black bar somewhere else entirely.
+            canvas.save();
+            if (headingUp) canvas.rotate(bearing, cx + 22f, ly);
             canvas.drawRect(cx + 16f, ly - 26f, cx + 28f + tw, ly + 8f, pLabelBg);
+            canvas.restore();
             drawTextUpright(canvas, label, cx + 22f, ly, pText);
             labelRects.add(new android.graphics.RectF(cx + 12f, ly - 34f, cx + 34f + tw, ly + 14f));
         }
