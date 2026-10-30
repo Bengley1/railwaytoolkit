@@ -26,6 +26,16 @@ public class MainActivity extends Activity implements LocationListener {
     private static final int REQ_LOC = 7;
     /** At or below this speed (m/s) the train counts as stopped, ~2 mph. */
     private static final float STOPPED_MPS = 1.0f;
+    /** Heading rate limiting only applies above this speed (5 mph). */
+    private static final float YAW_LIMIT_ABOVE_MPS = 2.2352f;
+    /**
+     * Tightest curve on the network, in metres (RSSB: 150-200 m passenger, 125-150 m
+     * freight). Used as the physical floor on curve radius when limiting how fast the
+     * heading may change: a train cannot yaw faster than v / R.
+     */
+    private static final float MIN_CURVE_RADIUS_M = 150f;
+    /** Floor for the yaw limit so a slow train can still correct accumulated error. */
+    private static final float YAW_MIN_DEG_PER_SEC = 2.0f;
     /** How near a station (metres) counts as being at it. */
     private static final float AT_STATION_RADIUS_M = 200f;
 
@@ -56,6 +66,8 @@ public class MainActivity extends Activity implements LocationListener {
     /** True when the live route was plotted by the simulator, so stopping it clears it. */
     private boolean simOwnedRoute;
     private long lastLocateMs, lastHeaderMs;
+    /** Timestamp of the previous heading update, for the yaw-rate limit. */
+    private long lastBearingMs;
     private float lastLocateX, lastLocateY;
     private float lastHeaderX = Float.NaN, lastHeaderY = Float.NaN;
     private float travelBearing = Float.NaN;
@@ -1715,9 +1727,22 @@ public class MainActivity extends Activity implements LocationListener {
             if (initBearing) {
                 smoothBearing = pos.bearing;
             } else {
-                float bd = ((pos.bearing - smoothBearing + 540f) % 360f) - 180f;
-                smoothBearing = ((smoothBearing + bd * 0.18f) % 360f + 360f) % 360f;
+                float delta = ((pos.bearing - smoothBearing + 540f) % 360f) - 180f;
+                if (Math.abs(delta) > 90f) {
+                    // a reversal is not a curve: the train has turned round at a
+                    // terminus, so adopt the new direction instead of slewing to it
+                    smoothBearing = pos.bearing;
+                } else {
+                    long dtMs = lastBearingMs == 0L ? 1000L
+                            : Math.max(1L, Math.min(2000L, now - lastBearingMs));
+                    float maxDeg = yawLimitDegPerSec() * dtMs / 1000f;
+                    if (Math.abs(delta) > maxDeg) {
+                        delta = Math.signum(delta) * maxDeg;
+                    }
+                    smoothBearing = ((smoothBearing + delta) % 360f + 360f) % 360f;
+                }
             }
+            lastBearingMs = now;
             mapView.setBearing(increasing ? smoothBearing : smoothBearing + 180f);
         }
         if (mapView != null) {
@@ -2970,6 +2995,20 @@ public class MainActivity extends Activity implements LocationListener {
             if (ahead < bestAhead) { bestAhead = ahead; best = w; }
         }
         return best;
+    }
+
+    /**
+     * Fastest the heading may change, in degrees per second, from the physics of a
+     * train on rails: yaw rate = speed / radius. Above 5 mph the limit is derived from
+     * the tightest curve in the country, so a GPS fix that lands a few metres off, or
+     * a re-snap onto a neighbouring segment, cannot swing the map faster than the
+     * track could actually turn.
+     */
+    private float yawLimitDegPerSec() {
+        float v = effectiveSpeedMps();
+        if (v < YAW_LIMIT_ABOVE_MPS) return 360f;   // below 5 mph: unlimited
+        float degPerSec = (v / MIN_CURVE_RADIUS_M) * 57.29578f;
+        return Math.max(YAW_MIN_DEG_PER_SEC, degPerSec);
     }
 
     /**
