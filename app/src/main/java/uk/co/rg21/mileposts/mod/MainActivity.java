@@ -28,6 +28,8 @@ public class MainActivity extends Activity implements LocationListener {
     private static final float MARK_MARGIN_M = 10f;
     /** Below this speed (m/s) the countdown treats the train as not moving. */
     private static final float MARK_MIN_SPEED_MPS = 0.4f;
+    /** A station within this distance is called out as an approach rather than "Next". */
+    private static final float STATION_APPROACH_M = 1609.344f;
     /** At or below this speed (m/s) the train counts as stopped, ~2 mph. */
     private static final float STOPPED_MPS = 1.0f;
     /** Heading rate limiting only applies above this speed (5 mph). */
@@ -2407,6 +2409,33 @@ public class MainActivity extends Activity implements LocationListener {
         return r.endName + "   " + dist(remaining) + " remaining";
     }
 
+    /**
+     * Call out the nearest station the route passes but the stopping pattern unticked,
+     * once it is within a mile: "Approaching X   0.8 mi (not stopping)". This is the
+     * counterpart of the crossing and junction approaches.
+     */
+    private String notStoppingApproach() {
+        RouteGraph.Route r = RouteHolder.route;
+        if (r == null) return null;
+        float[] proj = routeProjection();
+        if (proj == null) return null;
+        float d0 = proj[1];
+        String best = null;
+        float bestAhead = Float.MAX_VALUE;
+        for (RouteStop s : routeStops()) {
+            if (!isSkippedStop(s.wpt)) continue;
+            if (isAtStation(s.wpt)) continue;
+            float ahead = s.alongM - d0;
+            if (ahead <= 0f || ahead > STATION_APPROACH_M) continue;
+            if (ahead < bestAhead) {
+                bestAhead = ahead;
+                best = s.wpt.name;
+            }
+        }
+        return best == null ? null
+                : "Approaching " + best + "   " + dist(bestAhead) + " (not stopping)";
+    }
+
     private String dist(float metres) {
         if (pos != null && pos.unit == 1) {
             return metres >= 1000f ? String.format("%.1f km", metres / 1000f)
@@ -3674,8 +3703,17 @@ public class MainActivity extends Activity implements LocationListener {
         if (atStation != null) {
             info.add("At " + atStation);
         } else if (next != null && metresAhead > 0f) {
-            info.add("Next: " + next.name + "   " + dist(metresAhead));
+            // inside a mile the countdown becomes an approach call
+            boolean onPattern = RouteHolder.route == null || !isSkippedStop(next);
+            if (onPattern && metresAhead <= STATION_APPROACH_M) {
+                info.add("Approaching " + next.name + "   " + dist(metresAhead));
+            } else {
+                info.add("Next: " + next.name + "   " + dist(metresAhead));
+            }
         }
+        // a station we are about to pass without stopping still gets called out
+        String notStopping = notStoppingApproach();
+        if (notStopping != null) info.add(notStopping);
         if (offsetText != null && !markRunning) {
             if (lastFix != null) {
                 offsetText.setText("offset " + Math.round(pos.offset) + " m   "
