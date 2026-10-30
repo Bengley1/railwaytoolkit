@@ -2280,12 +2280,15 @@ public class MainActivity extends Activity implements LocationListener {
         setTitle(getString(R.string.app_name));
     }
 
-    /** "In 600 yd, bear left onto NWO towards Nuneaton" style guidance. */
-    private String guidanceText() {
+    /**
+     * Nearest route node and the distance along the route to our position, projected
+     * onto the segment so the countdown moves continuously instead of jumping a whole
+     * node at a time. Returns {nodeIndex, metresAlong}, or null without a usable route.
+     */
+    private float[] routeProjection() {
         RouteGraph.Route r = RouteHolder.route;
         RouteGraph g = RouteHolder.graph;
         if (r == null || g == null || pos == null || !pos.valid) return null;
-
         int best = 0;
         float bestD = Float.MAX_VALUE;
         for (int i = 0; i < r.nodes.length; i++) {
@@ -2293,8 +2296,6 @@ public class MainActivity extends Activity implements LocationListener {
             float d = dx * dx + dy * dy;
             if (d < bestD) { bestD = d; best = i; }
         }
-        // distance along the route projected onto the nearest segment, so the countdown
-        // moves continuously instead of jumping a whole node at a time
         float d0 = r.cum[best];
         float nearOff = Float.MAX_VALUE;
         for (int k = Math.max(1, best - 1); k <= Math.min(r.nodes.length - 1, best + 1); k++) {
@@ -2312,8 +2313,18 @@ public class MainActivity extends Activity implements LocationListener {
                 d0 = r.cum[k - 1] + tt * (r.cum[k] - r.cum[k - 1]);
             }
         }
+        return new float[]{best, d0};
+    }
 
-        float remaining = Math.max(0f, r.total - d0);
+    /** "In 600 yd, bear left onto NWO towards Nuneaton" style guidance. */
+    private String guidanceText() {
+        RouteGraph.Route r = RouteHolder.route;
+        RouteGraph g = RouteHolder.graph;
+        float[] proj = routeProjection();
+        if (r == null || g == null || proj == null) return null;
+        int best = (int) proj[0];
+        float d0 = proj[1];
+
         RouteGraph.Junction next = null;
         for (RouteGraph.Junction j : r.junctions) {
             if (r.cum[j.index] > d0 + 1f) { next = j; break; }
@@ -2381,9 +2392,19 @@ public class MainActivity extends Activity implements LocationListener {
                     .append(" continue onto ").append(next.toLine);
             if (!next.towards.isEmpty()) sb.append(" towards ").append(next.towards);
         }
-        sb.append("\n").append(r.endName).append("   ").append(dist(remaining)).append(" remaining");
+        // the remaining distance is drawn as its own badge at the foot of the map, so it
+        // is not repeated here
+        return sb.toString().trim();
+    }
 
-        return sb.toString();
+    /** "Crewe [CRE]   68.4 mi remaining", or null when there is no route. */
+    private String destinationLine() {
+        RouteGraph.Route r = RouteHolder.route;
+        if (r == null) return null;
+        float[] proj = routeProjection();
+        if (proj == null) return null;
+        float remaining = Math.max(0f, r.total - proj[1]);
+        return r.endName + "   " + dist(remaining) + " remaining";
     }
 
     private String dist(float metres) {
@@ -3621,6 +3642,8 @@ public class MainActivity extends Activity implements LocationListener {
         // ELR and mileage moved to the readout drawn at the foot of the map
         if (mapView != null) {
             mapView.setReadout(mapMode ? pos.line + "   " + mileageText(pos.dist) : null);
+            // the remaining distance shares the foot of the map, just above the ELR
+            mapView.setDestination(mapMode ? destinationLine() : null);
         }
         // inside a tunnel that cue comes first: it is the one that matters
         String inTunnel = tunnelNow();

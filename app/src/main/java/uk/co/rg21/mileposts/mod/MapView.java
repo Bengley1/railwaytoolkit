@@ -94,6 +94,9 @@ public class MapView extends View {
     private final Paint pReadout = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint pReadoutBg = new Paint(Paint.ANTI_ALIAS_FLAG);
     private String readout;
+    /** Remaining distance to the destination, drawn just above the ELR readout. */
+    private final Paint pDest = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private String dest;
     private final Paint pMark = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path = new Path();
 
@@ -141,6 +144,10 @@ public class MapView extends View {
         pReadout.setTypeface(android.graphics.Typeface.create("sans-serif-medium",
                 android.graphics.Typeface.BOLD));
         // same dark translucent family as the speedo badge
+        pDest.setColor(0xFFFFFFFF);
+        pDest.setTextSize(36f);
+        pDest.setTypeface(android.graphics.Typeface.create("sans-serif-medium",
+                android.graphics.Typeface.NORMAL));
         pReadoutBg.setColor(0xCC202327);
         pReadoutBg.setStyle(Paint.Style.FILL);
         pPlaceHalo.setStrokeJoin(Paint.Join.ROUND);
@@ -647,6 +654,13 @@ public class MapView extends View {
         invalidate();
     }
 
+    /** Remaining distance line; null hides it. */
+    public void setDestination(String s) {
+        if (s == null ? dest == null : s.equals(dest)) return;
+        dest = s;
+        invalidate();
+    }
+
     public boolean isSatellite() {
         return satellite;
     }
@@ -950,22 +964,37 @@ public class MapView extends View {
         }
 
             if (headingUp) canvas.restore();
-        // ELR and mileage: drawn here rather than in a TextView because the map canvas
-        // already draws text, and a TextView clipped anything drawn outside its bounds.
-        // A translucent box behind it, like the speedo, reads better over imagery than
-        // an outline did.
-        if (readout != null && !readout.isEmpty()) {
+        // ELR and mileage at the foot of the map, with the remaining distance stacked
+        // directly above it. Drawn here rather than in a TextView because the map canvas
+        // already draws text, and a TextView clipped anything outside its bounds.
+        if ((readout != null && !readout.isEmpty()) || (dest != null && !dest.isEmpty())) {
             float density = getResources().getDisplayMetrics().density;
             float padH = 14f * density, padV = 6f * density;
             float radius = 10f * density;
-            float tw = pReadout.measureText(readout);
-            float rx = (w - tw) / 2f;
-            // baseline placed so the foot of the box lands on the shared bottom inset
-            float ry = h - readoutBottomInsetPx(getContext()) - pReadout.descent() - padV;
-            canvas.drawRoundRect(rx - padH, ry + pReadout.ascent() - padV,
-                    rx + tw + padH, ry + pReadout.descent() + padV,
-                    radius, radius, pReadoutBg);
-            canvas.drawText(readout, rx, ry, pReadout);
+            float inset = readoutBottomInsetPx(getContext());
+            float elrTop = h - inset;
+            if (readout != null && !readout.isEmpty()) {
+                float tw = pReadout.measureText(readout);
+                float rx = (w - tw) / 2f;
+                // baseline placed so the foot of the box lands on the shared bottom inset
+                float ry = h - inset - pReadout.descent() - padV;
+                canvas.drawRoundRect(rx - padH, ry + pReadout.ascent() - padV,
+                        rx + tw + padH, ry + pReadout.descent() + padV,
+                        radius, radius, pReadoutBg);
+                canvas.drawText(readout, rx, ry, pReadout);
+                elrTop = ry + pReadout.ascent() - padV;
+            }
+            if (dest != null && !dest.isEmpty()) {
+                float dw = pDest.measureText(dest);
+                float dx = (w - dw) / 2f;
+                // clear of the speedo on the left and the offset line on the right,
+                // both of which sit at this height
+                float dy = elrTop - padV * 2 - 20f * density - pDest.descent();
+                canvas.drawRoundRect(dx - padH, dy + pDest.ascent() - padV,
+                        dx + dw + padH, dy + pDest.descent() + padV,
+                        radius, radius, pReadoutBg);
+                canvas.drawText(dest, dx, dy, pDest);
+            }
         }
         // attribution is fixed to the screen, never rotated with the map
         canvas.drawText(satellite ? TileLayer.ATTRIBUTION
