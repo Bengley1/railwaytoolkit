@@ -100,6 +100,10 @@ public class MapView extends View {
         pRoute.setStrokeWidth(7f);
         pText.setColor(0xFFEDEDED);
         pText.setTextSize(34f);
+        // Roboto Medium: heavier than regular without the bulk of a full bold, which
+        // is what mapping apps use for labels over imagery
+        pText.setTypeface(android.graphics.Typeface.create("sans-serif-medium",
+                android.graphics.Typeface.NORMAL));
         // halo: stroked pass behind the fill, black so pale text survives bright
         // satellite imagery; width and size are synced to pText in drawTextUpright
         pTextHalo.setColor(0xE6000000);
@@ -442,6 +446,8 @@ public class MapView extends View {
     private void drawTextUpright(Canvas c, String s, float x, float y, Paint p) {
         pTextHalo.setTextSize(p.getTextSize());
         pTextHalo.setTextAlign(p.getTextAlign());
+        // same typeface as the fill, or the outline traces different glyph shapes
+        pTextHalo.setTypeface(p.getTypeface());
         pTextHalo.setStrokeWidth(p.getTextSize() * HALO_STROKE_RATIO);
         if (!headingUp) {
             c.drawText(s, x, y, pTextHalo);
