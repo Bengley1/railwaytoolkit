@@ -40,13 +40,19 @@ public class MapView extends View {
     private final android.graphics.Matrix tiltMatrix = new android.graphics.Matrix();
     private final android.graphics.Matrix tiltInverse = new android.graphics.Matrix();
     private boolean tiltActive;
-    /** Per-location label nudges, in grid metres, keyed by {@link #wptKey}/{@link #featKey}. */
+    /**
+     * Per-location label nudges, in <b>screen pixels</b>, keyed by {@link #wptKey} /
+     * {@link #featKey}. Pixels rather than grid metres because the nudge is added after
+     * projection: stored in metres it rotated with the map, so the same label sat in a
+     * different place in north-up than in heading-up.
+     */
     private java.util.HashMap<String, float[]> labelOffsets = new java.util.HashMap<>();
     private boolean draggingLabel;
     private String labelDragKey;
     private String labelDragName;
-    private float labelDragNodeX, labelDragNodeY;
     private float labelDragX, labelDragY;
+    /** Projected position of the label's default anchor, with no nudge applied. */
+    private float labelBaseX, labelBaseY;
 
     /** Called when the user lets go of a repositioned label; dx/dy are in grid metres. */
     public interface LabelDragListener {
@@ -77,16 +83,15 @@ public class MapView extends View {
         draggingLabel = true;
         labelDragKey = key;
         labelDragName = name;
-        labelDragNodeX = nodeX;
-        labelDragNodeY = nodeY;
+        // the label's default spot, in the same screen-offset terms drawLabel uses
+        float[] base = {getWidth() / 2f + (nodeX - centreX) / mpp,
+                getHeight() / 2f - (nodeY - centreY) / mpp};
+        screenPoint(base);
+        labelBaseX = base[0] + 18f;
+        labelBaseY = base[1] - 12f;
         float[] off = labelOffsets.get(key);
-        float ox = off == null ? 0f : off[0];
-        float oy = off == null ? 0f : off[1];
-        float[] p = {getWidth() / 2f + (nodeX + ox - centreX) / mpp,
-                getHeight() / 2f - (nodeY + oy - centreY) / mpp};
-        screenPoint(p);
-        labelDragX = p[0];
-        labelDragY = p[1];
+        labelDragX = labelBaseX + (off == null ? 0f : off[0]);
+        labelDragY = labelBaseY + (off == null ? 0f : off[1]);
         invalidate();
     }
 
@@ -594,8 +599,16 @@ public class MapView extends View {
         drawTextScreen(c, s, pos[0], pos[1], p, halo);
     }
 
-    /** Draw text already positioned in screen coordinates. */
+    /**
+     * Draw text in screen coordinates. The halo is sized from the fill paint here so
+     * every caller gets one: drawing the fill straight after the outline without this
+     * left the outline at stroke width 0 and labels lost their black edging.
+     */
     private void drawTextScreen(Canvas c, String s, float x, float y, Paint p, Paint halo) {
+        halo.setTextSize(p.getTextSize());
+        halo.setTextAlign(p.getTextAlign());
+        halo.setTypeface(p.getTypeface());
+        halo.setStrokeWidth(p.getTextSize() * HALO_STROKE_RATIO);
         c.save();
         c.setMatrix(null);
         c.drawText(s, x, y, halo);
@@ -603,21 +616,34 @@ public class MapView extends View {
         c.restore();
     }
 
+    /**
+     * Draw a label at a fixed <b>screen</b> offset from its node, plus the user's nudge.
+     * Both the default offset and the nudge are applied after projection, so a label
+     * sits in exactly the same place relative to its marker in north-up and heading-up.
+     */
+    private void drawLabel(Canvas c, String name, float nodeX, float nodeY,
+                           float defDx, float defDy, Paint p, Paint halo, String key) {
+        float[] pos = {nodeX, nodeY};
+        screenPoint(pos);
+        pos[0] += defDx;
+        pos[1] += defDy;
+        float[] off = key == null ? null : labelOffsets.get(key);
+        if (off != null) {
+            pos[0] += off[0];
+            pos[1] += off[1];
+        }
+        drawTextScreen(c, name, pos[0], pos[1], p, halo);
+    }
+
     /** Railway feature label, honouring a nudge the user has given it. */
     private void drawFeatureLabel(Canvas c, RailFeatures.Feature ft, float fx, float fy) {
-        float[] fo = labelOffsets.get(featKey(ft));
-        float ox = fo == null ? 0f : fo[0] / mpp;
-        float oy = fo == null ? 0f : -fo[1] / mpp;
-        drawTextUpright(c, ft.name, fx + 16f + ox, fy - 15f + oy, pText);
+        drawLabel(c, ft.name, fx, fy, 16f, -15f, pText, pTextHalo, featKey(ft));
     }
 
     /** Town or village label, honouring a nudge the user has given it. */
     private void drawPlaceLabel(Canvas c, RailFeatures.Feature ft, float fx, float fy,
                                 float dx, float dy) {
-        float[] fo = labelOffsets.get(featKey(ft));
-        float ox = fo == null ? 0f : fo[0] / mpp;
-        float oy = fo == null ? 0f : -fo[1] / mpp;
-        drawTextUpright(c, ft.name, fx + dx + ox, fy + dy + oy, pPlace, pPlaceHalo);
+        drawLabel(c, ft.name, fx, fy, dx, dy, pPlace, pPlaceHalo, featKey(ft));
     }
 
     @Override
@@ -654,15 +680,11 @@ public class MapView extends View {
                 labelDragX = e.getX();
                 labelDragY = e.getY();
                 draggingLabel = false;
-                // back to grid metres so the nudge keeps its meaning at any zoom; the
-                // finger is in screen space, so undo the tilt first
-                float[] flat = {labelDragX, labelDragY};
-                if (tiltActive) tiltInverse.mapPoints(flat);
-                float[] w = new float[2];
-                screenToWorld(flat[0], flat[1], w);
+                // the nudge is a screen offset from the label's default spot, so it
+                // means the same thing in north-up and heading-up
                 if (labelDragListener != null) {
                     labelDragListener.onLabelDragEnd(labelDragKey,
-                            w[0] - labelDragNodeX, w[1] - labelDragNodeY);
+                            labelDragX - labelBaseX, labelDragY - labelBaseY);
                 }
                 labelDragName = null;
                 invalidate();
@@ -917,14 +939,7 @@ public class MapView extends View {
             // the same station can exist on more than one line: label it once
             boolean dup = !seenNames.add(wp.name);
             if ((wp.added || labels < 25) && !wp.name.isEmpty() && !dup && candidates.isEmpty()) {
-                float wox = labelOffsetX(18f) / mpp, woy = labelOffsetY(18f) / mpp;
-                // a label the user has repositioned sits at its own offset; the node
-                // itself is untouched, which is the whole point of the feature
-                float[] lo = labelOffsets.get(wptKey(wp));
-                float lox = lo == null ? 0f : lo[0] / mpp;
-                float loy = lo == null ? 0f : -lo[1] / mpp;
-                drawTextUpright(canvas, wp.name,
-                        sx + 18f + wox + lox, sy - 12f - woy + loy, pText);
+                drawLabel(canvas, wp.name, sx, sy, 18f, -12f, pText, pTextHalo, wptKey(wp));
                 labels++;
             }
         }

@@ -484,9 +484,8 @@ public class MainActivity extends Activity implements LocationListener {
 
         mapView.setLongPressListener((wx, wy) -> onMapLongPress(wx, wy));
         mapView.setLabelDragListener((key, dx, dy) -> {
-            // half-metre steps: a label nudge is a visual nicety, not a survey
-            labelOffsets.put(key, new float[]{Math.round(dx * 2f) / 2f,
-                    Math.round(dy * 2f) / 2f});
+            // whole pixels: this is a screen offset, so pixels are the natural unit
+            labelOffsets.put(key, new float[]{Math.round(dx), Math.round(dy)});
             saveLabelOffsets();
             mapView.setLabelOffsets(labelOffsets);
         });
@@ -908,8 +907,13 @@ public class MainActivity extends Activity implements LocationListener {
 
     /** User edits to named locations: DEL / REN / ADD lines in preferences. */
     private static final String LOC_KEY = "locationEdits";
-    /** Where the user has dragged individual labels to: key \t dx \t dy in grid metres. */
-    private static final String LOFF_KEY = "labelOffsets";
+    /**
+     * Where the user has dragged individual labels to: key \t dx \t dy, in screen
+     * pixels. The Px suffix is deliberate - the first version stored grid metres, which
+     * rotated with the map and put the same label in different places in north-up and
+     * heading-up, so those values are ignored rather than reused.
+     */
+    private static final String LOFF_KEY = "labelOffsetsPx";
     private final java.util.HashMap<String, float[]> labelOffsets = new java.util.HashMap<>();
 
     private void loadLabelOffsets() {
@@ -3678,6 +3682,7 @@ public class MainActivity extends Activity implements LocationListener {
         if (RouteHolder.route != null) menu.add(0, 5, 4, "Stop route");
         menu.add(0, 9, 5, simRunning ? "Stop simulation" : "Simulate run...");
         menu.add(0, 13, 6, "Train Length");
+        if (!labelOffsets.isEmpty()) menu.add(0, 14, 7, "Reset label positions");
         menu.add(0, 3, 3, "Re-centre");
         menu.add(0, 2, 4, "Settings");
         return true;
@@ -3722,6 +3727,23 @@ public class MainActivity extends Activity implements LocationListener {
         }
         if (item.getItemId() == 13) {
             showTrainLengthDialog();
+            return true;
+        }
+        if (item.getItemId() == 14) {
+            // stragglers happen: a nudge can be left on a location the user cannot
+            // easily find again, so there is one switch that clears them all
+            new android.app.AlertDialog.Builder(this)
+                    .setTitle("Reset label positions")
+                    .setMessage("Put every repositioned label back where the map defaults"
+                            + " place it?")
+                    .setPositiveButton("Reset", (d, w) -> {
+                        labelOffsets.clear();
+                        saveLabelOffsets();
+                        mapView.setLabelOffsets(labelOffsets);
+                        invalidateOptionsMenu();
+                    })
+                    .setNegativeButton("Cancel", null)
+                    .show();
             return true;
         }
         if (item.getItemId() == 12) {
