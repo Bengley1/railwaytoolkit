@@ -1508,6 +1508,8 @@ public class MainActivity extends Activity implements LocationListener {
         r.endName = dest.line == null || dest.line.isEmpty()
                 ? dest.name : dest.name + " (" + dest.line + ")";
         RouteHolder.route = r;
+        // a new route gets a clean pattern: every stop ticked
+        skippedStops.clear();
         applyRoute();
         if (pendingSimMph > 0) {
             simMph = pendingSimMph;
@@ -2442,6 +2444,7 @@ public class MainActivity extends Activity implements LocationListener {
         RouteHolder.clearRoute();
         RouteHolder.vias.clear();
         RouteHolder.destination = null;
+        skippedStops.clear();
         simOwnedRoute = false;
         mapView.setRoute(null, null);
         invalidateOptionsMenu();
@@ -2857,6 +2860,138 @@ public class MainActivity extends Activity implements LocationListener {
     }
 
     /** Next station along the planned route, which may be on another ELR. */
+    /** A station the planned route passes, with its distance along that route. */
+    private static final class RouteStop {
+        final RailData.Wpt wpt;
+        final float alongM;
+
+        RouteStop(RailData.Wpt w, float a) {
+            wpt = w;
+            alongM = a;
+        }
+    }
+
+    /** Stations the user has unticked: skipped for the countdown, still on the route. */
+    private final java.util.HashSet<String> skippedStops = new java.util.HashSet<>();
+
+    private boolean isSkippedStop(RailData.Wpt w) {
+        return w != null && w.name != null && skippedStops.contains(w.name.toLowerCase());
+    }
+
+    /**
+     * Every station the route passes, in order from start to end.
+     *
+     * <p>Uses the same cells and along-route projection as the next-station picker, so
+     * the list the user sees is exactly the set that picker could have chosen.
+     */
+    private java.util.ArrayList<RouteStop> routeStops() {
+        java.util.ArrayList<RouteStop> out = new java.util.ArrayList<>();
+        RouteGraph.Route r = RouteHolder.route;
+        RouteGraph g = RouteHolder.graph;
+        if (r == null || g == null || r.nodes.length < 2 || data == null) return out;
+        buildStationCells();
+        if (stationCells == null) return out;
+        for (int i = 1; i < r.nodes.length; i++) {
+            float nx = g.nodeX(r.nodes[i]), ny = g.nodeY(r.nodes[i]);
+            float px = g.nodeX(r.nodes[i - 1]), py = g.nodeY(r.nodes[i - 1]);
+            int bx = Math.round(nx / 200f), by = Math.round(ny / 200f);
+            for (int ax = -2; ax <= 2; ax++) {
+                for (int ay = -2; ay <= 2; ay++) {
+                    java.util.ArrayList<RailData.Wpt> cell =
+                            stationCells.get(cellKey(bx + ax, by + ay));
+                    if (cell == null) continue;
+                    for (RailData.Wpt w : cell) {
+                        if (distToSegment(w.x, w.y, px, py, nx, ny) > 300f) continue;
+                        // one entry per physical station, however many lines record it
+                        boolean dup = false;
+                        for (RouteStop s : out) {
+                            if (Math.hypot(s.wpt.x - w.x, s.wpt.y - w.y) < 250f) {
+                                dup = true;
+                                break;
+                            }
+                        }
+                        if (dup) continue;
+                        out.add(new RouteStop(w, alongOnRoute(r, g, i, w.x, w.y)));
+                    }
+                }
+            }
+        }
+        out.sort((a, b) -> Float.compare(a.alongM, b.alongM));
+        return out;
+    }
+
+    /**
+     * Choose which stations the route actually calls at. Unticking one only silences it:
+     * the route geometry is untouched, so the train still goes that way and the map still
+     * draws it.
+     */
+    private void showStoppingPattern() {
+        java.util.ArrayList<RouteStop> stops = routeStops();
+        if (stops.isEmpty()) {
+            new android.app.AlertDialog.Builder(this)
+                    .setMessage("No stations found along this route.")
+                    .setPositiveButton("OK", null)
+                    .show();
+            return;
+        }
+        float density = getResources().getDisplayMetrics().density;
+        int pad = (int) (density * 12f);
+        android.widget.LinearLayout col = new android.widget.LinearLayout(this);
+        col.setOrientation(android.widget.LinearLayout.VERTICAL);
+        col.setPadding(pad, pad, pad, pad);
+
+        java.util.ArrayList<android.widget.CheckBox> boxes = new java.util.ArrayList<>();
+        java.util.ArrayList<RailData.Wpt> boxed = new java.util.ArrayList<>();
+        for (int i = 0; i < stops.size(); i++) {
+            RailData.Wpt w = stops.get(i).wpt;
+            boolean terminal = (i == 0 || i == stops.size() - 1);
+            if (terminal) {
+                android.widget.TextView tv = new android.widget.TextView(this);
+                tv.setText(w.name);
+                tv.setTextSize(16f);
+                tv.setPadding(0, pad / 2, 0, pad / 2);
+                col.addView(tv);
+            } else {
+                android.widget.CheckBox cb = new android.widget.CheckBox(this);
+                cb.setText(w.name);
+                cb.setTextSize(16f);
+                cb.setChecked(!isSkippedStop(w));
+                boxes.add(cb);
+                boxed.add(w);
+                col.addView(cb);
+            }
+        }
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        scroll.addView(col);
+
+        android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(this)
+                .setTitle("Stopping Pattern")
+                .setView(scroll)
+                .setPositiveButton("OK", (d, which) -> {
+                    skippedStops.clear();
+                    for (int i = 0; i < boxes.size(); i++) {
+                        if (!boxes.get(i).isChecked()) {
+                            skippedStops.add(boxed.get(i).name.toLowerCase());
+                        }
+                    }
+                    // The set of stops changed, so any held pick is stale: without this
+                    // the countdown kept showing whatever it held before the edit (for
+                    // instance the destination after everything had been unticked).
+                    stickyPick = null;
+                    updateHeader();
+                    updateTitle();
+                })
+                .setNeutralButton("Clear selected", null)
+                .setNegativeButton("Cancel", null)
+                .create();
+        dlg.show();
+        // set after show, or the dialog would dismiss on the first tap
+        dlg.getButton(android.content.DialogInterface.BUTTON_NEUTRAL)
+                .setOnClickListener(v -> {
+                    for (android.widget.CheckBox cb : boxes) cb.setChecked(false);
+                });
+    }
+
     private RailData.Wpt nextStationOnRoute() {
         RouteGraph.Route r = RouteHolder.route;
         RouteGraph g = RouteHolder.graph;
@@ -2914,7 +3049,7 @@ public class MainActivity extends Activity implements LocationListener {
         }
         if (stickyPick != null) {
             // standing at a platform must not freeze the countdown on that same station
-            if (isAtStation(stickyPick)) {
+            if (isAtStation(stickyPick) || isSkippedStop(stickyPick)) {
                 stickyPick = null;
             } else {
                 float remain = stickyAlong - d0;
@@ -2952,6 +3087,7 @@ public class MainActivity extends Activity implements LocationListener {
                     float stA = alongOnRoute(r, g, i, w.x, w.y);
                     float alongW = stA - d0;
                     if (isAtStation(w)) continue;   // the platform we are standing at
+                    if (isSkippedStop(w)) continue; // unticked in the stopping pattern
                     if (alongW < 40f) {
                         android.util.Log.d("PickDbg", "skip " + w.name
                                 + " alongW=" + Math.round(alongW) + " d0=" + Math.round(d0)
@@ -3184,6 +3320,7 @@ public class MainActivity extends Activity implements LocationListener {
         menu.add(0, 11, 3, prefs.getBoolean("decimalMiles", false)
                 ? "Mileage as chainage" : "Mileage as decimal");
         if (RouteHolder.route != null) menu.add(0, 7, 2, "Add via...");
+        if (RouteHolder.route != null) menu.add(0, 4, 3, "Stopping Pattern");
         if (RouteHolder.route != null) menu.add(0, 8, 3, "Edit route...");
         if (RouteHolder.route != null) menu.add(0, 5, 4, "Stop route");
         menu.add(0, 9, 5, simRunning ? "Stop simulation" : "Simulate run...");
@@ -3223,6 +3360,10 @@ public class MainActivity extends Activity implements LocationListener {
         if (item.getItemId() == 7) {
             searchMode = 1;
             showSearch();
+            return true;
+        }
+        if (item.getItemId() == 4) {
+            showStoppingPattern();
             return true;
         }
         if (item.getItemId() == 12) {
