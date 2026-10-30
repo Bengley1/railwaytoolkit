@@ -31,6 +31,8 @@ public class MapView extends View {
     private long lastPanFrame = 0L;
     /** Where our own position sits vertically: 0.5 = centre, 0.72 = lower down. */
     private static final float ANCHOR_HEADING_UP = 0.80f;
+    /** Label outline thickness as a fraction of the text size. */
+    private static final float HALO_STROKE_RATIO = 0.13f;
     private float anchorY = 0f;
     private long lastInteraction = 0L;
     private long movingSince = 0L;
@@ -76,6 +78,8 @@ public class MapView extends View {
     private final Paint pRoute = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint pWpt = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint pText = new Paint(Paint.ANTI_ALIAS_FLAG);
+    /** Black outline drawn under label text so it stays legible over imagery. */
+    private final Paint pTextHalo = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint pMark = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path = new Path();
 
@@ -95,7 +99,14 @@ public class MapView extends View {
         pRoute.setStyle(Paint.Style.STROKE);
         pRoute.setStrokeWidth(7f);
         pText.setColor(0xFFEDEDED);
-        pText.setTextSize(30f);
+        pText.setTextSize(34f);
+        // halo: stroked pass behind the fill, black so pale text survives bright
+        // satellite imagery; width and size are synced to pText in drawTextUpright
+        pTextHalo.setColor(0xE6000000);
+        pTextHalo.setStyle(Paint.Style.STROKE);
+        pTextHalo.setStrokeJoin(Paint.Join.ROUND);
+        pTextHalo.setStrokeCap(Paint.Cap.ROUND);
+        pTextHalo.setStrokeWidth(34f * HALO_STROKE_RATIO);
         pMark.setColor(0xFFF2E8A2);
         pCross.setColor(0xFFFFB74D);
         pCross.setStyle(Paint.Style.STROKE);
@@ -423,14 +434,23 @@ public class MapView extends View {
         return (float) (-Math.sin(b) * px * mpp);
     }
 
-    /** Text that reads horizontally even when the map is rotated. */
+    /**
+     * Text that reads horizontally even when the map is rotated, with a black
+     * outline so station and junction names stay readable over pale ground,
+     * water and bright satellite imagery.
+     */
     private void drawTextUpright(Canvas c, String s, float x, float y, Paint p) {
+        pTextHalo.setTextSize(p.getTextSize());
+        pTextHalo.setTextAlign(p.getTextAlign());
+        pTextHalo.setStrokeWidth(p.getTextSize() * HALO_STROKE_RATIO);
         if (!headingUp) {
+            c.drawText(s, x, y, pTextHalo);
             c.drawText(s, x, y, p);
             return;
         }
         c.save();
         c.rotate(bearing, x, y);
+        c.drawText(s, x, y, pTextHalo);
         c.drawText(s, x, y, p);
         c.restore();
     }
