@@ -1510,6 +1510,7 @@ public class MainActivity extends Activity implements LocationListener {
         RouteHolder.route = r;
         // a new route gets a clean pattern: every stop ticked
         skippedStops.clear();
+        routeStopsCache = null;
         applyRoute();
         if (pendingSimMph > 0) {
             simMph = pendingSimMph;
@@ -2445,6 +2446,7 @@ public class MainActivity extends Activity implements LocationListener {
         RouteHolder.vias.clear();
         RouteHolder.destination = null;
         skippedStops.clear();
+        routeStopsCache = null;
         simOwnedRoute = false;
         mapView.setRoute(null, null);
         invalidateOptionsMenu();
@@ -2891,15 +2893,20 @@ public class MainActivity extends Activity implements LocationListener {
     private static final class RouteStop {
         final RailData.Wpt wpt;
         final float alongM;
+        /** Perpendicular distance from the route's own track, in metres. */
+        final float offsetM;
 
-        RouteStop(RailData.Wpt w, float a) {
+        RouteStop(RailData.Wpt w, float a, float off) {
             wpt = w;
             alongM = a;
+            offsetM = off;
         }
     }
 
     /** Stations the user has unticked: skipped for the countdown, still on the route. */
     private final java.util.HashSet<String> skippedStops = new java.util.HashSet<>();
+    /** Resolved stop list for the current route; rebuilt when the route changes. */
+    private java.util.ArrayList<RouteStop> routeStopsCache;
 
     private boolean isSkippedStop(RailData.Wpt w) {
         return w != null && w.name != null && skippedStops.contains(w.name.toLowerCase());
@@ -2912,6 +2919,7 @@ public class MainActivity extends Activity implements LocationListener {
      * the list the user sees is exactly the set that picker could have chosen.
      */
     private java.util.ArrayList<RouteStop> routeStops() {
+        if (routeStopsCache != null) return routeStopsCache;
         java.util.ArrayList<RouteStop> out = new java.util.ArrayList<>();
         RouteGraph.Route r = RouteHolder.route;
         RouteGraph g = RouteHolder.graph;
@@ -2925,20 +2933,32 @@ public class MainActivity extends Activity implements LocationListener {
             seg.clear();
             stationsNearSegment(px, py, nx, ny, seg);
             for (RailData.Wpt w : seg) {
-                // one entry per physical station, however many lines record it
-                boolean dup = false;
-                for (RouteStop s : out) {
-                    if (Math.hypot(s.wpt.x - w.x, s.wpt.y - w.y) < 250f) {
-                        dup = true;
-                        break;
-                    }
-                }
-                if (dup) continue;
-                out.add(new RouteStop(w, alongOnRoute(r, g, i, w.x, w.y)));
+                float off = distToSegment(w.x, w.y, px, py, nx, ny);
+                out.add(new RouteStop(w, alongOnRoute(r, g, i, w.x, w.y), off));
             }
         }
-        out.sort((a, b) -> Float.compare(a.alongM, b.alongM));
-        return out;
+        // Resolve clusters. Where stations sit within 250 m of each other - Wigan
+        // Wallgate and North Western are 194 m apart - the one nearest our own track is
+        // the one this route calls at. Keeping whichever came first along the route is
+        // what put Wallgate on a West Coast route: it sits ~266 m off the track while
+        // North Western is on it. Waypoints are snapped onto their own line, so the
+        // offset to *our* route is the only signal separating a station on this railway
+        // from one on a parallel line.
+        out.sort((a, b) -> Float.compare(a.offsetM, b.offsetM));
+        java.util.ArrayList<RouteStop> kept = new java.util.ArrayList<>();
+        for (RouteStop s : out) {
+            boolean near = false;
+            for (RouteStop k : kept) {
+                if (Math.hypot(k.wpt.x - s.wpt.x, k.wpt.y - s.wpt.y) < 250f) {
+                    near = true;
+                    break;
+                }
+            }
+            if (!near) kept.add(s);
+        }
+        kept.sort((a, b) -> Float.compare(a.alongM, b.alongM));
+        routeStopsCache = kept;
+        return kept;
     }
 
     /**
@@ -3027,23 +3047,6 @@ public class MainActivity extends Activity implements LocationListener {
             float d = dx * dx + dy * dy;
             if (d < bestD) { bestD = d; best = i; }
         }
-        // stations we have just passed: a second station recorded at the same place
-        // (Wigan Wallgate sits beside North Western) must not become the next stop
-        java.util.ArrayList<float[]> passed = new java.util.ArrayList<>();
-        for (int i = Math.max(0, best - 30); i < best; i++) {
-            // only clearly behind: the nearest node can sit a little past us, so a
-            // tight window made stations we had not reached look already passed
-            if (r.cum[best] - r.cum[i] < 250f) continue;
-            float nx = g.nodeX(r.nodes[i]), ny = g.nodeY(r.nodes[i]);
-            int bx = Math.round(nx / 200f), by = Math.round(ny / 200f);
-            for (int ax = -2; ax <= 2; ax++) {
-                for (int ay = -2; ay <= 2; ay++) {
-                    java.util.ArrayList<RailData.Wpt> cellP =
-                            stationCells.get(cellKey(bx + ax, by + ay));
-                    if (cellP != null) for (RailData.Wpt wp2 : cellP) passed.add(new float[]{wp2.x, wp2.y});
-                }
-            }
-        }
         // where we are along the route, projected onto the segment we are beside:
         // using the nearest NODE made the countdown jump a whole node (~0.2 mi) at a time
         float d0 = r.cum[best];
@@ -3089,43 +3092,17 @@ public class MainActivity extends Activity implements LocationListener {
         float pickDist = Float.MAX_VALUE;
         float pickAlong = 0f;
         float pickScore = Float.MAX_VALUE;
-        java.util.ArrayList<RailData.Wpt> seg = new java.util.ArrayList<>();
-        for (int i = best + 1; i < r.nodes.length; i++) {
-            // measure from the station's own dot, not from a nearby route node, so we
-            // only move on once we are actually past the marker on the map
-            float stAlong = alongOnRoute(r, g, i, 0f, 0f);
-            float along = stAlong;
-            // no horizon: the next station may be many miles away, and we still want it
-            if (pick != null && along > pickAlong + 3200f) break;
-            float nx = g.nodeX(r.nodes[i]), ny = g.nodeY(r.nodes[i]);
-            float px = g.nodeX(r.nodes[i - 1]), py = g.nodeY(r.nodes[i - 1]);
-            seg.clear();
-            stationsNearSegment(px, py, nx, ny, seg);
-            for (RailData.Wpt w : seg) {
-                float stA = alongOnRoute(r, g, i, w.x, w.y);
-                float alongW = stA - d0;
-                if (isAtStation(w)) continue;   // the platform we are standing at
-                if (isSkippedStop(w)) continue; // unticked in the stopping pattern
-                if (alongW < 40f) continue;     // already passed it
-                float d = distToSegment(w.x, w.y, px, py, nx, ny);
-                if (d > 300f) continue;        // same railway, generous offset
-                boolean duplicate = false;
-                for (float[] pp : passed) {
-                    if (Math.hypot(w.x - pp[0], w.y - pp[1]) < 250f) {
-                        duplicate = true;
-                        break;
-                    }
-                }
-                if (duplicate) continue;
-                // earliest station ALONG the route wins: offsets vary widely between
-                // the dataset and the drawn track, but order along the line does not
-                if (pick == null || alongW < pickAlong - 2f
-                        || (Math.abs(alongW - pickAlong) <= 2f && d < pickDist)) {
-                    pickDist = d;
-                    pick = w;
-                    pickAlong = alongW;
-                }
-            }
+        // Use exactly the stops the Stopping Pattern dialog lists, so the countdown and
+        // the dialog can never disagree about which station is next.
+        for (RouteStop s : routeStops()) {
+            float alongW = s.alongM - d0;
+            if (alongW < 40f) continue;              // behind us
+            if (isAtStation(s.wpt)) continue;        // the platform we are standing at
+            if (isSkippedStop(s.wpt)) continue;      // unticked in the stopping pattern
+            pick = s.wpt;
+            pickDist = s.offsetM;
+            pickAlong = alongW;
+            break;
         }
         if (simRunning) {
             android.util.Log.d("SimTrace", "SEARCH best=" + best + " cumBest="
