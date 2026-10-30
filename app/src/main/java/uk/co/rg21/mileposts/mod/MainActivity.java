@@ -59,6 +59,28 @@ public class MainActivity extends Activity implements LocationListener {
     private float smoothBearing = Float.NaN;
     private float lastPosX = Float.NaN, lastPosY = Float.NaN;
 
+    /**
+     * One GPS fix per second would make the marker step, so the position handed
+     * to the views is interpolated at frame rate by {@link FixSmoother}. The
+     * authoritative {@link #pos} stays untouched for chainage and the header.
+     */
+    private final FixSmoother smoother = new FixSmoother();
+    private final Locator.Pos renderPos = new Locator.Pos();
+    private boolean frameScheduled;
+    private final android.view.Choreographer.FrameCallback frameTick =
+            new android.view.Choreographer.FrameCallback() {
+                @Override
+                public void doFrame(long frameTimeNanos) {
+                    frameScheduled = false;
+                    if (pos == null || lineView == null || mapView == null) return;
+                    boolean more = smoother.step(
+                            android.os.SystemClock.elapsedRealtime(), renderPos);
+                    lineView.setPos(renderPos);
+                    mapView.setPos(renderPos);
+                    if (more) scheduleFrame();
+                }
+            };
+
     /** Live speed in m/s (GPS or simulated) and the posted line speed when known. */
     private float speedMps;
     private float lineSpeedMph = -1f;
@@ -1493,6 +1515,8 @@ public class MainActivity extends Activity implements LocationListener {
     @Override
     protected void onPause() {
         super.onPause();
+        // no fixes arrive while paused, so stop the interpolation frame loop
+        cancelFrame();
         if (lm != null) {
             try {
                 lm.removeUpdates(this);
@@ -1573,8 +1597,7 @@ public class MainActivity extends Activity implements LocationListener {
             pos.x = x;
             pos.y = y;
         }
-        lineView.setPos(pos);
-        mapView.setPos(pos);
+        pushPos(now);
         // a jump (sim start/stop, GPS reacquire) must refresh the header immediately,
         // otherwise it can sit showing the old position until the next fix arrives
         boolean bigJump = Float.isNaN(lastHeaderX)
@@ -1630,6 +1653,52 @@ public class MainActivity extends Activity implements LocationListener {
         lastIncreasing = increasing;
         recomputeLineSpeed();
         updateSpeedOverlay();
+    }
+
+    /**
+     * Hand the authoritative fix to {@link #smoother} and render the interpolated
+     * result. Simulation and an unmatched position bypass interpolation: the
+     * simulator already ticks at 20 Hz on the line, and an invalid match has
+     * nothing to interpolate between.
+     */
+    private void pushPos(long now) {
+        if (pos == null || lineView == null || mapView == null) return;
+        copyPos(pos, renderPos);
+        if (simRunning || RouteHolder.simulating || !pos.valid) {
+            smoother.reset();
+            cancelFrame();
+            lineView.setPos(renderPos);
+            mapView.setPos(renderPos);
+            return;
+        }
+        if (smoother.onFix(data, pos.line, pos.dist, speedMps, now)) scheduleFrame();
+        smoother.step(now, renderPos);
+        lineView.setPos(renderPos);
+        mapView.setPos(renderPos);
+    }
+
+    private void scheduleFrame() {
+        if (frameScheduled) return;
+        frameScheduled = true;
+        android.view.Choreographer.getInstance().postFrameCallback(frameTick);
+    }
+
+    private void cancelFrame() {
+        if (!frameScheduled) return;
+        frameScheduled = false;
+        android.view.Choreographer.getInstance().removeFrameCallback(frameTick);
+    }
+
+    private static void copyPos(Locator.Pos from, Locator.Pos to) {
+        to.line = from.line;
+        to.offset = from.offset;
+        to.bearing = from.bearing;
+        to.unit = from.unit;
+        to.valid = from.valid;
+        to.inBounds = from.inBounds;
+        to.x = from.x;
+        to.y = from.y;
+        to.dist = from.dist;
     }
 
     /**

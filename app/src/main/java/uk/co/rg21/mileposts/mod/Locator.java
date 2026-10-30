@@ -79,4 +79,66 @@ public final class Locator {
         }
         return null;
     }
+
+    /**
+     * Inverse of the projection above: the point on {@code line} at a given
+     * chainage, in dataset grid coordinates.
+     *
+     * <p>Between-fix prediction runs in chainage space and is mapped back through
+     * this, so the marker always lies on the track — it can never drift sideways
+     * off the line the way straight-line dead reckoning can.
+     *
+     * @param outXY receives {x, y}
+     * @return false when the line has no usable geometry
+     */
+    public static boolean pointAt(RailData d, String line, float dist, float[] outXY) {
+        if (d == null || line == null || outXY == null || outXY.length < 2) return false;
+        RailData.Part best = null;
+        float bestGap = Float.MAX_VALUE;
+        for (RailData.Part p : d.parts) {
+            if (!line.equals(p.line) || p.pts.size() < 2 || p.length <= 0f) continue;
+            float lo = Math.min(p.start, p.end);
+            float hi = Math.max(p.start, p.end);
+            if (hi <= lo) continue;
+            if (dist >= lo && dist <= hi) {
+                best = p;
+                bestGap = 0f;
+                break;
+            }
+            float gap = dist < lo ? lo - dist : dist - hi;
+            if (gap < bestGap) {
+                bestGap = gap;
+                best = p;
+            }
+        }
+        if (best == null) return false;
+
+        float lo = Math.min(best.start, best.end);
+        float hi = Math.max(best.start, best.end);
+        float frac = (dist - lo) / (hi - lo);
+        if (frac < 0f) frac = 0f;
+        else if (frac > 1f) frac = 1f;
+        // a part whose chainage runs backwards is walked from its far end
+        if (best.end < best.start) frac = 1f - frac;
+
+        float target = frac * best.length;
+        float cum = 0f;
+        for (int i = 1; i < best.pts.size(); i++) {
+            RailData.Pt a = best.pts.get(i - 1);
+            RailData.Pt b = best.pts.get(i);
+            float seg = (float) Math.hypot(b.x - a.x, b.y - a.y);
+            if (seg <= 0f) continue;
+            if (cum + seg >= target) {
+                float t = (target - cum) / seg;
+                outXY[0] = a.x + (b.x - a.x) * t;
+                outXY[1] = a.y + (b.y - a.y) * t;
+                return true;
+            }
+            cum += seg;
+        }
+        RailData.Pt last = best.pts.get(best.pts.size() - 1);
+        outXY[0] = last.x;
+        outXY[1] = last.y;
+        return true;
+    }
 }
