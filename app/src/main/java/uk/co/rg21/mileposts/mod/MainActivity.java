@@ -392,7 +392,7 @@ public class MainActivity extends Activity implements LocationListener {
         // down the train's own length so the driver can tell when the rear has cleared.
         trainBtn = new android.widget.TextView(this);
         trainBtn.setTextColor(0xFF1B1B1B);
-        trainBtn.setTextSize(17f);
+        trainBtn.setTextSize(14f);
         trainBtn.setGravity(Gravity.CENTER);
         trainBtn.setTypeface(android.graphics.Typeface.create("sans-serif-medium",
                 android.graphics.Typeface.NORMAL));
@@ -404,16 +404,17 @@ public class MainActivity extends Activity implements LocationListener {
                 0x66000000);
         trainBtn.setBackground(trainBg);
         trainBtn.setOnClickListener(v -> toggleTrainMark());
-        int trainSize = (int) (76 * getResources().getDisplayMetrics().density);
+        int trainSize = (int) (44 * getResources().getDisplayMetrics().density);
         FrameLayout.LayoutParams trainLp = new FrameLayout.LayoutParams(trainSize, trainSize,
-                Gravity.TOP | Gravity.END);
-        trainLp.topMargin = sp * 2 + chipSize + sp * 2;
-        trainLp.rightMargin = sp * 2;
+                Gravity.BOTTOM | Gravity.END);
+        trainLp.rightMargin = sp * 3;
+        trainLp.bottomMargin = sp * 3;
         root.addView(trainBtn, trainLp);
         trainLengthM = prefs.getFloat("trainLengthM", 0f);
         updateTrainBtn();
 
-        // offset readout lives at the bottom right, out of the info bar
+        // offset readout sits just above the TL button; while a countdown runs it shows
+        // that instead, which is why the button can stay small
         offsetText = new android.widget.TextView(this);
         offsetText.setTextSize(12f);
         offsetText.setTextColor(0xFFB9BEC3);
@@ -422,7 +423,7 @@ public class MainActivity extends Activity implements LocationListener {
         FrameLayout.LayoutParams offLp = new FrameLayout.LayoutParams(-2, -2,
                 Gravity.BOTTOM | Gravity.END);
         offLp.rightMargin = sp * 3;
-        offLp.bottomMargin = sp * 3;
+        offLp.bottomMargin = sp * 3 + trainSize + sp;
         root.addView(offsetText, offLp);
 
         // "which line?" prompt: a slim bar that asks the driver instead of guessing
@@ -595,14 +596,26 @@ public class MainActivity extends Activity implements LocationListener {
     };
 
     private void updateTrainBtn() {
-        if (trainBtn == null) return;
+        if (trainBtn != null) trainBtn.setText("TL");
+        if (offsetText == null) return;
         if (markRunning) {
+            // the countdown takes over the readout above the button, which is the only
+            // place it fits legibly once the button itself is this small
             float remaining = trainLengthM - markTravelledM;
-            trainBtn.setText(String.format(java.util.Locale.UK, "%.0f m", remaining));
-        } else if (trainLengthM > 0f) {
-            trainBtn.setText("MARK");
+            offsetText.setTextSize(22f);
+            offsetText.setTextColor(0xFFFFD24D);
+            offsetText.setText(String.format(java.util.Locale.UK, "%.0f m", remaining));
+            offsetText.setVisibility(View.VISIBLE);
         } else {
-            trainBtn.setText("SET");
+            offsetText.setTextSize(12f);
+            offsetText.setTextColor(0xFFB9BEC3);
+            if (lastFix != null && pos != null) {
+                offsetText.setText("offset " + Math.round(pos.offset) + " m   "
+                        + Fmt.compass(pos.bearing));
+                offsetText.setVisibility(View.VISIBLE);
+            } else {
+                offsetText.setVisibility(View.GONE);
+            }
         }
     }
 
@@ -3531,7 +3544,7 @@ public class MainActivity extends Activity implements LocationListener {
                         .append("   ").append(dist(metresAhead));
             }
         }
-        if (offsetText != null) {
+        if (offsetText != null && !markRunning) {
             if (lastFix != null) {
                 offsetText.setText("offset " + Math.round(pos.offset) + " m   "
                         + Fmt.compass(pos.bearing));
