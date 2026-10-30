@@ -34,6 +34,12 @@ public class MapView extends View {
     /** Label outline thickness as a fraction of the text size. */
     private static final float HALO_STROKE_RATIO = 0.13f;
     private float anchorY = 0f;
+    /** Sat-nav tilt: view the flat map from above and behind rather than straight down. */
+    private static final float TILT_DEG = 40f;
+    private static final float TILT_EYE_PX = 4200f;
+    private final android.graphics.Matrix tiltMatrix = new android.graphics.Matrix();
+    private final android.graphics.Matrix tiltInverse = new android.graphics.Matrix();
+    private boolean tiltActive;
     private long lastInteraction = 0L;
     private long movingSince = 0L;
     private float speedMps = 0f;
@@ -514,6 +520,23 @@ public class MapView extends View {
 
     @Override
     public boolean onTouchEvent(MotionEvent e) {
+        if (tiltActive) {
+            // The map is drawn through a perspective transform, so a touch has to be
+            // mapped back onto the flat map before hit-testing. MotionEvent.transform
+            // ignores the perspective terms, so the point is mapped explicitly and the
+            // event shifted by the difference instead.
+            MotionEvent plain = MotionEvent.obtain(e);
+            float[] p = {e.getX(), e.getY()};
+            tiltInverse.mapPoints(p);
+            plain.offsetLocation(p[0] - e.getX(), p[1] - e.getY());
+            boolean handled = handleTouch(plain);
+            plain.recycle();
+            return handled;
+        }
+        return handleTouch(e);
+    }
+
+    private boolean handleTouch(MotionEvent e) {
         if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
             lastInteraction = android.os.SystemClock.uptimeMillis();
         }
@@ -565,6 +588,50 @@ public class MapView extends View {
         return satellite;
     }
 
+    /**
+     * Tilt the map away from straight-down so it reads like a sat-nav view: the ground
+     * ahead recedes toward the top of the screen instead of lying flat. Applied in
+     * screen space after the heading rotation, pivoting on the train so the train does
+     * not move, and the inverse is kept for mapping touches back onto the flat map.
+     */
+    private void applyTilt(Canvas c, float pivotX, float pivotY) {
+        // Explicit perspective instead of Camera.rotateX: the homography below is the
+        // pinhole projection of the flat map seen from eye height TILT_EYE_PX with the
+        // camera pitched back by TILT_DEG, and it has a positive determinant, so
+        // nothing can end up mirrored the way a flipped camera projection would.
+        double th = Math.toRadians(TILT_DEG);
+        float d = TILT_EYE_PX;
+        float sin = (float) Math.sin(th);
+        float cos = (float) Math.cos(th);
+        // x' = d*u / (d - v*sin),  y' = d*v*cos / (d - v*sin)
+        tiltMatrix.setValues(new float[]{
+                d, 0f, 0f,
+                0f, d * cos, 0f,
+                0f, -sin, d
+        });
+        // canvas order: T(pivot) * M * T(-pivot)
+        c.translate(pivotX, pivotY);
+        c.concat(tiltMatrix);
+        c.translate(-pivotX, -pivotY);
+        // Android's Matrix.invert() does not handle the perspective terms, and building
+        // the pivot shift with pre/post translate does not compose correctly either, so
+        // the whole inverse is written out: q' = pivot + Minv(q - pivot) with
+        //   Minv(x,y) = ( cd*x/(cd + s*y), d*y/(cd + s*y) )
+        float cd = cos * d;
+        float den = cd - sin * pivotY;
+        tiltInverse.setValues(new float[]{
+                cd, pivotX * sin, pivotX * den - cd * pivotX,
+                0f, pivotY * sin + d, pivotY * den - d * pivotY,
+                0f, sin, den
+        });
+        tiltActive = true;
+    }
+
+    /** The tilt shows far more ground ahead than the plain screen rectangle contains. */
+    private float reachScale() {
+        return tiltActive ? 2.8f : 1f;
+    }
+
     @Override
     protected void onDraw(Canvas canvas) {
         canvas.drawColor(COL_BG);
@@ -592,9 +659,15 @@ public class MapView extends View {
             // is visible; the translate is applied before the rotation so it stays
             // a screen-space offset
             float anchorOff = (ANCHOR_HEADING_UP - 0.5f) * getHeight();
+            // Canvas transforms compose in call order, so a tilt that must act on the
+            // finished screen has to be installed FIRST. Applied after the rotation it
+            // would squash along the map's own axes and shear the picture.
+            applyTilt(canvas, getWidth() / 2f, getHeight() / 2f + anchorOff);
             canvas.translate(0f, anchorOff);
             anchorY = anchorOff;
             canvas.rotate(-bearing, getWidth() / 2f, getHeight() / 2f);
+        } else {
+            tiltActive = false;
         }
         if (!haveCentre && pos != null && pos.valid) { centreX = pos.x; centreY = pos.y; haveCentre = true; }
         if (!haveCentre) return;
@@ -623,13 +696,18 @@ public class MapView extends View {
         // when rotated, the visible area is the diagonal of the screen; the anchor
         // translate in heading-up pushes it a further |anchorY| off centre
         float anchorReach = headingUp ? Math.abs(anchorY) : 0f;
-        float reach = ((float) Math.hypot(halfW, halfH) + anchorReach) * mpp + 200f;
+        float reach = (((float) Math.hypot(halfW, halfH) + anchorReach) * mpp + 200f)
+                * reachScale();
         float minX = centreX - reach, maxX = centreX + reach;
         float minY = centreY - reach, maxY = centreY + reach;
 
         if (satellite && tiles != null && data != null) {
+            // tiles are fetched over the network, so they get a much smaller reach
+            // increase than the vector layers: asking for the full tilted footprint
+            // means hundreds of tiles, and the ones that miss leave black holes
             tiles.draw(canvas, data.projection, centreX, centreY, mpp,
-                    getWidth(), getHeight(), headingUp ? anchorY : 0f);
+                    getWidth(), getHeight(), headingUp ? anchorY : 0f,
+                    tiltActive ? 1.3f : 1f);
         }
         for (RailData.Part p : data.parts) {
             if (p.maxX < minX || p.minX > maxX || p.maxY < minY || p.minY > maxY) continue;
@@ -666,7 +744,7 @@ public class MapView extends View {
                 if (!town && ft.type != RailFeatures.VILLAGE) continue;
                 float fx = halfW + (ft.x - centreX) / mpp;
                 float fy = halfH - (ft.y - centreY) / mpp;
-                float reachPx = (float) Math.hypot(w, h) / 2f + 40f + anchorReach;
+                float reachPx = ((float) Math.hypot(w, h) / 2f + 40f + anchorReach) * reachScale();
                 if (Math.abs(fx - halfW) > reachPx || Math.abs(fy - halfH) > reachPx) continue;
                 if (town) {
                     // a town is useful further out than a village; one the user added is
@@ -695,7 +773,7 @@ public class MapView extends View {
             // group scheme, so a group filter is not a reason to hide it
             if (!wp.added && !groupFilter.isEmpty() && !groupFilter.equals(wp.group)) continue;
             if (wp.x < minX || wp.x > maxX || wp.y < minY || wp.y > maxY) continue;
-            float wre = (float) Math.hypot(w, h) / 2f + 40f + anchorReach;
+            float wre = ((float) Math.hypot(w, h) / 2f + 40f + anchorReach) * reachScale();
             float wsx0 = halfW + (wp.x - centreX) / mpp;
             float wsy0 = halfH - (wp.y - centreY) / mpp;
             if (Math.abs(wsx0 - halfW) > wre || Math.abs(wsy0 - halfH) > wre) continue;
@@ -746,7 +824,7 @@ public class MapView extends View {
                 if (ft.type == RailFeatures.TOWN || ft.type == RailFeatures.VILLAGE) continue;
                 float fx = halfW + (ft.x - centreX) / mpp;
                 float fy = halfH - (ft.y - centreY) / mpp;
-                float reachPx = (float) Math.hypot(w, h) / 2f + 40f + anchorReach;
+                float reachPx = ((float) Math.hypot(w, h) / 2f + 40f + anchorReach) * reachScale();
                 if (Math.abs(fx - halfW) > reachPx || Math.abs(fy - halfH) > reachPx) continue;
                 if (ft.type == RailFeatures.CROSSING) {
                     if (mpp > 40 && !ft.added) continue;

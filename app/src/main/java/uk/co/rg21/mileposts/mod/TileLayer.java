@@ -56,6 +56,16 @@ public final class TileLayer {
 
     public void draw(Canvas canvas, String projection, float centreX, float centreY,
                      float mpp, int w, int h, float anchorY) {
+        draw(canvas, projection, centreX, centreY, mpp, w, h, anchorY, 1f);
+    }
+
+    /**
+     * @param reachScale &gt;1 when the map is drawn through a perspective tilt, because
+     *                   the tilted view shows much more ground ahead than the flat
+     *                   screen rectangle covers.
+     */
+    public void draw(Canvas canvas, String projection, float centreX, float centreY,
+                     float mpp, int w, int h, float anchorY, float reachScale) {
         if (mpp <= 0) return;
 
         // heading-up translates the canvas, so the world point at the centre of the
@@ -64,7 +74,8 @@ public final class TileLayer {
         // The visible area is the screen diagonal, but the anchor translate moves the
         // whole map away from the fetch centre: without adding |anchorY| the corners
         // in the direction of travel fall outside the fetched square and stay blank.
-        float radius = (0.5f * (float) Math.hypot(w, h) + Math.abs(anchorY)) * 1.25f;
+        float radius = (0.5f * (float) Math.hypot(w, h) + Math.abs(anchorY)) * 1.25f
+                * Math.max(1f, reachScale);
 
         double[] nw = toLatLon(projection, centreX - radius * mpp, fetchY + radius * mpp);
         double[] se = toLatLon(projection, centreX + radius * mpp, fetchY - radius * mpp);
