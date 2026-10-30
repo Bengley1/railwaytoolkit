@@ -2793,6 +2793,8 @@ public class MainActivity extends Activity implements LocationListener {
     private java.util.HashMap<Long, java.util.ArrayList<RailData.Wpt>> stationCells;
     /** Metres along the route to the station returned by nextStationOnRoute(). */
     private float nextStationAlongM;
+    /** Station we are standing at, or null. */
+    private RailData.Wpt atStationWpt;
     private String lastPickName;
     /** True while the map is temporarily north-up because a searched location was picked. */
     private boolean temporaryNorthUp;
@@ -2911,15 +2913,20 @@ public class MainActivity extends Activity implements LocationListener {
             android.util.Log.d("SimTrace", "STICKY try " + stickyPick.name);
         }
         if (stickyPick != null) {
-            float remain = stickyAlong - d0;
-            if (simRunning) {
-                android.util.Log.d("SimTrace", "STICKY " + stickyPick.name
-                        + " stA=" + Math.round(stickyAlong) + " d0=" + Math.round(d0)
-                        + " remain=" + Math.round(remain));
-            }
-            if (remain > 0f && remain < 40000f) {   // only hold within ~25 miles
-                nextStationAlongM = remain;
-                return stickyPick;
+            // standing at a platform must not freeze the countdown on that same station
+            if (isAtStation(stickyPick)) {
+                stickyPick = null;
+            } else {
+                float remain = stickyAlong - d0;
+                if (simRunning) {
+                    android.util.Log.d("SimTrace", "STICKY " + stickyPick.name
+                            + " stA=" + Math.round(stickyAlong) + " d0=" + Math.round(d0)
+                            + " remain=" + Math.round(remain));
+                }
+                if (remain > 0f && remain < 40000f) {   // only hold within ~25 miles
+                    nextStationAlongM = remain;
+                    return stickyPick;
+                }
             }
         }
         RailData.Wpt pick = null;
@@ -2944,6 +2951,7 @@ public class MainActivity extends Activity implements LocationListener {
                     for (RailData.Wpt w : cell) {
                     float stA = alongOnRoute(r, g, i, w.x, w.y);
                     float alongW = stA - d0;
+                    if (isAtStation(w)) continue;   // the platform we are standing at
                     if (alongW < 40f) {
                         android.util.Log.d("PickDbg", "skip " + w.name
                                 + " alongW=" + Math.round(alongW) + " d0=" + Math.round(d0)
@@ -3014,6 +3022,7 @@ public class MainActivity extends Activity implements LocationListener {
             float ahead = w.dist - pos.dist;
             if (!lastIncreasing) ahead = -ahead;
             if (ahead <= 0.001f) continue;
+            if (isAtStation(w)) continue;   // we are standing at it, not heading for it
             if (ahead < bestAhead) { bestAhead = ahead; best = w; }
         }
         return best;
@@ -3049,10 +3058,16 @@ public class MainActivity extends Activity implements LocationListener {
      * it runs through.
      */
     private String atStationName() {
-        if (data == null || pos == null || !pos.valid) return null;
+        if (data == null || pos == null || !pos.valid) {
+            atStationWpt = null;
+            return null;
+        }
         // Stopped means not moving: trust the platform's speed when a fix reported
         // one, and otherwise the speed implied by movement between fixes.
-        if (effectiveSpeedMps() > STOPPED_MPS) return null;
+        if (effectiveSpeedMps() > STOPPED_MPS) {
+            atStationWpt = null;
+            return null;
+        }
         RailData.Wpt best = null;
         float bestD = AT_STATION_RADIUS_M;
         for (RailData.Wpt w : data.wpts) {
@@ -3063,7 +3078,21 @@ public class MainActivity extends Activity implements LocationListener {
                 best = w;
             }
         }
+        atStationWpt = best;
         return best == null ? null : best.name;
+    }
+
+    /**
+     * True when a waypoint is the station we are standing at. The station marker can
+     * sit up to the "At" radius ahead of us, so without this the countdown would offer
+     * the platform we are already at as the next stop.
+     */
+    private boolean isAtStation(RailData.Wpt w) {
+        RailData.Wpt a = atStationWpt;
+        if (a == null || w == null) return false;
+        if (w == a) return true;
+        return a.name != null && a.name.equalsIgnoreCase(w.name == null ? "" : w.name)
+                && Math.hypot(a.x - w.x, a.y - w.y) < 250f;
     }
 
     private void updateHeader() {
