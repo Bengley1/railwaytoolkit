@@ -24,6 +24,10 @@ public class MainActivity extends Activity implements LocationListener {
     /** Line speeds are parked: the derived data was not reliable enough to show. */
     private static final boolean SPEEDS_ENABLED = false;
     private static final int REQ_LOC = 7;
+    /** Extra metres past the train length before the rear-clear beep, as margin. */
+    private static final float MARK_MARGIN_M = 10f;
+    /** Below this speed (m/s) the countdown treats the train as not moving. */
+    private static final float MARK_MIN_SPEED_MPS = 0.4f;
     /** At or below this speed (m/s) the train counts as stopped, ~2 mph. */
     private static final float STOPPED_MPS = 1.0f;
     /** Heading rate limiting only applies above this speed (5 mph). */
@@ -156,6 +160,15 @@ public class MainActivity extends Activity implements LocationListener {
     private android.widget.TextView speedLimit;
     private android.widget.TextView speedLimit2;
     private android.widget.ImageView followChip;
+    /** Yellow train-length control: tap to start the rear-clears countdown. */
+    private android.widget.TextView trainBtn;
+    /** Configured train length in metres; 0 until the user sets one. */
+    private float trainLengthM;
+    private boolean markRunning;
+    private float markTravelledM;
+    private long markLastTickMs;
+    private final android.os.Handler markHandler =
+            new android.os.Handler(android.os.Looper.getMainLooper());
     private android.widget.TextView offsetText;
     private final android.os.Handler followHandler =
             new android.os.Handler(android.os.Looper.getMainLooper());
@@ -374,6 +387,32 @@ public class MainActivity extends Activity implements LocationListener {
         chipLp.rightMargin = sp * 2;
         root.addView(followChip, chipLp);
 
+        // Train-length countdown. Yellow so it is obvious and never mistaken for the
+        // follow chip: tap once as the front of the train passes a mark, and it counts
+        // down the train's own length so the driver can tell when the rear has cleared.
+        trainBtn = new android.widget.TextView(this);
+        trainBtn.setTextColor(0xFF1B1B1B);
+        trainBtn.setTextSize(17f);
+        trainBtn.setGravity(Gravity.CENTER);
+        trainBtn.setTypeface(android.graphics.Typeface.create("sans-serif-medium",
+                android.graphics.Typeface.NORMAL));
+        android.graphics.drawable.GradientDrawable trainBg =
+                new android.graphics.drawable.GradientDrawable();
+        trainBg.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        trainBg.setColor(0xFFFFD24D);
+        trainBg.setStroke((int) Math.max(1, getResources().getDisplayMetrics().density),
+                0x66000000);
+        trainBtn.setBackground(trainBg);
+        trainBtn.setOnClickListener(v -> toggleTrainMark());
+        int trainSize = (int) (76 * getResources().getDisplayMetrics().density);
+        FrameLayout.LayoutParams trainLp = new FrameLayout.LayoutParams(trainSize, trainSize,
+                Gravity.TOP | Gravity.END);
+        trainLp.topMargin = sp * 2 + chipSize + sp * 2;
+        trainLp.rightMargin = sp * 2;
+        root.addView(trainBtn, trainLp);
+        trainLengthM = prefs.getFloat("trainLengthM", 0f);
+        updateTrainBtn();
+
         // offset readout lives at the bottom right, out of the info bar
         offsetText = new android.widget.TextView(this);
         offsetText.setTextSize(12f);
@@ -497,6 +536,132 @@ public class MainActivity extends Activity implements LocationListener {
         mapView.setFilter(filter);
         lineView.setVisibility(mapMode ? View.GONE : View.VISIBLE);
         mapView.setVisibility(mapMode ? View.VISIBLE : View.GONE);
+        if (trainBtn != null) trainBtn.setVisibility(mapMode ? View.VISIBLE : View.GONE);
+    }
+
+    // ------------------------------------------------- train-length countdown
+
+    /** Tap: start the countdown, or cancel one already running. */
+    private void toggleTrainMark() {
+        if (markRunning) {
+            markRunning = false;
+            markHandler.removeCallbacks(markTick);
+            markTravelledM = 0f;
+            updateTrainBtn();
+            return;
+        }
+        if (trainLengthM <= 0f) {
+            showTrainLengthDialog();
+            return;
+        }
+        markRunning = true;
+        markTravelledM = 0f;
+        markLastTickMs = 0L;
+        updateTrainBtn();
+        markHandler.post(markTick);
+    }
+
+    /**
+     * Distance is integrated from the platform's speed rather than from position
+     * deltas. GPS speed comes from Doppler and is stable to a fraction of a m/s, while
+     * differencing 1 Hz positions picks up metres of jitter that would wreck a 10 m
+     * margin. It also keeps counting through a tunnel, where the last speed is held.
+     */
+    private final Runnable markTick = new Runnable() {
+        @Override
+        public void run() {
+            if (!markRunning) return;
+            long now = android.os.SystemClock.elapsedRealtime();
+            if (markLastTickMs > 0L) {
+                long dt = Math.min(500L, now - markLastTickMs);
+                float v = effectiveSpeedMps();
+                if (v < MARK_MIN_SPEED_MPS) v = 0f;
+                if (v > 70f) v = 70f;
+                markTravelledM += v * dt / 1000f;
+            }
+            markLastTickMs = now;
+            updateTrainBtn();
+            if (markTravelledM >= trainLengthM + MARK_MARGIN_M) {
+                markRunning = false;
+                updateTrainBtn();
+                android.util.Log.d("TrainMark", "rear clear at "
+                        + Math.round(markTravelledM) + " m (length " + trainLengthM
+                        + " + margin " + MARK_MARGIN_M + ")");
+                beep();
+                return;
+            }
+            markHandler.postDelayed(this, 100L);
+        }
+    };
+
+    private void updateTrainBtn() {
+        if (trainBtn == null) return;
+        if (markRunning) {
+            float remaining = trainLengthM - markTravelledM;
+            trainBtn.setText(String.format(java.util.Locale.UK, "%.0f m", remaining));
+        } else if (trainLengthM > 0f) {
+            trainBtn.setText("MARK");
+        } else {
+            trainBtn.setText("SET");
+        }
+    }
+
+    /** Two seconds of a loud tone: the rear-clear cue has to carry in a cab. */
+    private void beep() {
+        new Thread(() -> {
+            final int rate = 44100;
+            final int seconds = 2;
+            final int frames = rate * seconds;
+            short[] buf = new short[frames];
+            for (int i = 0; i < frames; i++) {
+                buf[i] = (short) (Short.MAX_VALUE * 0.95
+                        * Math.sin(2 * Math.PI * 880.0 * i / rate));
+            }
+            android.media.AudioTrack t = new android.media.AudioTrack(
+                    android.media.AudioManager.STREAM_ALARM, rate,
+                    android.media.AudioFormat.CHANNEL_OUT_MONO,
+                    android.media.AudioFormat.ENCODING_PCM_16BIT,
+                    frames * 2, android.media.AudioTrack.MODE_STATIC);
+            try {
+                t.write(buf, 0, frames);
+                t.setVolume(1f);
+                t.play();
+                Thread.sleep(seconds * 1000L + 400L);
+            } catch (Exception ignored) {
+                // an audio failure must not take the countdown down with it
+            } finally {
+                try { t.release(); } catch (Exception ignored) { }
+            }
+        }).start();
+    }
+
+    /** Ask for the train's length in metres. Deliberately starts blank. */
+    private void showTrainLengthDialog() {
+        final android.widget.EditText box = new android.widget.EditText(this);
+        box.setHint("metres");
+        box.setInputType(android.text.InputType.TYPE_CLASS_NUMBER
+                | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        float density = getResources().getDisplayMetrics().density;
+        int pad = (int) (density * 12f);
+        box.setPadding(pad, pad / 2, pad, pad / 2);
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Train Length")
+                .setMessage("Length of the train in metres, used for the rear-clear countdown.")
+                .setView(box)
+                .setPositiveButton("Save", (d, w) -> {
+                    float v;
+                    try {
+                        v = Float.parseFloat(box.getText().toString().trim());
+                    } catch (Exception e) {
+                        return;
+                    }
+                    if (v <= 0f || v > 2000f) return;
+                    trainLengthM = v;
+                    prefs.edit().putFloat("trainLengthM", v).apply();
+                    updateTrainBtn();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 
     // --------------------------------------------------------------- search
@@ -3407,6 +3572,7 @@ public class MainActivity extends Activity implements LocationListener {
         if (RouteHolder.route != null) menu.add(0, 8, 3, "Edit route...");
         if (RouteHolder.route != null) menu.add(0, 5, 4, "Stop route");
         menu.add(0, 9, 5, simRunning ? "Stop simulation" : "Simulate run...");
+        menu.add(0, 13, 6, "Train Length");
         menu.add(0, 3, 3, "Re-centre");
         menu.add(0, 2, 4, "Settings");
         return true;
@@ -3447,6 +3613,10 @@ public class MainActivity extends Activity implements LocationListener {
         }
         if (item.getItemId() == 4) {
             showStoppingPattern();
+            return true;
+        }
+        if (item.getItemId() == 13) {
+            showTrainLengthDialog();
             return true;
         }
         if (item.getItemId() == 12) {
