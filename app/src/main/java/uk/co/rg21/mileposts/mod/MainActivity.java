@@ -167,6 +167,8 @@ public class MainActivity extends Activity implements LocationListener {
     private boolean markRunning;
     private float markTravelledM;
     private long markLastTickMs;
+    /** Zoom the map was at before a search zoomed in, restored when a route starts. */
+    private float preSearchMpp;
     private final android.os.Handler markHandler =
             new android.os.Handler(android.os.Looper.getMainLooper());
     private android.widget.TextView offsetText;
@@ -477,27 +479,7 @@ public class MainActivity extends Activity implements LocationListener {
 
         mapView.setCandidateListener(w -> {
             hideSearch();
-            onLocationChosen(w);
-        });
-
-        mapView.setLongPressListener((wx, wy) -> onMapLongPress(wx, wy));
-        mapView.setRouteDragListener(new MapView.RouteDragListener() {
-            @Override
-            public void onRouteDragStart() {
-                android.widget.Toast.makeText(MainActivity.this,
-                        "Drag the route where you want it to go",
-                        android.widget.Toast.LENGTH_SHORT).show();
-            }
-
-            @Override
-            public void onRouteDragEnd(float sx, float sy, float ex, float ey) {
-                onRouteDragged(sx, sy, ex, ey);
-            }
-        });
-
-        mapView.setCandidateListener(w -> {
-            hideSearch();
-            onLocationChosen(w);
+            confirmChosenLocation(w);
         });
 
         mapView.setLongPressListener((wx, wy) -> onMapLongPress(wx, wy));
@@ -845,6 +827,9 @@ public class MainActivity extends Activity implements LocationListener {
             mapView.setHeadingUpQuiet(false);
             temporaryNorthUp = true;
         }
+        // the search wants a close look at the destination, but confirming a route
+        // should put the map back at the zoom it was driving at
+        preSearchMpp = mapView.getMetresPerPixel();
         mapView.centreOn(w.x, w.y, 1.2f);
         mapView.setCandidates(local, false);
         searchStatus.setText(local.size() == 1
@@ -853,6 +838,51 @@ public class MainActivity extends Activity implements LocationListener {
     }
 
     /** A pin was chosen: either it becomes the destination, or a via if we are adding one. */
+    /**
+     * Confirm the place before routing to it. Picking a pin used to start a route
+     * straight away, which is easy to do by accident while panning the map; the dialog
+     * restates what was picked, where it is on the railway, and how far away it is.
+     */
+    private void confirmChosenLocation(RailData.Wpt w) {
+        if (w == null) return;
+        StringBuilder detail = new StringBuilder();
+        if (w.line != null && !w.line.isEmpty()) {
+            detail.append("Line ").append(w.line).append("   ")
+                    .append(mileageText(w.dist)).append("\n");
+        }
+        if (pos != null && pos.valid) {
+            float away = (float) Math.hypot(w.x - pos.x, w.y - pos.y);
+            detail.append(dist(away)).append(" from your position");
+        }
+        boolean via = searchMode == 1;
+        new android.app.AlertDialog.Builder(this)
+                .setTitle((via ? "Add via point: " : "Navigate to ") + w.name)
+                .setMessage(detail.toString().trim())
+                .setPositiveButton("Start route", (d, which) -> {
+                    onLocationChosen(w);
+                    followTrainInHeadingUp();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    /** Back to the driving view: centred on the train, following, heading up. */
+    private void followTrainInHeadingUp() {
+        if (mapView == null) return;
+        float zoom = preSearchMpp > 0f ? preSearchMpp : mapView.getMetresPerPixel();
+        preSearchMpp = 0f;
+        if (pos != null && pos.valid) {
+            mapView.centreOn(pos.x, pos.y, zoom);
+        }
+        // centreOn deliberately releases follow, so ask for it afterwards
+        mapView.setAutoTrack(true);
+        // a confirmed route means driving, so drop any north-up browsing state
+        temporaryNorthUp = false;
+        prefs.edit().putBoolean("headingUp", true).apply();
+        mapView.setHeadingUp(true);
+        invalidateOptionsMenu();
+    }
+
     private void onLocationChosen(RailData.Wpt w) {
         RouteHolder.snapshot();
         if (searchMode == 1) {
@@ -1076,6 +1106,7 @@ public class MainActivity extends Activity implements LocationListener {
                             RouteHolder.destination = dest;
                             RouteHolder.vias.clear();
                             buildRoute();
+                            followTrainInHeadingUp();
                         }
                     } else if (pick.startsWith("Rename")) {
                         if (wNear != null) renameLocation(wNear); else renameFeature(fNear);
@@ -1419,6 +1450,7 @@ public class MainActivity extends Activity implements LocationListener {
                         RouteHolder.destination = w;
                         RouteHolder.vias.clear();
                         buildRoute();
+                        followTrainInHeadingUp();
                     } else if (which == 1) {
                         mapView.clearCandidates();
                         searchMode = 0;
