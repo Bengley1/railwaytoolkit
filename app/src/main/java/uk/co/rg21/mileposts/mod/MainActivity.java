@@ -24,6 +24,10 @@ public class MainActivity extends Activity implements LocationListener {
     /** Line speeds are parked: the derived data was not reliable enough to show. */
     private static final boolean SPEEDS_ENABLED = false;
     private static final int REQ_LOC = 7;
+    /** At or below this speed (m/s) the train counts as stopped, ~2 mph. */
+    private static final float STOPPED_MPS = 1.0f;
+    /** How near a station (metres) counts as being at it. */
+    private static final float AT_STATION_RADIUS_M = 200f;
 
     private RailData data;
     private RailFeatures features;
@@ -83,6 +87,12 @@ public class MainActivity extends Activity implements LocationListener {
 
     /** Live speed in m/s (GPS or simulated) and the posted line speed when known. */
     private float speedMps;
+    /** True once a fix has actually reported a speed. */
+    private boolean haveSpeedFix;
+    /** Speed implied by moving between the last two fixes, for fixes without one. */
+    private float impliedMps;
+    private float prevFixX = Float.NaN, prevFixY = Float.NaN;
+    private long prevFixMs;
     private float lineSpeedMph = -1f;
     private android.widget.LinearLayout speedOverlay;
     private android.widget.TextView speedValue;
@@ -1559,7 +1569,13 @@ public class MainActivity extends Activity implements LocationListener {
             RouteHolder.lastLon = loc.getLongitude();
             return;
         }
-        speedMps = loc.hasSpeed() ? loc.getSpeed() : 0f;
+        // a network fix carries no speed; keeping the last GPS speed stops it from
+        // reading as "stopped", which would both zero the readout and claim we are
+        // standing at whatever station happens to be alongside
+        if (loc.hasSpeed()) {
+            speedMps = loc.getSpeed();
+            haveSpeedFix = true;
+        }
         RouteHolder.hasPos = true;
         RouteHolder.lastLat = loc.getLatitude();
         RouteHolder.lastLon = loc.getLongitude();
@@ -1569,6 +1585,17 @@ public class MainActivity extends Activity implements LocationListener {
         }
         double[] xy = Projection.toGrid(data.projection, loc.getLongitude(), loc.getLatitude());
         if (xy == null) { updateHeader(); return; }
+        // Network fixes carry no speed, and indoors they are often all we get. Infer a
+        // speed from the ground covered since the previous fix so "stopped" is still
+        // answerable; a coarser fix just makes the estimate coarser.
+        long nowMs = android.os.SystemClock.elapsedRealtime();
+        if (!Float.isNaN(prevFixX) && prevFixMs > 0L && nowMs > prevFixMs) {
+            float moved = (float) Math.hypot(xy[0] - prevFixX, xy[1] - prevFixY);
+            impliedMps = moved * 1000f / (nowMs - prevFixMs);
+        }
+        prevFixX = (float) xy[0];
+        prevFixY = (float) xy[1];
+        prevFixMs = nowMs;
         applyPosition((float) xy[0], (float) xy[1]);
     }
 
@@ -2338,8 +2365,10 @@ public class MainActivity extends Activity implements LocationListener {
         pendingSimMph = -1f;
         RouteHolder.simulating = false;
         simHandler.removeCallbacks(simTick);
-        // the badge must not keep showing the fake speed once the run has ended
+        // the badge must not keep showing the fake speed once the run has ended,
+        // and until a real fix reports one we no longer know whether we are stopped
         speedMps = 0f;
+        haveSpeedFix = false;
         lastSimMs = 0L;
         updateSpeedOverlay();
         invalidateOptionsMenu();
@@ -2368,6 +2397,7 @@ public class MainActivity extends Activity implements LocationListener {
             lastSimMs = now;
             if (dt > 0.5f) dt = 0.5f;                // do not leap after a pause
             speedMps = simMph * 0.44704f;
+            haveSpeedFix = true;   // the simulation's speed is authoritative for the run
             float step = speedMps * dt;
 
             if (simStraight) {
@@ -2831,6 +2861,31 @@ public class MainActivity extends Activity implements LocationListener {
         return best;
     }
 
+    /**
+     * Station we are standing at, or null. "At" only makes sense when the train is
+     * actually stopped at a platform, so this needs both a near-station distance and
+     * a near-zero speed; at 200 m a passing train would otherwise claim every station
+     * it runs through.
+     */
+    private String atStationName() {
+        if (data == null || pos == null || !pos.valid) return null;
+        // Stopped means not moving: trust the platform's speed when a fix reported
+        // one, and otherwise the speed implied by movement between fixes.
+        float speed = haveSpeedFix ? speedMps : impliedMps;
+        if (speed > STOPPED_MPS) return null;
+        RailData.Wpt best = null;
+        float bestD = AT_STATION_RADIUS_M;
+        for (RailData.Wpt w : data.wpts) {
+            if (!"G01".equals(w.group)) continue;   // G01 = RDM (Stations)
+            float d = (float) Math.hypot(w.x - pos.x, w.y - pos.y);
+            if (d < bestD) {
+                bestD = d;
+                best = w;
+            }
+        }
+        return best == null ? null : best.name;
+    }
+
     private void updateHeader() {
         if (data == null) {
             header.setText("No dataset loaded");
@@ -2854,6 +2909,8 @@ public class MainActivity extends Activity implements LocationListener {
         }
         StringBuilder sb = new StringBuilder();
         sb.append(pos.line).append("   ").append(mileageText(pos.dist));
+        String atStation = atStationName();
+        if (atStation != null) sb.append("   At ").append(atStation);
         RailData.Wpt next;
         float metresAhead = -1f;
         if (RouteHolder.route != null) {
