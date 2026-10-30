@@ -3061,6 +3061,22 @@ public class MainActivity extends Activity implements LocationListener {
         col.setOrientation(android.widget.LinearLayout.VERTICAL);
         col.setPadding(pad, pad, pad, pad);
 
+        // Bulk actions get their own row: the dialog's button slots hold Cancel and OK,
+        // and these belong to the list they act on anyway.
+        android.widget.LinearLayout actions = new android.widget.LinearLayout(this);
+        actions.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+        android.widget.Button addAll = new android.widget.Button(this);
+        addAll.setText("Add all");
+        android.widget.Button removeAll = new android.widget.Button(this);
+        removeAll.setText("Remove all");
+        android.widget.LinearLayout.LayoutParams half = new android.widget.LinearLayout.LayoutParams(
+                0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        actions.addView(addAll, half);
+        actions.addView(removeAll,
+                new android.widget.LinearLayout.LayoutParams(0,
+                        android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        col.addView(actions);
+
         java.util.ArrayList<android.widget.CheckBox> boxes = new java.util.ArrayList<>();
         java.util.ArrayList<RailData.Wpt> boxed = new java.util.ArrayList<>();
         for (int i = 0; i < stops.size(); i++) {
@@ -3082,6 +3098,12 @@ public class MainActivity extends Activity implements LocationListener {
                 col.addView(cb);
             }
         }
+        addAll.setOnClickListener(v -> {
+            for (android.widget.CheckBox cb : boxes) cb.setChecked(true);
+        });
+        removeAll.setOnClickListener(v -> {
+            for (android.widget.CheckBox cb : boxes) cb.setChecked(false);
+        });
         android.widget.ScrollView scroll = new android.widget.ScrollView(this);
         scroll.addView(col);
 
@@ -3102,15 +3124,9 @@ public class MainActivity extends Activity implements LocationListener {
                     updateHeader();
                     updateTitle();
                 })
-                .setNeutralButton("Clear selected", null)
                 .setNegativeButton("Cancel", null)
                 .create();
         dlg.show();
-        // set after show, or the dialog would dismiss on the first tap
-        dlg.getButton(android.content.DialogInterface.BUTTON_NEUTRAL)
-                .setOnClickListener(v -> {
-                    for (android.widget.CheckBox cb : boxes) cb.setChecked(false);
-                });
     }
 
     private RailData.Wpt nextStationOnRoute() {
