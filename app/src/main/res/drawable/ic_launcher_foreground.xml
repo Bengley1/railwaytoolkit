@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A length of plain track seen from above: two rails with sleepers. Everything sits
+     inside the 72dp adaptive-icon safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- sleepers -->
+    <path
+        android:fillColor="#5B6166"
+        android:pathData="M39,29 h30 v4.5 h-30 z
+                          M39,41 h30 v4.5 h-30 z
+                          M39,53 h30 v4.5 h-30 z
+                          M39,65 h30 v4.5 h-30 z
+                          M39,77 h30 v4.5 h-30 z" />
+
+    <!-- rails -->
+    <path
+        android:fillColor="#22262A"
+        android:pathData="M45,24 h4.5 v60 h-4.5 z
+                          M58.5,24 h4.5 v60 h-4.5 z" />
+</vector>

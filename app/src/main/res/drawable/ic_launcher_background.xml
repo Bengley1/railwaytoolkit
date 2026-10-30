@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Pale "map paper" with a couple of faint routes, so the icon reads as a map at any
+     size without any detail that would turn to mush when shrunk. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <path
+        android:fillColor="#EEF1E9"
+        android:pathData="M0,0 h108 v108 h-108 z" />
+
+    <!-- a road running across, and a river curving past: enough to say "map" -->
+    <path
+        android:strokeColor="#D8DECF"
+        android:strokeWidth="5"
+        android:strokeLineCap="round"
+        android:pathData="M-6,34 L114,24" />
+    <path
+        android:strokeColor="#CFE0D6"
+        android:strokeWidth="7"
+        android:strokeLineCap="round"
+        android:pathData="M84,114 C70,88 96,72 78,50 C66,36 78,20 74,4" />
+</vector>

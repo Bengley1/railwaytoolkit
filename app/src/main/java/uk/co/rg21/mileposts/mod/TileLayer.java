@@ -182,7 +182,7 @@ public final class TileLayer {
                                 String.format(Locale.US, URL_FMT, z, ty, tx)).openConnection();
                         c.setConnectTimeout(10000);
                         c.setReadTimeout(15000);
-                        c.setRequestProperty("User-Agent", "MilepostsMod/0.1");
+                        c.setRequestProperty("User-Agent", "RailwayToolkit/0.1");
                         InputStream in = c.getInputStream();
                         ByteArrayOutputStream bos = new ByteArrayOutputStream();
                         byte[] buf = new byte[8192];
