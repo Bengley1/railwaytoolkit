@@ -113,11 +113,37 @@ public final class TileLayer {
         }
         z = Math.max(3, Math.min(19, z));
 
-        int x0 = lon2tile(Math.min(nw[1], se[1]), z);
-        int x1 = lon2tile(Math.max(nw[1], se[1]), z);
-        int y0 = lat2tile(Math.max(nw[0], se[0]), z);
-        int y1 = lat2tile(Math.min(nw[0], se[0]), z);
-        int maxTile = (1 << z) - 1;
+        // Do not jump level before the new level has arrived: every switch needs a whole
+        // new set of tiles, and while they load there is nothing to draw, so the map goes
+        // blank. Hold the previous level (correctly placed, just softer) until the new one
+        // has at least a tile to show.
+        int drawZ = z;
+        if (lastZ >= 0 && z != lastZ) {
+            double[] mid = toLatLon(projection, centreX, fetchY);
+            if (mid != null) {
+                int mt = 1 << z;
+                int ctx = lon2tile(mid[1], z), cty = lat2tile(mid[0], z);
+                boolean ready = false;
+                for (int dx = -1; dx <= 1 && !ready; dx++) {
+                    for (int dy = -1; dy <= 1 && !ready; dy++) {
+                        int kx = ((ctx + dx) % mt + mt) % mt;
+                        int ky = Math.max(0, Math.min(mt - 1, cty + dy));
+                        if (cache.get(key(z, kx, ky)) != null) ready = true;
+                    }
+                }
+                if (!ready) drawZ = lastZ;
+            }
+        }
+
+        int x0 = lon2tile(Math.min(nw[1], se[1]), drawZ) - 1;
+        int x1 = lon2tile(Math.max(nw[1], se[1]), drawZ) + 1;
+        int y0 = lat2tile(Math.max(nw[0], se[0]), drawZ) - 1;
+        int y1 = lat2tile(Math.min(nw[0], se[0]), drawZ) + 1;
+        int maxTile = (1 << drawZ) - 1;
+        x0 = Math.max(0, x0);
+        y0 = Math.max(0, y0);
+        x1 = Math.min(maxTile, x1);
+        y1 = Math.min(maxTile, y1);
         x0 = Math.max(0, x0 - 1);
         y0 = Math.max(0, y0 - 1);
         x1 = Math.min(maxTile, x1 + 1);
@@ -125,19 +151,20 @@ public final class TileLayer {
 
         int drawn = 0;
         int requested = 0;
-        // generous margin: in heading-up the canvas is rotated and translated, so a
-        // tile can appear on screen from well outside its un-rotated position
-        float margin = Math.max(w, h) * 1.5f;
+        // heading-up rotates the canvas, so a tile can appear on screen from as far out
+        // as the screen diagonal - but no further. The old margin of one and a half
+        // screen heights drew well over a thousand tiles a frame.
+        float margin = 0.5f * (float) Math.hypot(w, h) + 120f;
 
         for (int tx = x0; tx <= x1; tx++) {
             for (int ty = y0; ty <= y1; ty++) {
                 // all four corners: the grid projection skews a tile slightly, and
                 // drawing it as an axis-aligned rectangle made neighbouring tiles
                 // disagree by a few pixels (visible as kinks in straight roads)
-                double[] tl = tileToLatLon(tx, ty, z);
-                double[] tr = tileToLatLon(tx + 1, ty, z);
-                double[] br = tileToLatLon(tx + 1, ty + 1, z);
-                double[] bl = tileToLatLon(tx, ty + 1, z);
+                double[] tl = tileToLatLon(tx, ty, drawZ);
+                double[] tr = tileToLatLon(tx + 1, ty, drawZ);
+                double[] br = tileToLatLon(tx + 1, ty + 1, drawZ);
+                double[] bl = tileToLatLon(tx, ty + 1, drawZ);
                 float[] p0 = toScreen(projection, tl[1], tl[0], centreX, centreY, mpp, w, h);
                 float[] p1 = toScreen(projection, tr[1], tr[0], centreX, centreY, mpp, w, h);
                 float[] p2 = toScreen(projection, br[1], br[0], centreX, centreY, mpp, w, h);
@@ -158,10 +185,11 @@ public final class TileLayer {
                 // and never draw past the tilt's horizon: the projection inverts there
                 if (tiltOn && (top < minY || bottom > maxY)) continue;
 
-                Bitmap bmp = cache.get(key(z, tx, ty));
+                Bitmap bmp = cache.get(key(drawZ, tx, ty));
                 if (bmp == null) {
+                    // ask for the level we want even while showing the one we have
                     if (requested < 220) {
-                        request(z, tx, ty);
+                        request(z, tileAt(tx, drawZ, z), tileAt(ty, drawZ, z));
                         requested++;
                     }
                     continue;
@@ -176,15 +204,24 @@ public final class TileLayer {
             }
         }
 
+        // only take the new level once it is the one being drawn, so the transition waits
+        // for tiles instead of blanking the map
         if (z != lastZ || Math.abs(drawn - lastDrawCount) > 6) {
-            android.util.Log.d("Tiles", "z=" + z + " drawn=" + drawn + " requested=" + requested);
-            lastZ = z;
+            android.util.Log.d("Tiles", "z=" + drawZ + " drawn=" + drawn
+                    + " requested=" + requested);
+            if (drawZ == z) lastZ = z;
             lastDrawCount = drawn;
         }
     }
 
     private static String key(int z, int x, int y) {
         return z + "/" + x + "/" + y;
+    }
+
+    /** Index of a tile at {@code fromZ} expressed at {@code toZ} (halving or doubling). */
+    private static int tileAt(int i, int fromZ, int toZ) {
+        if (toZ > fromZ) return i << (toZ - fromZ);
+        return i >> (fromZ - toZ);
     }
 
     private void request(final int z, final int tx, final int ty) {
