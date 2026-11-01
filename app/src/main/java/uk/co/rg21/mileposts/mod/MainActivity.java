@@ -2989,6 +2989,12 @@ public class MainActivity extends Activity implements LocationListener {
             powerBrake.setLever(0f);
             powerBrake.setVisibility(View.VISIBLE);
         }
+        // a new run carries nothing over from where the train really is
+        holdStation = null;
+        holdStopped = false;
+        pisWelcomeRoute = null;
+        pisApproachedStop = null;
+        pisArrivedStop = null;
         // the whine goes with the run, starting from silence at 0 mph
         if (engineSound == null) engineSound = new EngineSound();
         engineSound.setState(0f, 0f);
@@ -3470,6 +3476,14 @@ public class MainActivity extends Activity implements LocationListener {
         if (holdStation != null) {
             if (holdStopped && effectiveSpeedMps() > STOPPED_MPS) {
                 holdStation = null;               // stopped there, now on the move again
+                return;
+            }
+            // Straight-line distance, not chainage. A simulated run - or any jump - leaves
+            // the along-route bookkeeping describing the old route, and the hold then stuck
+            // on a station hundreds of miles away, announcing it over the simulation.
+            if (pos != null && pos.valid
+                    && Math.hypot(holdStation.x - pos.x, holdStation.y - pos.y) > 800f) {
+                holdStation = null;
                 return;
             }
             float along = metresAlongRoute();
