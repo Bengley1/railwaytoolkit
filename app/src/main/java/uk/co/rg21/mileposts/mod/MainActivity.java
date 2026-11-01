@@ -76,6 +76,13 @@ public class MainActivity extends Activity implements LocationListener {
     private float simLever;
     private float simMps;
     private PowerBrakeView powerBrake;
+    /** Passenger information announcements: off unless the driver turns them on. */
+    private boolean pisEnabled;
+    private PisTts pis;
+    /** What has already been announced for the current route. */
+    private String pisWelcomeRoute;
+    private String pisApproachedStop;
+    private String pisArrivedStop;
     /** Synthesised traction whine, only while a simulated run is going. */
     private EngineSound engineSound;
     private boolean simStraight;
@@ -511,6 +518,11 @@ public class MainActivity extends Activity implements LocationListener {
         trainLp.bottomMargin = bottomInset;
         root.addView(trainBtn, trainLp);
         trainLengthM = prefs.getFloat("trainLengthM", 0f);
+        pisEnabled = prefs.getBoolean("pis", false);
+        if (pisEnabled) {
+            pis = new PisTts();
+            pis.init(this);
+        }
         updateTrainBtn();
 
         // Power/brake lever, shown only while a simulation is running. Down is power,
@@ -3482,6 +3494,14 @@ public class MainActivity extends Activity implements LocationListener {
      * anything within {@code minAheadM} so the platform we are standing at is not named.
      */
     private String nextStationBeyond(float minAheadM) {
+        RailData.Wpt w = nextStationWptBeyond(minAheadM);
+        if (w == null) return null;
+        float m = (w.dist - pos.dist) * 1609.344f * (lastIncreasing ? 1f : -1f);
+        return "Next: " + w.name + "   " + dist(Math.abs(m));
+    }
+
+    /** The nearest station on this line further along the track than {@code minAheadM}. */
+    private RailData.Wpt nextStationWptBeyond(float minAheadM) {
         if (data == null || pos == null || !pos.valid || pos.line == null) return null;
         java.util.ArrayList<RailData.Wpt> list = data.byLine.get(pos.line);
         if (list == null) return null;
@@ -3497,7 +3517,84 @@ public class MainActivity extends Activity implements LocationListener {
             }
         }
         if (best == null || bestM > 40f * 1609.344f) return null;
-        return "Next: " + best.name + "   " + dist(bestM);
+        return best;
+    }
+
+    /**
+     * Passenger announcements, driven from the same values the badges use so the two can
+     * never disagree. Each call is made once per event: the welcome once per route, the
+     * approach once per station, the arrival once per station.
+     */
+    private void updatePis(RailData.Wpt next, float metresAhead, String atStation) {
+        if (!pisEnabled || pis == null) return;
+        RouteGraph.Route r = RouteHolder.route;
+        if (r == null || RouteHolder.destination == null) {
+            pisWelcomeRoute = null;
+            pisApproachedStop = null;
+            pisArrivedStop = null;
+            return;
+        }
+        String dest = speechName(RouteHolder.destination.name);
+
+        // 1. aboard, once per route, while standing at the first station
+        String routeKey = dest + "|" + Math.round(r.total);
+        if (!routeKey.equals(pisWelcomeRoute) && atStation != null) {
+            pisWelcomeRoute = routeKey;
+            pis.say("Welcome aboard this service to " + dest + ".");
+        }
+
+        // 2. approach call as the badge appears, for stops on the pattern only
+        if (holdStation != null && !isSkippedStop(holdStation)
+                && !sameName(holdStation.name, pisApproachedStop)) {
+            pisApproachedStop = holdStation.name;
+            String nm = speechName(holdStation.name);
+            if (isDestinationStation(holdStation)) {
+                pis.say("We are now approaching " + nm
+                        + " which is our final stop. Thank you for travelling with us.");
+            } else {
+                pis.say("We are now approaching " + nm + ".");
+            }
+        }
+
+        // 3. arrival call, once per station
+        if (atStationWpt != null && !sameName(atStationWpt.name, pisArrivedStop)) {
+            pisArrivedStop = atStationWpt.name;
+            if (!isDestinationStation(atStationWpt)) {
+                String nm = speechName(atStationWpt.name);
+                RailData.Wpt onward = (next != null && metresAhead > 60f)
+                        ? next : nextStationWptBeyond(60f);
+                StringBuilder sb = new StringBuilder("This is ").append(nm)
+                        .append(". This is the service to ").append(dest).append(".");
+                if (onward != null && !sameSpot(onward, atStationWpt)) {
+                    sb.append(" The next station is ").append(speechName(onward.name))
+                            .append(".");
+                }
+                pis.say(sb.toString());
+            }
+        }
+
+        // once the hold has gone, the next visit to that station may be announced again
+        if (holdStation == null && atStation == null) pisApproachedStop = null;
+    }
+
+    /** True when this station is the route's destination. */
+    private boolean isDestinationStation(RailData.Wpt w) {
+        RailData.Wpt d = RouteHolder.destination;
+        if (w == null || d == null) return false;
+        return sameName(w.name, d.name) || sameSpot(w, d);
+    }
+
+    private static boolean sameName(String a, String b) {
+        return a != null && b != null && a.equalsIgnoreCase(b);
+    }
+
+    /** A station name as it should be spoken: no CRS code, no channel suffixes. */
+    private static String speechName(String name) {
+        if (name == null) return "";
+        String s = name.replaceAll("\\s*\\[[^\\]]*\\]", "");
+        s = s.replaceAll("\\s*\\((?:[A-Z]{2,4}\\d?)\\)\\s*$", "");
+        s = s.replaceAll("\\s+", " ").trim();
+        return s;
     }
 
     /** Metres along the current route, or NaN when there is no route. */
@@ -3559,6 +3656,8 @@ public class MainActivity extends Activity implements LocationListener {
     private float holdAlongM;
     private boolean holdStopped;
     private String lastPickName;
+    /** The "next station is ..." name announced at the last stop. */
+    private String pisNextName;
     /** True while the map is temporarily north-up because a searched location was picked. */
     private boolean temporaryNorthUp;
     /** Station currently being counted down to; held until we are past it. */
@@ -4164,6 +4263,7 @@ public class MainActivity extends Activity implements LocationListener {
                 info.add("Next: " + next.name + "   " + dist(metresAhead));
             }
         }
+        updatePis(next, metresAhead, atStation);
         // a station we are about to pass without stopping still gets called out
         String notStopping = notStoppingApproach();
         if (notStopping != null) info.add(notStopping);
@@ -4192,6 +4292,8 @@ public class MainActivity extends Activity implements LocationListener {
                 ? "North up" : "Heading up");
         if (mapMode) menu.add(0, 12, 3, mapView != null && mapView.isSatellite()
                 ? "Satellite off" : "Satellite imagery");
+        menu.add(0, 20, 4, pisEnabled ? "PIS: on" : "PIS: off")
+                .setCheckable(true).setChecked(pisEnabled);
         menu.add(0, 11, 3, prefs.getBoolean("decimalMiles", false)
                 ? "Mileage as chainage" : "Mileage as decimal");
         if (RouteHolder.route != null) menu.add(0, 7, 2, "Add via...");
@@ -4212,6 +4314,19 @@ public class MainActivity extends Activity implements LocationListener {
             prefs.edit().putBoolean("mapMode", mapMode).apply();
             invalidateOptionsMenu();
             applyOptions();
+            return true;
+        }
+        if (item.getItemId() == 20) {
+            pisEnabled = !pisEnabled;
+            prefs.edit().putBoolean("pis", pisEnabled).apply();
+            if (pisEnabled) {
+                if (pis == null) pis = new PisTts();
+                pis.init(this);
+            } else if (pis != null) {
+                pis.stop();
+            }
+            invalidateOptionsMenu();
+            updateHeader();
             return true;
         }
         if (item.getItemId() == 11) {
