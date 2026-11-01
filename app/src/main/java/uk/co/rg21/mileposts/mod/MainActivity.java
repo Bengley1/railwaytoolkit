@@ -38,6 +38,8 @@ public class MainActivity extends Activity implements LocationListener {
     private static final float SIM_MAX_MPS = 89.4f;          // 200 mph ceiling
     /** A station within this distance is called out as an approach rather than "Next". */
     private static final float STATION_APPROACH_M = 1609.344f;
+    /** How far ahead a stop must be to count as the next one, past the platform we are on. */
+    private static final float FIRST_AHEAD_M = 60f;
     /** At or below this speed (m/s) the train counts as stopped, ~2 mph. */
     private static final float STOPPED_MPS = 1.0f;
     /** Heading rate limiting only applies above this speed (5 mph). */
@@ -3480,28 +3482,18 @@ public class MainActivity extends Activity implements LocationListener {
      * nothing further on the route, or no route and no station ahead.
      */
     private String nextStationAfterCurrent() {
-        if (atStationWpt == null) return null;
+        if (pos == null || data == null) return null;
         if (RouteHolder.route != null) {
             float along = metresAlongRoute();
             if (Float.isNaN(along)) return null;
-            // the stop after the one we are standing at
-            boolean seen = false;
-            for (RouteStop s : routeStops()) {
-                if (!seen) {
-                    if (isAtStation(s.wpt)) seen = true;
-                    continue;
-                }
-                if (isSkippedStop(s.wpt)) continue;
-                float ahead = Math.max(0f, s.alongM - along);
-                return "Next: " + s.wpt.name + "   " + dist(ahead);
-            }
-            // The origin is often not in the stop list at all - the route is built from
-            // "my position" and the first entry is the station after it. Nothing found
-            // means take the first stop that is still ahead.
+            // Simply the first stop far enough ahead to be the next one. Asking "which stop
+            // am I standing at" needed the origin to appear in the stop list, and it does
+            // not: a route is built from where the train is, so the first entry is already
+            // the station after the origin.
             for (RouteStop s : routeStops()) {
                 if (isSkippedStop(s.wpt)) continue;
                 float ahead = s.alongM - along;
-                if (ahead < 40f) continue;
+                if (ahead < FIRST_AHEAD_M) continue;   // behind us, or the platform we are on
                 return "Next: " + s.wpt.name + "   " + dist(ahead);
             }
             return null;
@@ -3512,7 +3504,6 @@ public class MainActivity extends Activity implements LocationListener {
         if (ahead > 30f * 1609.344f) return null;      // too far to be useful
         return "Next: " + nx.name + "   " + dist(ahead);
     }
-
     /** Metres along the current route, or NaN when there is no route. */
     private float metresAlongRoute() {
         if (RouteHolder.route == null) return Float.NaN;
