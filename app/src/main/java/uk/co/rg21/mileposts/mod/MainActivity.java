@@ -2157,6 +2157,12 @@ public class MainActivity extends Activity implements LocationListener {
         }
     }
 
+    /**
+     * GPS only. Network location is cheap and often available indoors, but it is good to
+     * a few hundred metres at best and jumps between cells, which puts the train on the
+     * wrong line or the wrong side of a junction. For a map measured in chains, a fix
+     * that is sometimes 500 m out is worse than no fix at all.
+     */
     private void startLocation() {
         if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED
                 && checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
@@ -2168,7 +2174,6 @@ public class MainActivity extends Activity implements LocationListener {
         lm = (LocationManager) getSystemService(LOCATION_SERVICE);
         try {
             lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 1f, this);
-            lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 1000L, 1f, this);
         } catch (Exception ignored) {
         }
     }
@@ -2191,8 +2196,8 @@ public class MainActivity extends Activity implements LocationListener {
             RouteHolder.lastLon = loc.getLongitude();
             return;
         }
-        // a network fix carries no speed; keeping the last GPS speed stops it from
-        // reading as "stopped", which would both zero the readout and claim we are
+        // not every fix from the chip carries a speed; keeping the last one stops the
+        // readout reading as "stopped", which would both zero it and claim we are
         // standing at whatever station happens to be alongside
         if (loc.hasSpeed()) {
             speedMps = loc.getSpeed();
@@ -2207,9 +2212,8 @@ public class MainActivity extends Activity implements LocationListener {
         }
         double[] xy = Projection.toGrid(data.projection, loc.getLongitude(), loc.getLatitude());
         if (xy == null) { updateHeader(); return; }
-        // Network fixes carry no speed, and indoors they are often all we get. Infer a
-        // speed from the ground covered since the previous fix so "stopped" is still
-        // answerable; a coarser fix just makes the estimate coarser.
+        // A fix with no speed still says where we are, so infer one from the ground
+        // covered since the previous fix and "stopped" stays answerable.
         long nowMs = android.os.SystemClock.elapsedRealtime();
         if (!Float.isNaN(prevFixX) && prevFixMs > 0L && nowMs > prevFixMs) {
             float moved = (float) Math.hypot(xy[0] - prevFixX, xy[1] - prevFixY);
@@ -3820,8 +3824,7 @@ public class MainActivity extends Activity implements LocationListener {
 
     /**
      * Best estimate of ground speed: the platform's value when a fix reported one,
-     * otherwise what the movement between fixes implies. Network fixes indoors have
-     * no speed at all, so the fallback is what keeps "stopped" meaningful there.
+     * otherwise what the movement between fixes implies.
      */
     private float effectiveSpeedMps() {
         return haveSpeedFix ? speedMps : impliedMps;
