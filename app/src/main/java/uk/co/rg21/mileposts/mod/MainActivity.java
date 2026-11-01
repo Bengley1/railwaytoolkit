@@ -3554,13 +3554,19 @@ public class MainActivity extends Activity implements LocationListener {
         }
         String dest = speechName(RouteHolder.destination.name);
 
-        // 1. aboard, once per route, while standing at the first station
+        // 1. aboard, once per route, at the start of it
         String routeKey = dest + "|" + Math.round(r.total);
         if (!routeKey.equals(pisWelcomeRoute)) {
             // a different route: forget what was called on the last one
             pisApproachedStop = null;
             pisArrivedStop = null;
-            if (atStation != null) {
+            // Still aboard at the start: standing at the platform, or not long gone from
+            // it. Waiting only for "at a station" lost the welcome when PIS was switched on
+            // and the train set off before the speech engine had finished starting.
+            float alongStart = metresAlongRoute();
+            boolean atOrigin = atStation != null
+                    || (!Float.isNaN(alongStart) && alongStart < 3f * 1609.344f);
+            if (atOrigin) {
                 pisWelcomeRoute = routeKey;
                 pis.say("Welcome aboard this service to " + dest + ".");
             }
