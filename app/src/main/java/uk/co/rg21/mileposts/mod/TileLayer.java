@@ -126,27 +126,7 @@ public final class TileLayer {
         }
         z = Math.max(3, Math.min(19, z));
 
-        // Do not jump level before the new level has arrived: every switch needs a whole
-        // new set of tiles, and while they load there is nothing to draw, so the map goes
-        // blank. Hold the previous level (correctly placed, just softer) until the new one
-        // has at least a tile to show.
         int drawZ = z;
-        if (lastZ >= 0 && z != lastZ) {
-            double[] mid = toLatLon(projection, centreX, fetchY);
-            if (mid != null) {
-                int mt = 1 << z;
-                int ctx = lon2tile(mid[1], z), cty = lat2tile(mid[0], z);
-                boolean ready = false;
-                for (int dx = -1; dx <= 1 && !ready; dx++) {
-                    for (int dy = -1; dy <= 1 && !ready; dy++) {
-                        int kx = ((ctx + dx) % mt + mt) % mt;
-                        int ky = Math.max(0, Math.min(mt - 1, cty + dy));
-                        if (cache.get(key(z, kx, ky)) != null) ready = true;
-                    }
-                }
-                if (!ready) drawZ = lastZ;
-            }
-        }
 
         int x0 = lon2tile(Math.min(nw[1], se[1]), drawZ) - 1;
         int x1 = lon2tile(Math.max(nw[1], se[1]), drawZ) + 1;
@@ -157,10 +137,6 @@ public final class TileLayer {
         y0 = Math.max(0, y0);
         x1 = Math.min(maxTile, x1);
         y1 = Math.min(maxTile, y1);
-        x0 = Math.max(0, x0 - 1);
-        y0 = Math.max(0, y0 - 1);
-        x1 = Math.min(maxTile, x1 + 1);
-        y1 = Math.min(maxTile, y1 + 1);
 
         // Warm a coarse level under the view first: it is a few dozen tiles, it caches
         // well, and it is what the per-tile fallback draws when a fine tile is missing.
@@ -170,8 +146,8 @@ public final class TileLayer {
         int cy0 = lat2tile(Math.max(nw[0], se[0]), cz);
         int cy1 = lat2tile(Math.min(nw[0], se[0]), cz);
         int coarse = 0;
-        for (int tx = cx0; tx <= cx1 && coarse < 48; tx++) {
-            for (int ty = cy0; ty <= cy1 && coarse < 48; ty++) {
+        for (int tx = cx0; tx <= cx1 && coarse < 6; tx++) {
+            for (int ty = cy0; ty <= cy1 && coarse < 6; ty++) {
                 if (cache.get(key(cz, tx, ty)) == null && !pending.contains(key(cz, tx, ty))) {
                     request(cz, tx, ty);
                     coarse++;
@@ -185,10 +161,26 @@ public final class TileLayer {
         // coarse tiles while its own detail was fetched last.
         int midTx = (x0 + x1) / 2, midTy = (y0 + y1) / 2;
         int maxRing = Math.max(x1 - midTx, midTy - y0) + Math.max(midTx - x0, y1 - midTy);
+        // The fetch queue is deliberately small. It used to take two hundred a frame, which
+        // put several hundred fine tiles in flight at a close zoom: the connection could
+        // not drain them, so nothing arrived and the view sat on stretched coarse tiles.
+        int budget = 10;
+        synchronized (pending) {
+            if (pending.size() >= 110) budget = 0;
+        }
+        // Near tiles first, and only when the queue is draining do the far ones get asked
+        // for: at a close zoom the tilt can see several hundred tiles ahead, and asking for
+        // all of them at once is what starved the ones under the train.
+        int pendingNow;
+        synchronized (pending) {
+            pendingNow = pending.size();
+        }
+        int nearRings = 6;                      // about 1,500 px at 256 px a tile
         int queued = 0;
-        for (int r = 0; r <= maxRing && queued < 90; r++) {
-            for (int dx = -r; dx <= r && queued < 90; dx++) {
-                for (int dy = -r; dy <= r && queued < 90; dy++) {
+        for (int r = 0; r <= maxRing && queued < budget; r++) {
+            if (r > nearRings && pendingNow >= 20) break;
+            for (int dx = -r; dx <= r && queued < budget; dx++) {
+                for (int dy = -r; dy <= r && queued < budget; dy++) {
                     if (Math.max(Math.abs(dx), Math.abs(dy)) != r) continue;
                     int tx = midTx + dx, ty = midTy + dy;
                     if (tx < x0 || tx > x1 || ty < y0 || ty > y1) continue;
@@ -242,11 +234,6 @@ public final class TileLayer {
                 }
 
                 Bitmap bmp = cache.get(key(drawZ, tx, ty));
-                if (bmp == null && requested < 220) {
-                    // ask for the level we want even while showing the one we have
-                    request(z, tileAt(tx, drawZ, z), tileAt(ty, drawZ, z));
-                    requested++;
-                }
                 // A missing tile falls back to its nearest cached ancestor, stretched to
                 // fit the same square. That way there is never a hole in the imagery: the
                 // coarse levels are few, cheap and stay in cache, so something is always
