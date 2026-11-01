@@ -138,19 +138,29 @@ public final class TileLayer {
         x1 = Math.min(maxTile, x1);
         y1 = Math.min(maxTile, y1);
 
-        // Warm a coarse level under the view first: it is a few dozen tiles, it caches
-        // well, and it is what the per-tile fallback draws when a fine tile is missing.
-        int cz = Math.max(3, drawZ - 3);
-        int cx0 = lon2tile(Math.min(nw[1], se[1]), cz);
-        int cx1 = lon2tile(Math.max(nw[1], se[1]), cz);
-        int cy0 = lat2tile(Math.max(nw[0], se[0]), cz);
-        int cy1 = lat2tile(Math.min(nw[0], se[0]), cz);
-        int coarse = 0;
-        for (int tx = cx0; tx <= cx1 && coarse < 6; tx++) {
-            for (int ty = cy0; ty <= cy1 && coarse < 6; ty++) {
-                if (cache.get(key(cz, tx, ty)) == null && !pending.contains(key(cz, tx, ty))) {
-                    request(cz, tx, ty);
-                    coarse++;
+        // A coarse layer over the ground ahead. The tilted view reaches miles up the line,
+        // and a fine tile out there has nothing to fall back on unless a coarse level
+        // exists underneath it - which is the black at the top of the screen. Four and
+        // five levels down covers two and a half miles in a few dozen tiles, and it caches
+        // well.
+        float aheadM = 2.5f * 1609.34f;
+        for (int k = 4; k <= 5; k++) {
+            int az = Math.max(3, z - k);
+            double[] an = toLatLon(projection, centreX - aheadM, fetchY + aheadM);
+            double[] as = toLatLon(projection, centreX + aheadM, fetchY - aheadM);
+            if (an == null || as == null) continue;
+            int ax0 = lon2tile(Math.min(an[1], as[1]), az) - 1;
+            int ax1 = lon2tile(Math.max(an[1], as[1]), az) + 1;
+            int ay0 = lat2tile(Math.max(an[0], as[0]), az) - 1;
+            int ay1 = lat2tile(Math.min(an[0], as[0]), az) + 1;
+            int n = 0;
+            for (int tx = ax0; tx <= ax1 && n < 36; tx++) {
+                for (int ty = ay0; ty <= ay1 && n < 36; ty++) {
+                    if (cache.get(key(az, tx, ty)) == null
+                            && !pending.contains(key(az, tx, ty))) {
+                        request(az, tx, ty);
+                        n++;
+                    }
                 }
             }
         }
