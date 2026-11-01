@@ -3616,10 +3616,14 @@ public class MainActivity extends Activity implements LocationListener {
      */
     private String welcomeText(String dest) {
         java.util.ArrayList<String> calls = new java.util.ArrayList<>();
+        float along = metresAlongRoute();
         for (RouteStop s : routeStops()) {
             if (s.wpt == null || isSkippedStop(s.wpt)) continue;
-            // the platform the train is standing in is not a station it calls at
+            // The station the train is standing in is not a call, and matching it by name
+            // missed the case where we had already set off or the position was not
+            // resolved to it: anything at or behind the start of the route is the origin.
             if (atStationWpt != null && sameSpot(s.wpt, atStationWpt)) continue;
+            if (!Float.isNaN(along) && s.alongM <= along + 150f) continue;
             String n = speechName(s.wpt.name);
             if (n.isEmpty() || calls.contains(n)) continue;
             calls.add(n);
@@ -3657,11 +3661,12 @@ public class MainActivity extends Activity implements LocationListener {
         return a != null && b != null && a.equalsIgnoreCase(b);
     }
 
-    /** A station name as it should be spoken: no CRS code, no channel suffixes. */
+    /** A station name as it should be spoken: no CRS code, and no bracketed gloss. */
     private static String speechName(String name) {
         if (name == null) return "";
         String s = name.replaceAll("\\s*\\[[^\\]]*\\]", "");
-        s = s.replaceAll("\\s*\\((?:[A-Z]{2,4}\\d?)\\)\\s*$", "");
+        // "Preston (Lancs)" is announced as "Preston", not "Preston bracket Lancs"
+        s = s.replaceAll("\\s*\\([^)]*\\)", "");
         s = s.replaceAll("\\s+", " ").trim();
         return s;
     }
