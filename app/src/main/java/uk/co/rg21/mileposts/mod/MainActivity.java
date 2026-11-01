@@ -4137,6 +4137,16 @@ public class MainActivity extends Activity implements LocationListener {
         if (atStation != null) {
             info.add("At " + atStation);
             if (holdStation != null && sameSpot(atStationWpt, holdStation)) holdStopped = true;
+            // Standing here is exactly when the following station is worth showing.
+            String onward;
+            if (next != null && metresAhead > 60f) {
+                onward = "Next: " + next.name + "   " + dist(metresAhead);
+            } else {
+                // The route cannot always answer this - at an origin its stop list begins
+                // with the station after the train - so ask the line instead.
+                onward = nextStationBeyond(60f);
+            }
+            if (onward != null) info.add(onward);
         } else if (holdStation != null) {
             boolean stillApproaching = next != null && sameSpot(next, holdStation)
                     && metresAhead > 0f;
