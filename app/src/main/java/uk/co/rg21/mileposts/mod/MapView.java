@@ -1104,8 +1104,11 @@ public class MapView extends View {
                     radius, radius, pReadoutBg);
             canvas.drawText(readout, rx, ry, pReadout);
         }
-        // attribution is fixed to the screen, never rotated with the map
+        // attribution is fixed to the screen, never rotated with the map, and sits on the
+        // same line as the offset readout in the opposite corner
+        float attrDensity = getResources().getDisplayMetrics().density;
         canvas.drawText(satellite ? TileLayer.ATTRIBUTION
-                    : "\u00a9 OpenStreetMap contributors", 16f, h - 18f, pAttr);
+                    : "\u00a9 OpenStreetMap contributors", 16f,
+                h - 5f * attrDensity, pAttr);
     }
 }
