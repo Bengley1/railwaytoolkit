@@ -3477,6 +3477,29 @@ public class MainActivity extends Activity implements LocationListener {
         }
     }
 
+    /**
+     * "Next: ..." for the nearest station further along the line we are on, skipping
+     * anything within {@code minAheadM} so the platform we are standing at is not named.
+     */
+    private String nextStationBeyond(float minAheadM) {
+        if (data == null || pos == null || !pos.valid || pos.line == null) return null;
+        java.util.ArrayList<RailData.Wpt> list = data.byLine.get(pos.line);
+        if (list == null) return null;
+        RailData.Wpt best = null;
+        float bestM = Float.MAX_VALUE;
+        for (RailData.Wpt w : list) {
+            if (!"G01".equals(w.group)) continue;
+            float m = (w.dist - pos.dist) * 1609.344f * (lastIncreasing ? 1f : -1f);
+            if (m < minAheadM) continue;
+            if (m < bestM) {
+                bestM = m;
+                best = w;
+            }
+        }
+        if (best == null || bestM > 40f * 1609.344f) return null;
+        return "Next: " + best.name + "   " + dist(bestM);
+    }
+
     /** Metres along the current route, or NaN when there is no route. */
     private float metresAlongRoute() {
         if (RouteHolder.route == null) return Float.NaN;
