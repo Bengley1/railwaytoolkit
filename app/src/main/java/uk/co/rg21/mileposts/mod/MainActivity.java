@@ -3566,7 +3566,7 @@ public class MainActivity extends Activity implements LocationListener {
             float alongStart = metresAlongRoute();
             boolean atOrigin = atStation != null
                     || (!Float.isNaN(alongStart) && alongStart < 3f * 1609.344f);
-            if (atOrigin && pis.say("Welcome aboard this service to " + dest + ".")) {
+            if (atOrigin && pis.say(welcomeText(dest))) {
                 // marked only once the engine has accepted it; a refusal is retried on the
                 // next update rather than being lost
                 pisWelcomeRoute = routeKey;
@@ -3608,6 +3608,42 @@ public class MainActivity extends Activity implements LocationListener {
                 pisArrivedStop = atStationWpt.name;   // nothing is said at the terminus
             }
         }
+    }
+
+    /**
+     * The departure announcement: where the train is going, every station it will call at
+     * in order as the stopping pattern has it, and the first of them.
+     */
+    private String welcomeText(String dest) {
+        java.util.ArrayList<String> calls = new java.util.ArrayList<>();
+        for (RouteStop s : routeStops()) {
+            if (s.wpt == null || isSkippedStop(s.wpt)) continue;
+            // the platform the train is standing in is not a station it calls at
+            if (atStationWpt != null && sameSpot(s.wpt, atStationWpt)) continue;
+            String n = speechName(s.wpt.name);
+            if (n.isEmpty() || calls.contains(n)) continue;
+            calls.add(n);
+        }
+        StringBuilder sb = new StringBuilder("Welcome aboard this service to ")
+                .append(dest).append(".");
+        if (!calls.isEmpty()) {
+            sb.append(" We will be calling at ").append(spokenList(calls)).append(".");
+            sb.append(" The next station is ").append(calls.get(0)).append(".");
+        }
+        return sb.toString();
+    }
+
+    /** A list read aloud: "A, B, C and D". */
+    private static String spokenList(java.util.List<String> items) {
+        int n = items.size();
+        if (n == 1) return items.get(0);
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < n; i++) {
+            if (i == n - 1) sb.append(" and ");
+            else if (i > 0) sb.append(", ");
+            sb.append(items.get(i));
+        }
+        return sb.toString();
     }
 
     /** True when this station is the route's destination. */
