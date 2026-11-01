@@ -3835,7 +3835,7 @@ public class MainActivity extends Activity implements LocationListener {
         float density = getResources().getDisplayMetrics().density;
         while (infoViews.size() < lines.size()) {
             android.widget.TextView tv = new android.widget.TextView(this);
-            tv.setTextSize(18f);
+            tv.setTextSize(20f);
             tv.setTextColor(0xFFFFFFFF);
             tv.setTypeface(android.graphics.Typeface.create("sans-serif-medium",
                     android.graphics.Typeface.NORMAL));
