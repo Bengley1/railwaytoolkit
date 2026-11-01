@@ -541,12 +541,10 @@ public class MainActivity extends Activity implements LocationListener {
         offsetFoot = new android.widget.TextView(this);
         offsetFoot.setTextSize(12f);
         offsetFoot.setTextColor(0xFFFFFFFF);
-        offsetFoot.setGravity(Gravity.END);
+        offsetFoot.setGravity(Gravity.CENTER);
         offsetFoot.setVisibility(View.GONE);
         FrameLayout.LayoutParams footLp = new FrameLayout.LayoutParams(-2, -2,
-                Gravity.BOTTOM | Gravity.END);
-        // hard into the corner, clear only of the rounded screen edge
-        footLp.rightMargin = (int) (4 * getResources().getDisplayMetrics().density);
+                Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         footLp.bottomMargin = (int) (2 * getResources().getDisplayMetrics().density);
         root.addView(offsetFoot, footLp);
 

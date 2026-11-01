@@ -86,7 +86,7 @@ public class MapView extends View {
     private RailFeatures features;
     private final Paint pCross = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint pJunc = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint pAttr = new Paint(Paint.ANTI_ALIAS_FLAG);
+
     private boolean draggingRoute;
     private float dragStartX, dragStartY, dragX, dragY;
 
@@ -175,8 +175,6 @@ public class MapView extends View {
         pJunc.setColor(0xFF9CCC65);
         pJunc.setStyle(Paint.Style.STROKE);
         pJunc.setStrokeWidth(2.5f);
-        pAttr.setColor(0xFF8A8F94);
-        pAttr.setTextSize(22f);
 
         gesture = new GestureDetector(c, new GestureDetector.SimpleOnGestureListener() {
             @Override
@@ -1104,11 +1102,5 @@ public class MapView extends View {
                     radius, radius, pReadoutBg);
             canvas.drawText(readout, rx, ry, pReadout);
         }
-        // attribution is fixed to the screen, never rotated with the map, and sits on the
-        // same line as the offset readout in the opposite corner
-        float attrDensity = getResources().getDisplayMetrics().density;
-        canvas.drawText(satellite ? TileLayer.ATTRIBUTION
-                    : "\u00a9 OpenStreetMap contributors", 16f,
-                h - 5f * attrDensity, pAttr);
     }
 }
