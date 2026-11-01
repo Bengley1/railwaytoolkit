@@ -706,19 +706,88 @@ public class MainActivity extends Activity implements LocationListener {
         }).start();
     }
 
-    /** Ask for the train's length in metres. Deliberately starts blank. */
+    /** Train length, in metres, starting from whatever is already set. */
     private void showTrainLengthDialog() {
+        float density = getResources().getDisplayMetrics().density;
+        int pad = (int) (density * 18f);
+
+        android.widget.LinearLayout col = new android.widget.LinearLayout(this);
+        col.setOrientation(android.widget.LinearLayout.VERTICAL);
+        col.setPadding(pad, (int) (density * 8f), pad, 0);
+
+        android.widget.TextView label = new TextView(this);
+        label.setText("Length in metres");
+        label.setTextSize(13f);
+        label.setTextColor(0xFFB9BEC3);
+        col.addView(label);
+
         final android.widget.EditText box = new android.widget.EditText(this);
-        box.setHint("metres");
         box.setInputType(android.text.InputType.TYPE_CLASS_NUMBER
                 | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);
-        float density = getResources().getDisplayMetrics().density;
-        int pad = (int) (density * 12f);
-        box.setPadding(pad, pad / 2, pad, pad / 2);
+        box.setTextSize(30f);
+        box.setTextColor(0xFFFFFFFF);
+        box.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        box.setGravity(Gravity.CENTER);
+        box.setSingleLine(true);
+        // show what is set now, and select it so typing simply replaces it
+        if (trainLengthM > 0f) {
+            box.setText(String.valueOf(Math.round(trainLengthM)));
+            box.setSelection(box.getText().length());
+        } else {
+            box.setHint("e.g. 116");
+            box.setHintTextColor(0xFF7A8085);
+        }
+        android.graphics.drawable.GradientDrawable field =
+                new android.graphics.drawable.GradientDrawable();
+        field.setColor(0xFF16181B);
+        field.setCornerRadius(12 * density);
+        field.setStroke((int) Math.max(1, density), 0xFF3A3F44);
+        box.setBackground(field);
+        int inPad = (int) (density * 10f);
+        box.setPadding(inPad, inPad, inPad, inPad);
+        android.widget.LinearLayout.LayoutParams fieldLp =
+                new android.widget.LinearLayout.LayoutParams(-1, -2);
+        fieldLp.topMargin = (int) (density * 6f);
+        col.addView(box, fieldLp);
+
+        final android.widget.TextView caption = new TextView(this);
+        caption.setTextSize(13f);
+        caption.setTextColor(0xFFB9BEC3);
+        caption.setPadding(0, (int) (density * 10f), 0, 0);
+        android.widget.LinearLayout.LayoutParams capLp =
+                new android.widget.LinearLayout.LayoutParams(-1, -2);
+        capLp.bottomMargin = (int) (density * 6f);
+        col.addView(caption, capLp);
+
+        // say what the countdown will actually run from, margin included
+        final Runnable refreshCaption = new Runnable() {
+            @Override
+            public void run() {
+                float v;
+                try {
+                    v = Float.parseFloat(box.getText().toString().trim());
+                } catch (Exception e) {
+                    caption.setText("Rear-clear countdown needs a length");
+                    return;
+                }
+                if (v <= 0f) {
+                    caption.setText("Rear-clear countdown needs a length");
+                    return;
+                }
+                caption.setText("Rear-clear countdown from "
+                        + Math.round(v + MARK_MARGIN_M) + " m");
+            }
+        };
+        box.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void afterTextChanged(android.text.Editable e) { refreshCaption.run(); }
+        });
+        refreshCaption.run();
+
         new android.app.AlertDialog.Builder(this)
                 .setTitle("Train Length")
-                .setMessage("Length of the train in metres, used for the rear-clear countdown.")
-                .setView(box)
+                .setView(col)
                 .setPositiveButton("Save", (d, w) -> {
                     float v;
                     try {
