@@ -87,6 +87,9 @@ public class MainActivity extends Activity implements LocationListener {
     private boolean pisPendingWelcome;
     /** The last station the train stood at, to hold calls until we are clear of it. */
     private RailData.Wpt pisLastStation;
+    /** Station we have stopped at and are waiting to announce, and since when. */
+    private RailData.Wpt pisArrivalPending;
+    private long pisArrivalPendingMs;
     /** What the pattern and destination looked like last time, to spot changes. */
     private String pisSnapDest;
     private String pisSnapRoute;
@@ -3627,19 +3630,36 @@ public class MainActivity extends Activity implements LocationListener {
             boolean atRouteStart = !Float.isNaN(alongNow) && alongNow < 150f;
             if (atRouteStart) {
                 pisArrivedStop = atStationWpt.name;       // the welcome covers this one
-            } else if (!isDestinationStation(atStationWpt)) {
-                String nm = speechName(atStationWpt.name);
-                RailData.Wpt onward = (next != null && metresAhead > 60f)
-                        ? next : nextStationWptBeyond(60f);
-                StringBuilder sb = new StringBuilder("This is ").append(nm)
-                        .append(". This is the service to ").append(dest).append(".");
-                if (onward != null && !sameSpot(onward, atStationWpt)) {
-                    sb.append(" The next station is ").append(speechName(onward.name))
-                            .append(".");
-                }
-                if (pis.say(sb.toString())) pisArrivedStop = atStationWpt.name;
+                pisArrivalPending = null;
             } else {
-                pisArrivedStop = atStationWpt.name;   // nothing is said at the terminus
+                // A couple of seconds after stopping, so the call lands once the train is
+                // actually at a stand rather than as it rolls in.
+                long now = android.os.SystemClock.elapsedRealtime();
+                if (pisArrivalPending == null || !sameSpot(pisArrivalPending, atStationWpt)) {
+                    pisArrivalPending = atStationWpt;
+                    pisArrivalPendingMs = now;
+                } else if (now - pisArrivalPendingMs >= 2000L) {
+                    String nm = speechName(atStationWpt.name);
+                    String text;
+                    if (isDestinationStation(atStationWpt)) {
+                        text = "This is " + nm
+                                + ", our final stop. Thank you for travelling with us.";
+                    } else {
+                        RailData.Wpt onward = (next != null && metresAhead > 60f)
+                                ? next : nextStationWptBeyond(60f);
+                        StringBuilder sb = new StringBuilder("This is ").append(nm)
+                                .append(". This is the service to ").append(dest).append(".");
+                        if (onward != null && !sameSpot(onward, atStationWpt)) {
+                            sb.append(" The next station is ")
+                                    .append(speechName(onward.name)).append(".");
+                        }
+                        text = sb.toString();
+                    }
+                    if (pis.say(text)) {
+                        pisArrivedStop = atStationWpt.name;
+                        pisArrivalPending = null;
+                    }
+                }
             }
         }
     }
