@@ -87,7 +87,16 @@ public final class TileLayer {
 
         double lat = (nw[0] + se[0]) / 2;
         double groundRes = 156543.03392 * Math.cos(Math.toRadians(lat));
-        int z = (int) Math.round(Math.log(groundRes / mpp) / Math.log(2));
+        // Zoom with hysteresis. The latitude of the centre moves as the train moves, so
+        // the ideal zoom drifts; snapping to the nearest level each frame made every tile
+        // switch level and back, which read as the whole background flickering.
+        float ideal = (float) (Math.log(groundRes / mpp) / Math.log(2));
+        int z;
+        if (lastZ < 0 || Math.abs(ideal - lastZ) > 0.66f) {
+            z = (int) Math.round(ideal);
+        } else {
+            z = lastZ;
+        }
         z = Math.max(3, Math.min(19, z));
 
         int x0 = lon2tile(Math.min(nw[1], se[1]), z);

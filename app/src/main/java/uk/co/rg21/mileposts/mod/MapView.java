@@ -35,11 +35,14 @@ public class MapView extends View {
     private static final float HALO_STROKE_RATIO = 0.13f;
     private float anchorY = 0f;
     /** Sat-nav tilt: view the flat map from above and behind rather than straight down. */
-    private static final float TILT_DEG = 40f;
-    private static final float TILT_EYE_PX = 4200f;
+    private static final float TILT_DEG = 30f;
+    private static final float TILT_EYE_PX = 5000f;
     private final android.graphics.Matrix tiltMatrix = new android.graphics.Matrix();
     private final android.graphics.Matrix tiltInverse = new android.graphics.Matrix();
     private boolean tiltActive;
+    /** Pivot the tilt is applied about, and the pre-tilt distance still safe to draw. */
+    private float tiltPivotX, tiltPivotY;
+    private float tiltSafeV;
     private long lastInteraction = 0L;
     private long movingSince = 0L;
     private float speedMps = 0f;
@@ -532,11 +535,18 @@ public class MapView extends View {
         if (tiltActive) {
             float px = cx, py = cy + anchorY;
             float u = rx - px, v = ry - py;
+            // past the horizon the division flips sign and the label would be thrown to
+            // the far side of the screen; park it well off-screen instead
+            if (v < tiltSafeV) {
+                p[0] = -1e6f;
+                p[1] = -1e6f;
+                return;
+            }
             double th = Math.toRadians(TILT_DEG);
             float s = (float) Math.sin(th), c = (float) Math.cos(th);
             // same homography applyTilt installs on the canvas
             float den = TILT_EYE_PX - s * v;
-            if (Math.abs(den) < 1f) den = den < 0 ? -1f : 1f;
+            if (den < 1f) den = 1f;
             rx = px + TILT_EYE_PX * u / den;
             ry = py + c * TILT_EYE_PX * v / den;
         }
@@ -698,6 +708,13 @@ public class MapView extends View {
                 0f, pivotY * sin + d, pivotY * den - d * pivotY,
                 0f, sin, den
         });
+        tiltPivotX = pivotX;
+        tiltPivotY = pivotY;
+        // The homography divides by (d - s*v), so a point far enough ahead flips through
+        // the horizon and comes back inverted, drawn as an enormous shape. That is what
+        // flickered while moving: geometry sweeping across the singularity. Keep clear of
+        // it by a wide margin.
+        tiltSafeV = -0.75f * (TILT_EYE_PX / Math.max(0.01f, sin));
         tiltActive = true;
     }
 
@@ -791,6 +808,10 @@ public class MapView extends View {
             for (RailData.Pt pt : p.pts) {
                 float sx = halfW + (pt.x - centreX) / mpp;
                 float sy = halfH - (pt.y - centreY) / mpp;
+                if (tiltActive && (sy - tiltPivotY) < tiltSafeV) {
+                    started = false;   // break the line rather than wrap it
+                    continue;
+                }
                 if (!started) { path.moveTo(sx, sy); started = true; }
                 else path.lineTo(sx, sy);
             }
@@ -799,10 +820,15 @@ public class MapView extends View {
 
         if (routeX != null) {
             path.reset();
+            boolean routeStarted = false;
             for (int i = 0; i < routeX.length; i++) {
                 float sx = halfW + (routeX[i] - centreX) / mpp;
                 float sy = halfH - (routeY[i] - centreY) / mpp;
-                if (i == 0) path.moveTo(sx, sy);
+                if (tiltActive && (sy - tiltPivotY) < tiltSafeV) {
+                    routeStarted = false;
+                    continue;
+                }
+                if (!routeStarted) { path.moveTo(sx, sy); routeStarted = true; }
                 else path.lineTo(sx, sy);
             }
             canvas.drawPath(path, pRoute);
