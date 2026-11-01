@@ -20,8 +20,8 @@ public final class EngineSound {
     private static final float MIN_MPH = 0.5f;
     private static final float MAX_MPH = 140f;
     /** Motor tone at rest, and how far it climbs over the full speed range. */
-    private static final float BASE_HZ = 90f;
-    private static final float RISE_HZ = 1350f;
+    private static final float BASE_HZ = 58f;
+    private static final float RISE_HZ = 720f;
     /** Gear mesh sits a sixth above the motor, which is what gives it its character. */
     private static final float GEAR_RATIO = 2.63f;
     /** Air and rail noise only arrives above this speed. */
@@ -84,9 +84,9 @@ public final class EngineSound {
     public void setState(float mph, float lever) {
         float v = Math.max(0f, Math.min(MAX_MPH, mph));
         float f = v / MAX_MPH;
-        // a shade under linear: the whine climbs quickly away from a stand, which is what
-        // makes a train pulling out of a platform sound like it is working
-        targetHz = BASE_HZ + RISE_HZ * (float) Math.pow(f, 0.85);
+        // the pitch follows the square of speed, so it barely moves away from a stand and
+        // climbs hardest at the top end: a low note for most of the range
+        targetHz = BASE_HZ + RISE_HZ * f * f;
         float power = Math.max(0f, -lever);            // 0 off, 1 full power
         targetAmp = mph < MIN_MPH ? 0.02f : 0.08f + 0.40f * f + 0.18f * power;
         if (targetAmp > 0.72f) targetAmp = 0.72f;
@@ -157,7 +157,7 @@ public final class EngineSound {
                         + Math.sin(3 * w) * 0.09
                         + Math.sin(4 * w) * 0.045;
                 // gear note, very slightly sharp of a sixth so it beats against the motor
-                s += Math.sin(g) * 0.15;
+                s += Math.sin(g) * 0.12;
                 // slow amplitude wobble, so it breathes rather than sitting still
                 am += twoPi * 5.5 / SAMPLE_RATE;
                 if (am > twoPi) am -= twoPi;
