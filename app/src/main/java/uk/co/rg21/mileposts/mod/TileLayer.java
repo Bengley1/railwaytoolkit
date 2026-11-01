@@ -35,8 +35,13 @@ public final class TileLayer {
     // compressed into a thin band at the top but still needs real tiles. With the old
     // 1024-entry cache the visible set no longer fitted, so tiles were evicted and
     // re-requested every frame, which showed up as constant flicker.
-    /** Bitmap budget. Counting entries hid the real cost: 8,192 tiles is two gigabytes. */
-    private static final int CACHE_BYTES = 320 * 1024 * 1024;
+    /**
+     * The tile cache. This has to stay modest: tiles are decoded natively, and running the
+     * process out of memory does not raise an OutOfMemoryError that can be caught -
+     * allocator failure aborts the process outright. At 16 bits a tile is about 131 kB, so
+     * this is around 1,000 of them, which covers the view and its neighbourhood.
+     */
+    private static final int CACHE_BYTES = 96 * 1024 * 1024;
     /**
      * Imagery has no alpha worth keeping, and 16-bit halves the cost of every tile. At the
      * close zooms the tilted view wants several hundred at once, and 32-bit tiles did not
