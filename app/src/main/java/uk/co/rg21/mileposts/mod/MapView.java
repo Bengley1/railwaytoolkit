@@ -888,12 +888,14 @@ public class MapView extends View {
             }
             float tiltRadius = 0f;
             if (tiltActive) {
+                // a tile is judged by its centre, so this has to clear the screen corner by
+                // more than half a tile or the corners fall outside and stay black
                 tiltRadius = Math.max(Math.max(asy - tiltTopPre, tiltBottomPre - asy),
-                        0.5f * (float) Math.hypot(getWidth(), getHeight())) + 300f;
+                        0.5f * (float) Math.hypot(getWidth(), getHeight())) + 900f;
             }
             tiles.draw(canvas, data.projection, centreX, centreY, mpp,
                     getWidth(), getHeight(), headingUp ? anchorY : 0f,
-                    tiltActive ? 2.2f : 1f, tiltActive, asx, asy, tiltRadius);
+                    tiltActive ? 2.8f : 1f, tiltActive, asx, asy, tiltRadius);
         }
         // Both long lines are projected here rather than left to the canvas transform.
         // Under the perspective a stroke near the horizon is scaled without limit, which
