@@ -42,6 +42,10 @@ public final class TileLayer {
      * this is around 1,000 of them, which covers the view and its neighbourhood.
      */
     private static final int CACHE_BYTES = 96 * 1024 * 1024;
+    /** Within this distance of the train, full detail; beyond it, the coarse level. */
+    private static final float FINE_RADIUS_PX = 1500f;
+    /** Levels down for the far field, where the tilt compresses the ground to nothing. */
+    private static final int FAR_SHIFT = 3;
     /**
      * Imagery has no alpha worth keeping, and 16-bit halves the cost of every tile. At the
      * close zooms the tilted view wants several hundred at once, and 32-bit tiles did not
@@ -199,11 +203,13 @@ public final class TileLayer {
                     if (Math.max(Math.abs(dx), Math.abs(dy)) != r) continue;
                     int tx = midTx + dx, ty = midTy + dy;
                     if (tx < x0 || tx > x1 || ty < y0 || ty > y1) continue;
-                    if (cache.get(key(drawZ, tx, ty)) != null) continue;
-                    if (pending.contains(key(z, tileAt(tx, drawZ, z), tileAt(ty, drawZ, z)))) {
-                        continue;
-                    }
-                    request(z, tileAt(tx, drawZ, z), tileAt(ty, drawZ, z));
+                    int wShift = (r > 6) ? FAR_SHIFT : 0;
+                    if (drawZ - wShift < 3) wShift = 0;
+                    int lz = drawZ - wShift;
+                    int lx = tx >> wShift, ly = ty >> wShift;
+                    if (cache.get(key(lz, lx, ly)) != null) continue;
+                    if (pending.contains(key(lz, lx, ly))) continue;
+                    request(lz, lx, ly);
                     queued++;
                 }
             }
@@ -248,12 +254,30 @@ public final class TileLayer {
                     continue;
                 }
 
-                Bitmap bmp = cache.get(key(drawZ, tx, ty));
+                // Full detail only near the train. Further out the projection compresses
+                // the ground so hard that a coarse tile is indistinguishable, and asking
+                // for fine tiles across the whole far field was hundreds of them: the
+                // working set did not fit, so tiles were evicted and re-fetched every
+                // frame, which flickered the sharp ones in and out.
+                float tcx = (tiltOn ? (left + right) / 2f : 0f);
+                float tcy = (tiltOn ? (top + bottom) / 2f : 0f);
+                float distToTrain = tiltOn ? (float) Math.hypot(tcx - anchorSx, tcy - anchorSy) : 0f;
+                int wantShift = (tiltOn && distToTrain > FINE_RADIUS_PX) ? FAR_SHIFT : 0;
+                if (drawZ - wantShift < 3) wantShift = 0;
+                // one coarse tile covers a block of fine ones: draw it once, at the corner of
+                // that block, instead of once per fine position it covers
+                if (wantShift > 0) {
+                    int block = (1 << wantShift) - 1;
+                    if ((tx & block) != 0 || (ty & block) != 0) continue;
+                }
+                int levelZ = drawZ - wantShift;
+                int levelX = tx >> wantShift, levelY = ty >> wantShift;
+                Bitmap bmp = cache.get(key(levelZ, levelX, levelY));
                 // A missing tile falls back to its nearest cached ancestor, stretched to
                 // fit the same square. That way there is never a hole in the imagery: the
                 // coarse levels are few, cheap and stay in cache, so something is always
                 // there to draw.
-                int shift = 0;
+                int shift = wantShift;
                 Bitmap draw = bmp;
                 while (draw == null && shift < 6) {
                     shift++;
