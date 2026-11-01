@@ -196,6 +196,8 @@ public class MainActivity extends Activity implements LocationListener {
     private final android.os.Handler markHandler =
             new android.os.Handler(android.os.Looper.getMainLooper());
     private android.widget.TextView offsetText;
+    /** Plain offset readout, along the bottom edge under the TL button. */
+    private android.widget.TextView offsetFoot;
     /** Red satellite, shown above the TL button when no fix has arrived for a while. */
     private android.widget.ImageView gpsLostIcon;
     /** When the activity started, so the icon does not appear before a first fix can. */
@@ -521,11 +523,12 @@ public class MainActivity extends Activity implements LocationListener {
         powerBrake.setOnLever(v -> simLever = v);
         root.addView(powerBrake, pbLp);
 
-        // offset readout sits just above the TL button; while a countdown runs it shows
-        // that instead, which is why the button can stay small
+        // countdown readout, just above the TL button: it takes over this spot while a
+        // rear-clear countdown is running, which is why the button can stay small
         offsetText = new android.widget.TextView(this);
-        offsetText.setTextSize(12f);
-        offsetText.setTextColor(0xFFB9BEC3);
+        offsetText.setTextSize(22f);
+        offsetText.setTextColor(0xFFFFD24D);
+        offsetText.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         offsetText.setGravity(Gravity.END);
         offsetText.setVisibility(View.GONE);
         FrameLayout.LayoutParams offLp = new FrameLayout.LayoutParams(-2, -2,
@@ -533,6 +536,18 @@ public class MainActivity extends Activity implements LocationListener {
         offLp.rightMargin = sp * 3;
         offLp.bottomMargin = bottomInset + trainSize + sp;
         root.addView(offsetText, offLp);
+
+        // the plain offset readout lives along the bottom edge, under the TL button
+        offsetFoot = new android.widget.TextView(this);
+        offsetFoot.setTextSize(12f);
+        offsetFoot.setTextColor(0xFFFFFFFF);
+        offsetFoot.setGravity(Gravity.END);
+        offsetFoot.setVisibility(View.GONE);
+        FrameLayout.LayoutParams footLp = new FrameLayout.LayoutParams(-2, -2,
+                Gravity.BOTTOM | Gravity.END);
+        footLp.rightMargin = sp * 3;
+        footLp.bottomMargin = (int) (2 * getResources().getDisplayMetrics().density);
+        root.addView(offsetFoot, footLp);
 
         // no fix for a while: a red satellite above the button says so
         gpsLostIcon = new android.widget.ImageView(this);
@@ -752,7 +767,7 @@ public class MainActivity extends Activity implements LocationListener {
     private void updateTrainBtn() {
         if (trainBtn != null) trainBtn.setText("TL");
         if (offsetText == null) return;
-        if (markRunning) {
+        if (offsetRunning()) {
             // The countdown takes over the readout above the button, which is the only
             // place it fits legibly once the button itself is this small. The margin is
             // part of the figure being counted down, not something that runs past zero,
@@ -763,17 +778,27 @@ public class MainActivity extends Activity implements LocationListener {
             offsetText.setTextColor(0xFFFFD24D);
             offsetText.setText(String.format(java.util.Locale.UK, "%.0f m", remaining));
             offsetText.setVisibility(View.VISIBLE);
+            if (offsetFoot != null) offsetFoot.setVisibility(View.GONE);
         } else {
-            offsetText.setTextSize(12f);
-            offsetText.setTextColor(0xFFB9BEC3);
-            if (lastFix != null && pos != null) {
-                offsetText.setText("offset " + Math.round(pos.offset) + " m   "
-                        + Fmt.compass(pos.bearing));
-                offsetText.setVisibility(View.VISIBLE);
-            } else {
-                offsetText.setVisibility(View.GONE);
-            }
+            offsetText.setVisibility(View.GONE);
+            updateOffsetFoot();
         }
+    }
+
+    private boolean offsetRunning() {
+        return markRunning;
+    }
+
+    /** The plain offset readout, along the bottom edge under the TL button. */
+    private void updateOffsetFoot() {
+        if (offsetFoot == null) return;
+        if (markRunning || lastFix == null || pos == null) {
+            offsetFoot.setVisibility(View.GONE);
+            return;
+        }
+        offsetFoot.setText("offset " + Math.round(pos.offset) + " m   "
+                + Fmt.compass(pos.bearing));
+        offsetFoot.setVisibility(View.VISIBLE);
     }
 
     /** Two seconds of a loud tone: the rear-clear cue has to carry in a cab. */
@@ -4048,15 +4073,8 @@ public class MainActivity extends Activity implements LocationListener {
         // a station we are about to pass without stopping still gets called out
         String notStopping = notStoppingApproach();
         if (notStopping != null) info.add(notStopping);
-        if (offsetText != null && !markRunning) {
-            if (lastFix != null) {
-                offsetText.setText("offset " + Math.round(pos.offset) + " m   "
-                        + Fmt.compass(pos.bearing));
-                offsetText.setVisibility(View.VISIBLE);
-            } else {
-                offsetText.setVisibility(View.GONE);
-            }
-        }
+        // the offset readout has its own place along the bottom edge
+        updateOffsetFoot();
         // any other guidance lines - the crossing and junction approaches - follow
         for (String line : guidanceLines) {
             if (!line.contains("continue onto")) info.add(line);
