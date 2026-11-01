@@ -3688,6 +3688,13 @@ public class MainActivity extends Activity implements LocationListener {
                     sb.append(" This train will no longer call at ")
                             .append(spokenList(removed)).append(".");
                 }
+                // then the pattern as it now stands, rather than leaving the listener to
+                // assemble it from what changed
+                if (!ahead.isEmpty()) {
+                    sb.append(" This train will now call at ")
+                            .append(spokenList(new java.util.ArrayList<>(ahead.keySet())))
+                            .append(".");
+                }
                 text = sb.toString();
             }
         }
