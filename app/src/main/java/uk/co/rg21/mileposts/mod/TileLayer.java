@@ -41,11 +41,11 @@ public final class TileLayer {
      * allocator failure aborts the process outright. At 16 bits a tile is about 131 kB, so
      * this is around 1,000 of them, which covers the view and its neighbourhood.
      */
-    private static final int CACHE_BYTES = 96 * 1024 * 1024;
+    private static final int CACHE_BYTES = 176 * 1024 * 1024;
     /** Within this distance of the train, full detail; beyond it, the coarse level. */
     private static final float FINE_RADIUS_PX = 1500f;
     /** Levels down for the far field, where the tilt compresses the ground to nothing. */
-    private static final int FAR_SHIFT = 2;
+    private static final int FAR_SHIFT = 0;
     /**
      * Imagery has no alpha worth keeping, and 16-bit halves the cost of every tile. At the
      * close zooms the tilted view wants several hundred at once, and 32-bit tiles did not
