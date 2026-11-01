@@ -41,7 +41,7 @@ public final class TileLayer {
      * allocator failure aborts the process outright. At 16 bits a tile is about 131 kB, so
      * this is around 1,000 of them, which covers the view and its neighbourhood.
      */
-    private static final int CACHE_BYTES = 176 * 1024 * 1024;
+    private static final int CACHE_BYTES = 128 * 1024 * 1024;
     /** Within this distance of the train, full detail; beyond it, the coarse level. */
     private static final float FINE_RADIUS_PX = 1500f;
     /** Levels down for the far field, where the tilt compresses the ground to nothing. */
@@ -196,7 +196,9 @@ public final class TileLayer {
         }
         int nearRings = 6;                      // about 1,500 px at 256 px a tile
         int queued = 0;
-        for (int r = 0; r <= maxRing && queued < budget; r++) {
+        // never queue anything the view could not show anyway
+        int showRing = tiltOn ? (int) (tiltRadius / 256f) + 2 : maxRing;
+        for (int r = 0; r <= maxRing && r <= showRing && queued < budget; r++) {
             if (r > nearRings && pendingNow >= 20) break;
             for (int dx = -r; dx <= r && queued < budget; dx++) {
                 for (int dy = -r; dy <= r && queued < budget; dy++) {
@@ -248,8 +250,13 @@ public final class TileLayer {
                 // thousands of pixels past the top of the screen, and testing against the
                 // screen rectangle first is what cut the far field off and left the wedge.
                 if (tiltOn) {
-                    float tcx = (left + right) / 2f, tcy = (top + bottom) / 2f;
-                    if (Math.hypot(tcx - anchorSx, tcy - anchorSy) > tiltRadius) continue;
+                    // distance to the tile itself, not to its centre: a tile that only
+                    // clips the edge of the reach still covers part of the view, and
+                    // testing the centre forced the reach to be half a tile wider than it
+                    // needed to be, which is a lot of extra tiles at these zooms
+                    float nx = Math.max(left, Math.min(anchorSx, right));
+                    float ny = Math.max(top, Math.min(anchorSy, bottom));
+                    if (Math.hypot(nx - anchorSx, ny - anchorSy) > tiltRadius) continue;
                 } else if (right < -margin || left > w + margin
                         || bottom < -margin || top > h + margin) {
                     continue;

@@ -896,10 +896,10 @@ public class MapView extends View {
             }
             float tiltRadius = 0f;
             if (tiltActive) {
-                // a tile is judged by its centre, so this has to clear the screen corner by
-                // more than half a tile or the corners fall outside and stay black
+                // the tile layer tests each tile against its own edge, so a small margin is
+                // enough: testing the centre needed half a tile more than this
                 tiltRadius = Math.max(Math.max(asy - tiltTopPre, tiltBottomPre - asy),
-                        0.5f * (float) Math.hypot(getWidth(), getHeight())) + 900f;
+                        0.5f * (float) Math.hypot(getWidth(), getHeight())) + 200f;
             }
             tiles.draw(canvas, data.projection, centreX, centreY, mpp,
                     getWidth(), getHeight(), headingUp ? anchorY : 0f,
