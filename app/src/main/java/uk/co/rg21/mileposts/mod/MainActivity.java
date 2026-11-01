@@ -85,6 +85,8 @@ public class MainActivity extends Activity implements LocationListener {
     private String pisArrivedStop;
     /** Set when PIS is switched on, so the departure announcement starts afresh. */
     private boolean pisPendingWelcome;
+    /** The last station the train stood at, to hold calls until we are clear of it. */
+    private RailData.Wpt pisLastStation;
     /** What the pattern and destination looked like last time, to spot changes. */
     private String pisSnapDest;
     private String pisSnapRoute;
@@ -3595,8 +3597,18 @@ public class MainActivity extends Activity implements LocationListener {
             return;                     // let the change call finish before anything else
         }
 
+        // The platform we are standing at, remembered so the next call can wait until the
+        // train is clear of it. Two stations a few chains apart would otherwise announce the
+        // second while still standing at the first.
+        if (atStationWpt != null) pisLastStation = atStationWpt;
+        boolean clearOfLastStation = true;
+        if (pisLastStation != null && pos != null && pos.valid) {
+            clearOfLastStation = Math.hypot(pisLastStation.x - pos.x,
+                    pisLastStation.y - pos.y) > 200f;
+        }
+
         // 2. approach call as the badge appears, for stops on the pattern only
-        if (holdStation != null && !isSkippedStop(holdStation)
+        if (clearOfLastStation && holdStation != null && !isSkippedStop(holdStation)
                 && !sameName(holdStation.name, pisApproachedStop)) {
             String nm = speechName(holdStation.name);
             boolean spoken = isDestinationStation(holdStation)
