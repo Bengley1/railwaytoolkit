@@ -28,6 +28,8 @@ public class MainActivity extends Activity implements LocationListener {
     private static final float MARK_MARGIN_M = 20f;
     /** Below this speed (m/s) the countdown treats the train as not moving. */
     private static final float MARK_MIN_SPEED_MPS = 0.4f;
+    /** How much of each fix's track distance the countdown adopts over its own integral. */
+    private static final float MARK_RECONCILE_WEIGHT = 0.6f;
     /** A station within this distance is called out as an approach rather than "Next". */
     private static final float STATION_APPROACH_M = 1609.344f;
     /** At or below this speed (m/s) the train counts as stopped, ~2 mph. */
@@ -172,6 +174,10 @@ public class MainActivity extends Activity implements LocationListener {
     private boolean markRunning;
     private float markTravelledM;
     private long markLastTickMs;
+    /** Chainage, in metres, at the last reconciliation; NaN until the first one. */
+    private float markLastChainageM = Float.NaN;
+    /** The integrated total at that same moment, to tell what was covered since. */
+    private float markLastIntegralM;
     /** Zoom the map was at before a search zoomed in, restored when a route starts. */
     private float preSearchMpp;
     private final android.os.Handler markHandler =
@@ -613,15 +619,21 @@ public class MainActivity extends Activity implements LocationListener {
         markRunning = true;
         markTravelledM = 0f;
         markLastTickMs = 0L;
+        // start the loop from where we are: the first fix then tells us how far the
+        // track says we have gone since pressing the button
+        markLastChainageM = pos != null && pos.valid ? pos.dist * 1609.344f : Float.NaN;
+        markLastIntegralM = 0f;
         updateTrainBtn();
         markHandler.post(markTick);
     }
 
     /**
      * Distance is integrated from the platform's speed rather than from position
-     * deltas. GPS speed comes from Doppler and is stable to a fraction of a m/s, while
-     * differencing 1 Hz positions picks up metres of jitter that would wreck a 10 m
-     * margin. It also keeps counting through a tunnel, where the last speed is held.
+     * deltas: GPS speed comes from Doppler and is stable to a fraction of a m/s, while
+     * differencing 1 Hz positions picks up metres of jitter. Speed alone drifts, though,
+     * so every fix also pulls the total towards what the chainage says we covered -
+     * see {@link #reconcileMark}. Speed fills the gaps between fixes; the track keeps
+     * the running total honest.
      */
     private final Runnable markTick = new Runnable() {
         @Override
@@ -629,7 +641,7 @@ public class MainActivity extends Activity implements LocationListener {
             if (!markRunning) return;
             long now = android.os.SystemClock.elapsedRealtime();
             if (markLastTickMs > 0L) {
-                long dt = Math.min(500L, now - markLastTickMs);
+                long dt = Math.min(2000L, now - markLastTickMs);
                 float v = effectiveSpeedMps();
                 if (v < MARK_MIN_SPEED_MPS) v = 0f;
                 if (v > 70f) v = 70f;
@@ -638,17 +650,62 @@ public class MainActivity extends Activity implements LocationListener {
             markLastTickMs = now;
             updateTrainBtn();
             if (markTravelledM >= trainLengthM + MARK_MARGIN_M) {
-                markRunning = false;
-                updateTrainBtn();
-                android.util.Log.d("TrainMark", "rear clear at "
-                        + Math.round(markTravelledM) + " m (length " + trainLengthM
-                        + " + margin " + MARK_MARGIN_M + ")");
-                beep();
+                finishMark();
                 return;
             }
             markHandler.postDelayed(this, 100L);
         }
     };
+
+    /** Rear is clear: stop counting, say so in the log, and sound the tone. */
+    private void finishMark() {
+        if (!markRunning) return;
+        markRunning = false;
+        markHandler.removeCallbacks(markTick);
+        updateTrainBtn();
+        android.util.Log.d("TrainMark", "rear clear at "
+                + Math.round(markTravelledM) + " m (length " + trainLengthM
+                + " + margin " + MARK_MARGIN_M + ")");
+        beep();
+    }
+
+    /**
+     * Pull the running total towards the distance the chainage says we actually covered
+     * since the previous fix. The integral is smooth but blind: a stalled frame loses
+     * its interval, a speed bias accumulates, and a tunnel holds a stale speed. The
+     * chainage has none of those faults, so each fix hands it a share of the correction.
+     *
+     * Only the share is taken, not the whole correction, because 1 Hz chainage carries a
+     * metre or two of its own noise; a 60% pull converges within a few fixes while that
+     * noise shows up as centimetres rather than metres.
+     *
+     * Fixes taken while stopped are skipped: their chainage difference is jitter, not
+     * movement.
+     */
+    private void reconcileMark() {
+        if (!markRunning || pos == null || !pos.valid) return;
+        float trackM = pos.dist * 1609.344f;
+        if (Float.isNaN(markLastChainageM)) {
+            markLastChainageM = trackM;
+            markLastIntegralM = markTravelledM;
+            return;
+        }
+        float sinceIntegrated = markTravelledM - markLastIntegralM;
+        float trackDelta = trackM - markLastChainageM;
+        boolean moving = effectiveSpeedMps() >= MARK_MIN_SPEED_MPS;
+        // a re-snap to another line, or a data gap, moves the chainage by miles: leave
+        // the total alone and restart the comparison from here
+        if (moving && Math.abs(trackDelta) < 200f) {
+            float truth = Math.abs(trackDelta);
+            float wanted = sinceIntegrated + (truth - sinceIntegrated)
+                    * MARK_RECONCILE_WEIGHT;
+            markTravelledM += wanted - sinceIntegrated;
+        }
+        markLastChainageM = trackM;
+        markLastIntegralM = markTravelledM;
+        // the correction can carry the total past the end between ticks
+        if (markTravelledM >= trainLengthM + MARK_MARGIN_M) finishMark();
+    }
 
     private void updateTrainBtn() {
         if (trainBtn != null) trainBtn.setText("TL");
@@ -2166,6 +2223,7 @@ public class MainActivity extends Activity implements LocationListener {
             pos.y = y;
         }
         pushPos(now);
+        reconcileMark();
         // a jump (sim start/stop, GPS reacquire) must refresh the header immediately,
         // otherwise it can sit showing the old position until the next fix arrives
         boolean bigJump = Float.isNaN(lastHeaderX)
