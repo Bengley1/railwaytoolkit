@@ -22,6 +22,8 @@ public final class PisTts {
     private TextToSpeech tts;
     private boolean ready;
     private Voice chosen;
+    /** True from the moment an utterance is queued until it finishes or fails. */
+    private volatile boolean speaking;
 
     public void init(Context c) {
         tts = new TextToSpeech(c, status -> {
@@ -30,6 +32,22 @@ public final class PisTts {
             tts.setLanguage(Locale.UK);
             tts.setSpeechRate(0.95f);
             tts.setPitch(1.0f);
+            tts.setOnUtteranceProgressListener(new android.speech.tts.UtteranceProgressListener() {
+                @Override
+                public void onStart(String id) {
+                    speaking = true;
+                }
+
+                @Override
+                public void onDone(String id) {
+                    speaking = false;
+                }
+
+                @Override
+                public void onError(String id) {
+                    speaking = false;
+                }
+            });
             tts.setAudioAttributes(new AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
@@ -81,6 +99,19 @@ public final class PisTts {
         }
     }
 
+    /**
+     * True while an announcement is being spoken. A new utterance flushes whatever is
+     * playing, so callers must wait rather than talk over the end of the last one.
+     */
+    public boolean isSpeaking() {
+        if (speaking) return true;
+        try {
+            return tts != null && tts.isSpeaking();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     /** True once an engine is up and a voice has been chosen. */
     public boolean isReady() {
         return ready && tts != null;
@@ -104,6 +135,7 @@ public final class PisTts {
             tts.stop();
             if (tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "pis")
                     == TextToSpeech.SUCCESS) {
+                speaking = true;          // set here too: onStart has not arrived yet
                 return true;
             }
         } catch (Exception ignored) {

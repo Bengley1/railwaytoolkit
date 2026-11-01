@@ -3550,6 +3550,10 @@ public class MainActivity extends Activity implements LocationListener {
         // asynchronously, so turning PIS on while standing at a platform used to spend the
         // welcome announcement on an engine that could not speak yet.
         if (!pis.isReady()) return;
+        // An announcement already playing must finish: a new utterance flushes the old one,
+        // and the welcome is long enough that an approach call a second into it would cut it
+        // off mid-sentence.
+        if (pis.isSpeaking()) return;
         RouteGraph.Route r = RouteHolder.route;
         if (r == null || RouteHolder.destination == null) {
             pisWelcomeRoute = null;
