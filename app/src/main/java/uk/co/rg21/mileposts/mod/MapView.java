@@ -38,9 +38,9 @@ public class MapView extends View {
     // Speed-dependent zoom. Slow running needs detail at the front of the train;
     // line speed needs to see the next junction coming.
     private static final float SPEED_ZOOM_SLOW_MPS = 13.4f;   // 30 mph, fully in
-    private static final float SPEED_ZOOM_FAST_MPS = 44.7f;   // 100 mph, fully out
+    private static final float SPEED_ZOOM_FAST_MPS = 31.3f;   // 70 mph, fully out
     private static final float SPEED_ZOOM_NEAR_MPP = 0.15f;   // the map's own minimum
-    private static final float SPEED_ZOOM_FAR_MPP = 3.4f;
+    private static final float SPEED_ZOOM_FAR_MPP = 1.0f;     // no wider than this
     private static final float TILT_DEG = 55f;
     private static final float TILT_EYE_PX = 9000f;
     private final android.graphics.Matrix tiltMatrix = new android.graphics.Matrix();
