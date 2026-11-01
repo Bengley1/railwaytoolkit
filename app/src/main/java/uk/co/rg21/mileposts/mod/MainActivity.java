@@ -79,6 +79,8 @@ public class MainActivity extends Activity implements LocationListener {
     /** Passenger information announcements: off unless the driver turns them on. */
     private boolean pisEnabled;
     private PisTts pis;
+    /** Cloud voice, used in preference to the device one when a key is configured. */
+    private FishTts fish;
     /** What has already been announced for the current route. */
     private String pisWelcomeRoute;
     private String pisApproachedStop;
@@ -533,6 +535,12 @@ public class MainActivity extends Activity implements LocationListener {
         // PIS always starts off, whatever the last session left it at
         pisEnabled = false;
         prefs.edit().putBoolean("pis", false).apply();
+        // The cloud voice is used when a key is configured; the device voice is the
+        // fallback, and is always built so a failed request never leaves silence.
+        fish = new FishTts();
+        fish.init(this, prefs.getString("fishKey", ""), prefs.getString("fishVoice", ""));
+        pis = new PisTts();
+        pis.init(this);
         updateTrainBtn();
 
         // Power/brake lever, shown only while a simulation is running. Down is power,
@@ -3554,11 +3562,11 @@ public class MainActivity extends Activity implements LocationListener {
         // Nothing is marked as announced until the engine is actually up. It is built
         // asynchronously, so turning PIS on while standing at a platform used to spend the
         // welcome announcement on an engine that could not speak yet.
-        if (!pis.isReady()) return;
+        if (!announcerReady()) return;
         // An announcement already playing must finish: a new utterance flushes the old one,
         // and the welcome is long enough that an approach call a second into it would cut it
         // off mid-sentence.
-        if (pis.isSpeaking()) return;
+        if (announcing()) return;
         RouteGraph.Route r = RouteHolder.route;
         if (r == null || RouteHolder.destination == null) {
             pisWelcomeRoute = null;
@@ -3572,7 +3580,7 @@ public class MainActivity extends Activity implements LocationListener {
         // been switched on, with wherever the train is now standing treated as the origin
         String routeKey = dest + "|" + Math.round(r.total);
         if (pisPendingWelcome) {
-            if (pis.say(welcomeText(dest))) {
+            if (announce(welcomeText(dest))) {
                 pisPendingWelcome = false;
                 pisWelcomeRoute = routeKey;
             }
@@ -3588,7 +3596,7 @@ public class MainActivity extends Activity implements LocationListener {
             float alongStart = metresAlongRoute();
             boolean atOrigin = atStation != null
                     || (!Float.isNaN(alongStart) && alongStart < 3f * 1609.344f);
-            if (atOrigin && pis.say(welcomeText(dest))) {
+            if (atOrigin && announce(welcomeText(dest))) {
                 // marked only once the engine has accepted it; a refusal is retried on the
                 // next update rather than being lost
                 pisWelcomeRoute = routeKey;
@@ -3622,9 +3630,9 @@ public class MainActivity extends Activity implements LocationListener {
                 && !sameName(holdStation.name, pisApproachedStop)) {
             String nm = speechName(holdStation.name);
             boolean spoken = isDestinationStation(holdStation)
-                    ? pis.say("We are now approaching " + nm
+                    ? announce("We are now approaching " + nm
                             + " which is our final stop. Thank you for travelling with us.")
-                    : pis.say("We are now approaching " + nm + ".");
+                    : announce("We are now approaching " + nm + ".");
             if (spoken) pisApproachedStop = holdStation.name;   // otherwise retried
         }
 
@@ -3662,7 +3670,7 @@ public class MainActivity extends Activity implements LocationListener {
                         }
                         text = sb.toString();
                     }
-                    if (pis.say(text)) {
+                    if (announce(text)) {
                         pisArrivedStop = atStationWpt.name;
                         pisArrivalPending = null;
                     }
@@ -3741,7 +3749,7 @@ public class MainActivity extends Activity implements LocationListener {
                 text = sb.toString();
             }
         }
-        if (text != null && pis.say(text)) {
+        if (text != null && announce(text)) {
             pisSnapDest = dest;
             pisSnapRoute = routeKey;
             pisSnapAhead.clear();
@@ -3811,6 +3819,81 @@ public class MainActivity extends Activity implements LocationListener {
 
     private static boolean sameName(String a, String b) {
         return a != null && b != null && a.equalsIgnoreCase(b);
+    }
+
+    /**
+     * Speak a line: the cloud voice when it is configured and can take it, otherwise the
+     * device voice. Returns true when it has been taken, so callers only mark an
+     * announcement delivered when something is actually going to say it.
+     */
+    /**
+     * Key and voice for the cloud announcer. Stored in the app's own preferences, never in
+     * the source, so a key pasted in here does not end up in the repository.
+     */
+    private void showFishSettings() {
+        float d = getResources().getDisplayMetrics().density;
+        int pad = (int) (16 * d);
+        android.widget.LinearLayout col = new android.widget.LinearLayout(this);
+        col.setOrientation(android.widget.LinearLayout.VERTICAL);
+        col.setPadding(pad, pad, pad, 0);
+
+        android.widget.TextView l1 = new TextView(this);
+        l1.setText("Fish Audio API key");
+        l1.setTextSize(13f);
+        l1.setTextColor(0xFFB9BEC3);
+        col.addView(l1);
+
+        final android.widget.EditText keyBox = new android.widget.EditText(this);
+        keyBox.setText(prefs.getString("fishKey", ""));
+        keyBox.setSingleLine(true);
+        col.addView(keyBox);
+
+        android.widget.TextView l2 = new TextView(this);
+        l2.setText("Voice ID (empty uses the account default)");
+        l2.setTextSize(13f);
+        l2.setTextColor(0xFFB9BEC3);
+        l2.setPadding(0, pad / 2, 0, 0);
+        col.addView(l2);
+
+        final android.widget.EditText voiceBox = new android.widget.EditText(this);
+        voiceBox.setText(prefs.getString("fishVoice", ""));
+        voiceBox.setSingleLine(true);
+        col.addView(voiceBox);
+
+        android.widget.TextView note = new TextView(this);
+        note.setText("Without a key the device voice is used.");
+        note.setTextSize(12f);
+        note.setTextColor(0xFF8A8F94);
+        note.setPadding(0, pad / 2, 0, pad / 2);
+        col.addView(note);
+
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Fish Audio voice")
+                .setView(col)
+                .setPositiveButton("Save", (dlg, w) -> {
+                    String k = keyBox.getText().toString().trim();
+                    String v = voiceBox.getText().toString().trim();
+                    prefs.edit().putString("fishKey", k).putString("fishVoice", v).apply();
+                    if (fish != null) fish.init(this, k, v);
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private boolean announce(String text) {
+        if (text == null || text.isEmpty()) return false;
+        if (fish != null && fish.isConfigured() && fish.say(text)) return true;
+        return pis != null && pis.say(text);
+    }
+
+    /** True while either voice is speaking. */
+    private boolean announcing() {
+        return (fish != null && fish.isSpeaking()) || (pis != null && pis.isSpeaking());
+    }
+
+    /** True when at least one voice is ready to speak. */
+    private boolean announcerReady() {
+        return (fish != null && fish.isConfigured()) || (pis != null && pis.isReady());
     }
 
     /** A station name as it should be spoken: no CRS code, and no bracketed gloss. */
@@ -4518,6 +4601,7 @@ public class MainActivity extends Activity implements LocationListener {
                 ? "North up" : "Heading up");
         if (mapMode) menu.add(0, 12, 3, mapView != null && mapView.isSatellite()
                 ? "Satellite off" : "Satellite imagery");
+        menu.add(0, 21, 5, "Fish Audio voice...");
         menu.add(0, 20, 4, pisEnabled ? "PIS: on" : "PIS: off")
                 .setCheckable(true).setChecked(pisEnabled);
         menu.add(0, 11, 3, prefs.getBoolean("decimalMiles", false)
@@ -4540,6 +4624,10 @@ public class MainActivity extends Activity implements LocationListener {
             prefs.edit().putBoolean("mapMode", mapMode).apply();
             invalidateOptionsMenu();
             applyOptions();
+            return true;
+        }
+        if (item.getItemId() == 21) {
+            showFishSettings();
             return true;
         }
         if (item.getItemId() == 20) {
