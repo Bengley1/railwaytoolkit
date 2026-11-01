@@ -3482,6 +3482,9 @@ public class MainActivity extends Activity implements LocationListener {
     private String nextStationAfterCurrent() {
         if (atStationWpt == null) return null;
         if (RouteHolder.route != null) {
+            float along = metresAlongRoute();
+            if (Float.isNaN(along)) return null;
+            // the stop after the one we are standing at
             boolean seen = false;
             for (RouteStop s : routeStops()) {
                 if (!seen) {
@@ -3489,10 +3492,16 @@ public class MainActivity extends Activity implements LocationListener {
                     continue;
                 }
                 if (isSkippedStop(s.wpt)) continue;
-                float along = metresAlongRoute();
-                if (Float.isNaN(along)) return null;
+                float ahead = Math.max(0f, s.alongM - along);
+                return "Next: " + s.wpt.name + "   " + dist(ahead);
+            }
+            // The origin is often not in the stop list at all - the route is built from
+            // "my position" and the first entry is the station after it. Nothing found
+            // means take the first stop that is still ahead.
+            for (RouteStop s : routeStops()) {
+                if (isSkippedStop(s.wpt)) continue;
                 float ahead = s.alongM - along;
-                if (ahead < 0f) ahead = 0f;
+                if (ahead < 40f) continue;
                 return "Next: " + s.wpt.name + "   " + dist(ahead);
             }
             return null;
