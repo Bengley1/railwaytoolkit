@@ -3482,7 +3482,7 @@ public class MainActivity extends Activity implements LocationListener {
             // the along-route bookkeeping describing the old route, and the hold then stuck
             // on a station hundreds of miles away, announcing it over the simulation.
             if (pos != null && pos.valid
-                    && Math.hypot(holdStation.x - pos.x, holdStation.y - pos.y) > 800f) {
+                    && Math.hypot(holdStation.x - pos.x, holdStation.y - pos.y) > 5000f) {
                 holdStation = null;
                 return;
             }
@@ -3541,6 +3541,10 @@ public class MainActivity extends Activity implements LocationListener {
      */
     private void updatePis(RailData.Wpt next, float metresAhead, String atStation) {
         if (!pisEnabled || pis == null) return;
+        // Nothing is marked as announced until the engine is actually up. It is built
+        // asynchronously, so turning PIS on while standing at a platform used to spend the
+        // welcome announcement on an engine that could not speak yet.
+        if (!pis.isReady()) return;
         RouteGraph.Route r = RouteHolder.route;
         if (r == null || RouteHolder.destination == null) {
             pisWelcomeRoute = null;
@@ -3552,9 +3556,14 @@ public class MainActivity extends Activity implements LocationListener {
 
         // 1. aboard, once per route, while standing at the first station
         String routeKey = dest + "|" + Math.round(r.total);
-        if (!routeKey.equals(pisWelcomeRoute) && atStation != null) {
-            pisWelcomeRoute = routeKey;
-            pis.say("Welcome aboard this service to " + dest + ".");
+        if (!routeKey.equals(pisWelcomeRoute)) {
+            // a different route: forget what was called on the last one
+            pisApproachedStop = null;
+            pisArrivedStop = null;
+            if (atStation != null) {
+                pisWelcomeRoute = routeKey;
+                pis.say("Welcome aboard this service to " + dest + ".");
+            }
         }
 
         // 2. approach call as the badge appears, for stops on the pattern only
@@ -3586,9 +3595,6 @@ public class MainActivity extends Activity implements LocationListener {
                 pis.say(sb.toString());
             }
         }
-
-        // once the hold has gone, the next visit to that station may be announced again
-        if (holdStation == null && atStation == null) pisApproachedStop = null;
     }
 
     /** True when this station is the route's destination. */
