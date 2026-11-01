@@ -33,7 +33,9 @@ import java.util.concurrent.Executors;
 public final class FishTts {
 
     private static final String ENDPOINT = "https://api.fish.audio/v1/tts";
-    private static final String MODEL_HEADER = "speech-1.6";
+    private static final String MODEL_HEADER = "s2.1-pro-free";
+    /** Julie Berry, used when no voice has been entered. */
+    private static final String DEFAULT_VOICE = "7121949f8ad34c59a337aab76bbac94e";
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService pool = Executors.newSingleThreadExecutor();
@@ -173,10 +175,12 @@ public final class FishTts {
 
     /** Fetch one line and write it to the cache. Returns the file, or null on failure. */
     private File fetch(String text, File target) throws Exception {
+        // Exactly the request Fish Audio documents: text, the voice, and the format.
+        String voice = voiceId.isEmpty() ? DEFAULT_VOICE : voiceId;
         StringBuilder body = new StringBuilder();
         body.append("{\"text\":").append(quote(text));
-        if (!voiceId.isEmpty()) body.append(",\"reference_id\":").append(quote(voiceId));
-        body.append(",\"format\":\"mp3\",\"mp3_bitrate\":128,\"latency\":\"normal\"}");
+        body.append(",\"reference_id\":").append(quote(voice));
+        body.append(",\"format\":\"mp3\"}");
         byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8);
 
         HttpURLConnection c = (HttpURLConnection) new URL(ENDPOINT).openConnection();
