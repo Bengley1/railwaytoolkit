@@ -1686,6 +1686,11 @@ public class MainActivity extends Activity implements LocationListener {
             String nn = renamed.get(k);
             if (nn != null) f.name = nn;
         }
+        // lookups read the spatial index rather than the list, so it has to be rebuilt or
+        // a deleted junction keeps turning up in the approach badges
+        features.reindex();
+        // an armed tunnel may be the one that has just gone
+        armedTunnel = null;
     }
 
     /** Long-press: snap to the nearest track, show where that is, then ask what to do. */

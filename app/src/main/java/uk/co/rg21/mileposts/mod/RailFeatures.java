@@ -52,6 +52,25 @@ public final class RailFeatures {
     private static final int CELL = 500;
     private final java.util.HashMap<Long, ArrayList<Feature>> cells = new java.util.HashMap<>();
 
+    /**
+     * Rebuild the spatial index from {@link #items}. Needed after items have been removed
+     * or renamed in place: lookups read the index, not the list, so a deleted junction
+     * would otherwise keep being found by every proximity search.
+     */
+    public void reindex() {
+        cells.clear();
+        for (Feature f : items) {
+            int cx = (int) Math.floor(f.x / CELL), cy = (int) Math.floor(f.y / CELL);
+            long k = cellKey(cx, cy);
+            ArrayList<Feature> bucket = cells.get(k);
+            if (bucket == null) {
+                bucket = new ArrayList<>();
+                cells.put(k, bucket);
+            }
+            bucket.add(f);
+        }
+    }
+
     private static long cellKey(int cx, int cy) {
         return ((long) cx << 32) ^ (cy & 0xFFFFFFFFL);
     }
