@@ -45,7 +45,7 @@ public final class TileLayer {
     /** Within this distance of the train, full detail; beyond it, the coarse level. */
     private static final float FINE_RADIUS_PX = 1500f;
     /** Levels down for the far field, where the tilt compresses the ground to nothing. */
-    private static final int FAR_SHIFT = 3;
+    private static final int FAR_SHIFT = 2;
     /**
      * Imagery has no alpha worth keeping, and 16-bit halves the cost of every tile. At the
      * close zooms the tilted view wants several hundred at once, and 32-bit tiles did not
@@ -217,6 +217,7 @@ public final class TileLayer {
 
         int drawn = 0;
         int requested = queued;
+        java.util.HashSet<String> drawnCoarse = new java.util.HashSet<>();
         // heading-up rotates the canvas, so a tile can appear on screen from as far out
         // as the screen diagonal - but no further. The old margin of one and a half
         // screen heights drew well over a thousand tiles a frame.
@@ -264,11 +265,13 @@ public final class TileLayer {
                 float distToTrain = tiltOn ? (float) Math.hypot(tcx - anchorSx, tcy - anchorSy) : 0f;
                 int wantShift = (tiltOn && distToTrain > FINE_RADIUS_PX) ? FAR_SHIFT : 0;
                 if (drawZ - wantShift < 3) wantShift = 0;
-                // one coarse tile covers a block of fine ones: draw it once, at the corner of
-                // that block, instead of once per fine position it covers
-                if (wantShift > 0) {
-                    int block = (1 << wantShift) - 1;
-                    if ((tx & block) != 0 || (ty & block) != 0) continue;
+                // One coarse tile covers a block of fine positions: draw it once, at the
+                // first one encountered, rather than once per position. Testing for the
+                // block corner skipped the strip at the edge of the loop, which is why the
+                // wedges came back.
+                if (wantShift > 0 && !drawnCoarse.add(key(drawZ - wantShift,
+                        tx >> wantShift, ty >> wantShift))) {
+                    continue;
                 }
                 int levelZ = drawZ - wantShift;
                 int levelX = tx >> wantShift, levelY = ty >> wantShift;
