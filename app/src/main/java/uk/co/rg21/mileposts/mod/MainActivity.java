@@ -3584,9 +3584,16 @@ public class MainActivity extends Activity implements LocationListener {
             if (spoken) pisApproachedStop = holdStation.name;   // otherwise retried
         }
 
-        // 3. arrival call, once per station
+        // 3. arrival call, once per station - but never at the start of the route, where
+        // the origin is the station the train is standing in rather than one it calls at.
+        // It also flushed the welcome mid-sentence, since a new utterance cuts off the one
+        // being spoken.
         if (atStationWpt != null && !sameName(atStationWpt.name, pisArrivedStop)) {
-            if (!isDestinationStation(atStationWpt)) {
+            float alongNow = metresAlongRoute();
+            boolean atRouteStart = !Float.isNaN(alongNow) && alongNow < 150f;
+            if (atRouteStart) {
+                pisArrivedStop = atStationWpt.name;       // the welcome covers this one
+            } else if (!isDestinationStation(atStationWpt)) {
                 String nm = speechName(atStationWpt.name);
                 RailData.Wpt onward = (next != null && metresAhead > 60f)
                         ? next : nextStationWptBeyond(60f);
