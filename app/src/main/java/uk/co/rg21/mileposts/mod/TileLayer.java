@@ -45,7 +45,7 @@ public final class TileLayer {
                 }
             };
     private final Set<String> pending = new HashSet<String>();
-    private final ExecutorService pool = Executors.newFixedThreadPool(4);
+    private final ExecutorService pool = Executors.newFixedThreadPool(6);
     private final File dir;
     private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
     private volatile Runnable onLoaded;
@@ -114,9 +114,7 @@ public final class TileLayer {
         } else {
             z = lastZ;
         }
-        // the imagery itself stops at level 18; level 19 is only ever upsampled from it,
-        // which is why the closest zoom looked pixelated
-        z = Math.max(3, Math.min(18, z));
+        z = Math.max(3, Math.min(19, z));
 
         // Do not jump level before the new level has arrived: every switch needs a whole
         // new set of tiles, and while they load there is nothing to draw, so the map goes
@@ -171,8 +169,31 @@ public final class TileLayer {
             }
         }
 
+        // Fetch from the train outwards. At close zoom the tilted view spans hundreds of
+        // tiles, and queueing them in raster order left the ones under the train - the
+        // ones being looked at - at the back of the queue, so the view sat on stretched
+        // coarse tiles while its own detail was fetched last.
+        int midTx = (x0 + x1) / 2, midTy = (y0 + y1) / 2;
+        int maxRing = Math.max(x1 - midTx, midTy - y0) + Math.max(midTx - x0, y1 - midTy);
+        int queued = 0;
+        for (int r = 0; r <= maxRing && queued < 90; r++) {
+            for (int dx = -r; dx <= r && queued < 90; dx++) {
+                for (int dy = -r; dy <= r && queued < 90; dy++) {
+                    if (Math.max(Math.abs(dx), Math.abs(dy)) != r) continue;
+                    int tx = midTx + dx, ty = midTy + dy;
+                    if (tx < x0 || tx > x1 || ty < y0 || ty > y1) continue;
+                    if (cache.get(key(drawZ, tx, ty)) != null) continue;
+                    if (pending.contains(key(z, tileAt(tx, drawZ, z), tileAt(ty, drawZ, z)))) {
+                        continue;
+                    }
+                    request(z, tileAt(tx, drawZ, z), tileAt(ty, drawZ, z));
+                    queued++;
+                }
+            }
+        }
+
         int drawn = 0;
-        int requested = 0;
+        int requested = queued;
         // heading-up rotates the canvas, so a tile can appear on screen from as far out
         // as the screen diagonal - but no further. The old margin of one and a half
         // screen heights drew well over a thousand tiles a frame.

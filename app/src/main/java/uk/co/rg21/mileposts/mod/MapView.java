@@ -39,7 +39,7 @@ public class MapView extends View {
     // line speed needs to see the next junction coming.
     private static final float SPEED_ZOOM_SLOW_MPS = 13.4f;   // 30 mph, fully in
     private static final float SPEED_ZOOM_FAST_MPS = 44.7f;   // 100 mph, fully out
-    private static final float SPEED_ZOOM_NEAR_MPP = 0.4f;    // level 18, the finest imagery
+    private static final float SPEED_ZOOM_NEAR_MPP = 0.15f;   // the map's own minimum
     private static final float SPEED_ZOOM_FAR_MPP = 1.0f;     // no wider than this
     private static final float TILT_DEG = 55f;
     private static final float TILT_EYE_PX = 9000f;
@@ -261,7 +261,7 @@ public class MapView extends View {
         scale = new ScaleGestureDetector(c, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
             @Override
             public boolean onScale(ScaleGestureDetector d) {
-                mpp = Math.max(0.4f, Math.min(60f, mpp / d.getScaleFactor()));
+                mpp = Math.max(0.15f, Math.min(60f, mpp / d.getScaleFactor()));
                 // remember the pinch as a ratio, so the map still opens out with speed
                 zoomFactor = Math.max(0.3f, Math.min(4f, mpp / baseMpp()));
                 invalidate();
