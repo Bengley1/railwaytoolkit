@@ -3475,6 +3475,35 @@ public class MainActivity extends Activity implements LocationListener {
         }
     }
 
+    /**
+     * The station after the one we are standing at, as a "Next:" badge. Null when there is
+     * nothing further on the route, or no route and no station ahead.
+     */
+    private String nextStationAfterCurrent() {
+        if (atStationWpt == null) return null;
+        if (RouteHolder.route != null) {
+            boolean seen = false;
+            for (RouteStop s : routeStops()) {
+                if (!seen) {
+                    if (isAtStation(s.wpt)) seen = true;
+                    continue;
+                }
+                if (isSkippedStop(s.wpt)) continue;
+                float along = metresAlongRoute();
+                if (Float.isNaN(along)) return null;
+                float ahead = s.alongM - along;
+                if (ahead < 0f) ahead = 0f;
+                return "Next: " + s.wpt.name + "   " + dist(ahead);
+            }
+            return null;
+        }
+        RailData.Wpt nx = nextStationAhead();
+        if (nx == null) return null;
+        float ahead = Math.abs(nx.dist - pos.dist) * 1609.344f;
+        if (ahead > 30f * 1609.344f) return null;      // too far to be useful
+        return "Next: " + nx.name + "   " + dist(ahead);
+    }
+
     /** Metres along the current route, or NaN when there is no route. */
     private float metresAlongRoute() {
         if (RouteHolder.route == null) return Float.NaN;
