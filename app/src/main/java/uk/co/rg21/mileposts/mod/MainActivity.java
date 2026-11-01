@@ -25,7 +25,7 @@ public class MainActivity extends Activity implements LocationListener {
     private static final boolean SPEEDS_ENABLED = false;
     private static final int REQ_LOC = 7;
     /** Extra metres past the train length before the rear-clear beep, as margin. */
-    private static final float MARK_MARGIN_M = 10f;
+    private static final float MARK_MARGIN_M = 20f;
     /** Below this speed (m/s) the countdown treats the train as not moving. */
     private static final float MARK_MIN_SPEED_MPS = 0.4f;
     /** A station within this distance is called out as an approach rather than "Next". */
@@ -654,9 +654,12 @@ public class MainActivity extends Activity implements LocationListener {
         if (trainBtn != null) trainBtn.setText("TL");
         if (offsetText == null) return;
         if (markRunning) {
-            // the countdown takes over the readout above the button, which is the only
-            // place it fits legibly once the button itself is this small
-            float remaining = trainLengthM - markTravelledM;
+            // The countdown takes over the readout above the button, which is the only
+            // place it fits legibly once the button itself is this small. The margin is
+            // part of the figure being counted down, not something that runs past zero,
+            // so the driver reads a single number falling to nought.
+            float remaining = trainLengthM + MARK_MARGIN_M - markTravelledM;
+            if (remaining < 0f) remaining = 0f;
             offsetText.setTextSize(22f);
             offsetText.setTextColor(0xFFFFD24D);
             offsetText.setText(String.format(java.util.Locale.UK, "%.0f m", remaining));
