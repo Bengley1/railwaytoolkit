@@ -83,6 +83,8 @@ public class MainActivity extends Activity implements LocationListener {
     private String pisWelcomeRoute;
     private String pisApproachedStop;
     private String pisArrivedStop;
+    /** Set when PIS is switched on, so the departure announcement starts afresh. */
+    private boolean pisPendingWelcome;
     /** Synthesised traction whine, only while a simulated run is going. */
     private EngineSound engineSound;
     private boolean simStraight;
@@ -3554,8 +3556,16 @@ public class MainActivity extends Activity implements LocationListener {
         }
         String dest = speechName(RouteHolder.destination.name);
 
-        // 1. aboard, once per route, at the start of it
+        // 1. aboard, once per route, at the start of it - or straight away when PIS has just
+        // been switched on, with wherever the train is now standing treated as the origin
         String routeKey = dest + "|" + Math.round(r.total);
+        if (pisPendingWelcome) {
+            if (pis.say(welcomeText(dest))) {
+                pisPendingWelcome = false;
+                pisWelcomeRoute = routeKey;
+            }
+            return;                 // nothing else until the departure call is out
+        }
         if (!routeKey.equals(pisWelcomeRoute)) {
             // a different route: forget what was called on the last one
             pisApproachedStop = null;
@@ -4396,8 +4406,16 @@ public class MainActivity extends Activity implements LocationListener {
             if (pisEnabled) {
                 if (pis == null) pis = new PisTts();
                 pis.init(this);
-            } else if (pis != null) {
-                pis.stop();
+                // Switching on starts afresh, with wherever the train is now treated as the
+                // origin: the calling list begins with the next station ahead, and stations
+                // already passed are not named.
+                pisPendingWelcome = true;
+                pisWelcomeRoute = null;
+                pisApproachedStop = null;
+                pisArrivedStop = atStationName();   // not the platform we are standing in
+            } else {
+                pisPendingWelcome = false;
+                if (pis != null) pis.stop();
             }
             invalidateOptionsMenu();
             updateHeader();
