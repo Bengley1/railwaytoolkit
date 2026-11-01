@@ -787,7 +787,15 @@ public class MapView extends View {
         float dt = lastZoomFrame == 0L ? 0.016f
                 : Math.min(0.25f, (now - lastZoomFrame) / 1000f);
         lastZoomFrame = now;
-        float target = Math.max(0.15f, Math.min(60f, baseMpp() * zoomFactor));
+        float target;
+        if (speedMps <= SPEED_ZOOM_SLOW_MPS) {
+            // At a crawl the map belongs fully in, whatever the driver pinched to
+            // earlier: a wider view left over from line speed is no use when setting off.
+            target = SPEED_ZOOM_NEAR_MPP;
+            zoomFactor = 1f;
+        } else {
+            target = Math.max(0.15f, Math.min(60f, baseMpp() * zoomFactor));
+        }
         float alpha = 1f - (float) Math.exp(-dt / 1.5f);
         mpp += (target - mpp) * alpha;
         if (Math.abs(target - mpp) > 1e-3f) postInvalidateOnAnimation();
