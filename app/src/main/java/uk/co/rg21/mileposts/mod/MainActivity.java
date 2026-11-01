@@ -3477,33 +3477,6 @@ public class MainActivity extends Activity implements LocationListener {
         }
     }
 
-    /**
-     * The station after the one we are standing at, as a "Next:" badge. Null when there is
-     * nothing further on the route, or no route and no station ahead.
-     */
-    private String nextStationAfterCurrent() {
-        if (pos == null || data == null) return null;
-        if (RouteHolder.route != null) {
-            float along = metresAlongRoute();
-            if (Float.isNaN(along)) return null;
-            // Simply the first stop far enough ahead to be the next one. Asking "which stop
-            // am I standing at" needed the origin to appear in the stop list, and it does
-            // not: a route is built from where the train is, so the first entry is already
-            // the station after the origin.
-            for (RouteStop s : routeStops()) {
-                if (isSkippedStop(s.wpt)) continue;
-                float ahead = s.alongM - along;
-                if (ahead < FIRST_AHEAD_M) continue;   // behind us, or the platform we are on
-                return "Next: " + s.wpt.name + "   " + dist(ahead);
-            }
-            return null;
-        }
-        RailData.Wpt nx = nextStationAhead();
-        if (nx == null) return null;
-        float ahead = Math.abs(nx.dist - pos.dist) * 1609.344f;
-        if (ahead > 30f * 1609.344f) return null;      // too far to be useful
-        return "Next: " + nx.name + "   " + dist(ahead);
-    }
     /** Metres along the current route, or NaN when there is no route. */
     private float metresAlongRoute() {
         if (RouteHolder.route == null) return Float.NaN;
