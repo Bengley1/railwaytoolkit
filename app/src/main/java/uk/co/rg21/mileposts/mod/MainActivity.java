@@ -3603,7 +3603,14 @@ public class MainActivity extends Activity implements LocationListener {
         // The platform we are standing at, remembered so the next call can wait until the
         // train is clear of it. Two stations a few chains apart would otherwise announce the
         // second while still standing at the first.
-        if (atStationWpt != null) pisLastStation = atStationWpt;
+        if (atStationWpt != null) {
+            pisLastStation = atStationWpt;
+        } else {
+            // Left the platform without the call landing (moved off before the wait was
+            // up): clear the pending station, or a later stop at the same place would
+            // reuse its old timer and call out at once.
+            pisArrivalPending = null;
+        }
         boolean clearOfLastStation = true;
         if (pisLastStation != null && pos != null && pos.valid) {
             clearOfLastStation = Math.hypot(pisLastStation.x - pos.x,
@@ -3638,7 +3645,7 @@ public class MainActivity extends Activity implements LocationListener {
                 if (pisArrivalPending == null || !sameSpot(pisArrivalPending, atStationWpt)) {
                     pisArrivalPending = atStationWpt;
                     pisArrivalPendingMs = now;
-                } else if (now - pisArrivalPendingMs >= 2000L) {
+                } else if (now - pisArrivalPendingMs >= 5000L) {
                     String nm = speechName(atStationWpt.name);
                     String text;
                     if (isDestinationStation(atStationWpt)) {
