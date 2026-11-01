@@ -43,9 +43,7 @@ public final class TileLayer {
      */
     private static final int CACHE_BYTES = 128 * 1024 * 1024;
     /** Within this distance of the train, full detail; beyond it, the coarse level. */
-    private static final float FINE_RADIUS_PX = 1500f;
     /** Levels down for the far field, where the tilt compresses the ground to nothing. */
-    private static final int FAR_SHIFT = 0;
     /**
      * Imagery has no alpha worth keeping, and 16-bit halves the cost of every tile. At the
      * close zooms the tilted view wants several hundred at once, and 32-bit tiles did not
@@ -93,32 +91,43 @@ public final class TileLayer {
     public void draw(Canvas canvas, String projection, float centreX, float centreY,
                      float mpp, int w, int h, float anchorY, float reachScale) {
         draw(canvas, projection, centreX, centreY, mpp, w, h, anchorY, reachScale,
-                false, 0f, 0f, 0f);
+                false, 0f, 0f, 0f, 0f);
     }
 
     /**
      * @param tiltOn     drawn through the perspective tilt, where the view reaches far
      *                   beyond the screen rectangle in one direction
-     * @param anchorSx   the train, in pre-tilt screen coordinates
-     * @param anchorSy   the train, in pre-tilt screen coordinates
-     * @param tiltRadius how far from the train the tilted view can reach, in pixels
+     * @param boxMinX    the area the screen covers on the flat map, in screen pixels
+     * @param boxMinY    ditto
+     * @param boxMaxX    ditto
+     * @param boxMaxY    ditto
      */
     public void draw(Canvas canvas, String projection, float centreX, float centreY,
                      float mpp, int w, int h, float anchorY, float reachScale,
-                     boolean tiltOn, float anchorSx, float anchorSy, float tiltRadius) {
+                     boolean tiltOn, float boxMinX, float boxMinY,
+                     float boxMaxX, float boxMaxY) {
         if (mpp <= 0) return;
 
-        // heading-up translates the canvas, so the world point at the centre of the
-        // screen is anchorY*mpp north of centreY
-        float fetchY = centreY + anchorY * mpp;
-        // The visible area is the screen diagonal, but the anchor translate moves the
-        // whole map away from the fetch centre: without adding |anchorY| the corners
-        // in the direction of travel fall outside the fetched square and stay blank.
-        float radius = (0.5f * (float) Math.hypot(w, h) + Math.abs(anchorY)) * 1.25f
-                * Math.max(1f, reachScale);
+        // The area to draw. Tilted, it is the box the view actually covers, handed down
+        // from the transform itself; flat, it is the screen plus a margin for the rotation.
+        float margin = 0.5f * (float) Math.hypot(w, h) + 120f;
+        float minPx, minPy, maxPx, maxPy;
+        if (tiltOn) {
+            minPx = boxMinX - 300f;
+            maxPx = boxMaxX + 300f;
+            minPy = boxMinY - 300f;
+            maxPy = boxMaxY + 300f;
+        } else {
+            minPx = -margin;
+            maxPx = w + margin;
+            minPy = -margin;
+            maxPy = h + margin;
+        }
 
-        double[] nw = toLatLon(projection, centreX - radius * mpp, fetchY + radius * mpp);
-        double[] se = toLatLon(projection, centreX + radius * mpp, fetchY - radius * mpp);
+        double[] nw = toLatLon(projection,
+                centreX + (minPx - w / 2f) * mpp, centreY - (minPy - h / 2f) * mpp);
+        double[] se = toLatLon(projection,
+                centreX + (maxPx - w / 2f) * mpp, centreY - (maxPy - h / 2f) * mpp);
         if (nw == null || se == null) return;
 
         double lat = (nw[0] + se[0]) / 2;
@@ -153,10 +162,12 @@ public final class TileLayer {
         // five levels down covers two and a half miles in a few dozen tiles, and it caches
         // well.
         float aheadM = 2.5f * 1609.34f;
+        float midY = (minPy + maxPy) / 2f;
+        float midWorldY = centreY - (midY - h / 2f) * mpp;
         for (int k = 4; k <= 5; k++) {
             int az = Math.max(3, z - k);
-            double[] an = toLatLon(projection, centreX - aheadM, fetchY + aheadM);
-            double[] as = toLatLon(projection, centreX + aheadM, fetchY - aheadM);
+            double[] an = toLatLon(projection, centreX - aheadM, midWorldY + aheadM);
+            double[] as = toLatLon(projection, centreX + aheadM, midWorldY - aheadM);
             if (an == null || as == null) continue;
             int ax0 = lon2tile(Math.min(an[1], as[1]), az) - 1;
             int ax1 = lon2tile(Math.max(an[1], as[1]), az) + 1;
@@ -197,7 +208,9 @@ public final class TileLayer {
         int nearRings = 6;                      // about 1,500 px at 256 px a tile
         int queued = 0;
         // never queue anything the view could not show anyway
-        int showRing = tiltOn ? (int) (tiltRadius / 256f) + 2 : maxRing;
+        float reachPx = Math.max(Math.max(Math.abs(minPx - w / 2f), Math.abs(maxPx - w / 2f)),
+                Math.max(Math.abs(minPy - h / 2f), Math.abs(maxPy - h / 2f)));
+        int showRing = (int) (reachPx / 256f) + 2;
         for (int r = 0; r <= maxRing && r <= showRing && queued < budget; r++) {
             if (r > nearRings && pendingNow >= 20) break;
             for (int dx = -r; dx <= r && queued < budget; dx++) {
@@ -205,10 +218,8 @@ public final class TileLayer {
                     if (Math.max(Math.abs(dx), Math.abs(dy)) != r) continue;
                     int tx = midTx + dx, ty = midTy + dy;
                     if (tx < x0 || tx > x1 || ty < y0 || ty > y1) continue;
-                    int wShift = (r > 6) ? FAR_SHIFT : 0;
-                    if (drawZ - wShift < 3) wShift = 0;
-                    int lz = drawZ - wShift;
-                    int lx = tx >> wShift, ly = ty >> wShift;
+                    int lz = drawZ;
+                    int lx = tx, ly = ty;
                     if (cache.get(key(lz, lx, ly)) != null) continue;
                     if (pending.contains(key(lz, lx, ly))) continue;
                     request(lz, lx, ly);
@@ -220,10 +231,6 @@ public final class TileLayer {
         int drawn = 0;
         int requested = queued;
         java.util.HashSet<String> drawnCoarse = new java.util.HashSet<>();
-        // heading-up rotates the canvas, so a tile can appear on screen from as far out
-        // as the screen diagonal - but no further. The old margin of one and a half
-        // screen heights drew well over a thousand tiles a frame.
-        float margin = 0.5f * (float) Math.hypot(w, h) + 120f;
 
         for (int tx = x0; tx <= x1; tx++) {
             for (int ty = y0; ty <= y1; ty++) {
@@ -245,43 +252,14 @@ public final class TileLayer {
                 float top = Math.min(Math.min(p0[1], p1[1]), Math.min(p2[1], p3[1]));
                 float bottom = Math.max(Math.max(p0[1], p1[1]), Math.max(p2[1], p3[1]));
 
-                // Which tiles can be seen. Flat, that is the screen plus the rotation
-                // margin. Tilted, it is a circle from the train: the projection reaches
-                // thousands of pixels past the top of the screen, and testing against the
-                // screen rectangle first is what cut the far field off and left the wedge.
-                if (tiltOn) {
-                    // distance to the tile itself, not to its centre: a tile that only
-                    // clips the edge of the reach still covers part of the view, and
-                    // testing the centre forced the reach to be half a tile wider than it
-                    // needed to be, which is a lot of extra tiles at these zooms
-                    float nx = Math.max(left, Math.min(anchorSx, right));
-                    float ny = Math.max(top, Math.min(anchorSy, bottom));
-                    if (Math.hypot(nx - anchorSx, ny - anchorSy) > tiltRadius) continue;
-                } else if (right < -margin || left > w + margin
-                        || bottom < -margin || top > h + margin) {
-                    continue;
-                }
+                // the area that can be seen, worked out from the transform itself
+                if (right < minPx || left > maxPx || bottom < minPy || top > maxPy) continue;
 
-                // Full detail only near the train. Further out the projection compresses
-                // the ground so hard that a coarse tile is indistinguishable, and asking
-                // for fine tiles across the whole far field was hundreds of them: the
-                // working set did not fit, so tiles were evicted and re-fetched every
-                // frame, which flickered the sharp ones in and out.
-                float tcx = (tiltOn ? (left + right) / 2f : 0f);
-                float tcy = (tiltOn ? (top + bottom) / 2f : 0f);
-                float distToTrain = tiltOn ? (float) Math.hypot(tcx - anchorSx, tcy - anchorSy) : 0f;
-                int wantShift = (tiltOn && distToTrain > FINE_RADIUS_PX) ? FAR_SHIFT : 0;
-                if (drawZ - wantShift < 3) wantShift = 0;
-                // One coarse tile covers a block of fine positions: draw it once, at the
-                // first one encountered, rather than once per position. Testing for the
-                // block corner skipped the strip at the edge of the loop, which is why the
-                // wedges came back.
-                if (wantShift > 0 && !drawnCoarse.add(key(drawZ - wantShift,
-                        tx >> wantShift, ty >> wantShift))) {
-                    continue;
-                }
-                int levelZ = drawZ - wantShift;
-                int levelX = tx >> wantShift, levelY = ty >> wantShift;
+                // Full detail everywhere the view reaches: any level split showed as a band
+                // of soft imagery partway up the screen.
+                int wantShift = 0;
+                int levelZ = drawZ;
+                int levelX = tx, levelY = ty;
                 Bitmap bmp = cache.get(key(levelZ, levelX, levelY));
                 // A missing tile falls back to its nearest cached ancestor, stretched to
                 // fit the same square. That way there is never a hole in the imagery: the

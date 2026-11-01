@@ -885,25 +885,40 @@ public class MapView extends View {
         float minY = centreY - reach, maxY = centreY + reach;
 
         if (satellite && tiles != null && data != null) {
-            // Tiles are fetched over the network, so this reach is set by what the
-            // tilted view actually needs rather than by the vector cull: at 40 degrees
-            // the top of the screen sits several screen-heights above the train, and
-            // anything short of this leaves the black wedge at the top.
-            float asx = halfW, asy = halfH;
-            if (pos != null && pos.valid) {
-                asx = halfW + (pos.x - centreX) / mpp;
-                asy = halfH - (pos.y - centreY) / mpp;
-            }
-            float tiltRadius = 0f;
+            // Work out exactly which part of the flat map the screen is showing, by taking
+            // the four screen corners back through the transform the canvas applies. Every
+            // estimate of this - a radius, a margin, a screen height - has left a wedge at
+            // the top somewhere, because the tilt makes the visible region a trapezoid that
+            // nothing as simple as a radius describes.
+            float boxMinX = 0f, boxMinY = 0f, boxMaxX = 0f, boxMaxY = 0f;
             if (tiltActive) {
-                // the tile layer tests each tile against its own edge, so a small margin is
-                // enough: testing the centre needed half a tile more than this
-                tiltRadius = Math.max(Math.max(asy - tiltTopPre, tiltBottomPre - asy),
-                        0.5f * (float) Math.hypot(getWidth(), getHeight())) + 200f;
+                float[] corner = new float[8];
+                for (int i = 0; i < 4; i++) {
+                    corner[i * 2] = (i == 1 || i == 3) ? getWidth() : 0f;
+                    corner[i * 2 + 1] = (i >= 2) ? getHeight() : 0f;
+                }
+                tiltInverse.mapPoints(corner);            // screen -> before the tilt
+                double b = Math.toRadians(bearing);        // and undo the canvas rotation
+                float cb = (float) Math.cos(b), sb = (float) Math.sin(b);
+                boxMinX = Float.MAX_VALUE;
+                boxMinY = Float.MAX_VALUE;
+                boxMaxX = -Float.MAX_VALUE;
+                boxMaxY = -Float.MAX_VALUE;
+                for (int i = 0; i < 4; i++) {
+                    float px = corner[i * 2], py = corner[i * 2 + 1] - anchorY;
+                    float dx = px - halfW, dy = py - halfH;
+                    float rx = halfW + dx * cb - dy * sb;
+                    float ry = halfH + dx * sb + dy * cb;
+                    boxMinX = Math.min(boxMinX, rx);
+                    boxMaxX = Math.max(boxMaxX, rx);
+                    boxMinY = Math.min(boxMinY, ry);
+                    boxMaxY = Math.max(boxMaxY, ry);
+                }
             }
             tiles.draw(canvas, data.projection, centreX, centreY, mpp,
                     getWidth(), getHeight(), headingUp ? anchorY : 0f,
-                    tiltActive ? 2.8f : 1f, tiltActive, asx, asy, tiltRadius);
+                    tiltActive ? 2.8f : 1f, tiltActive,
+                    boxMinX, boxMinY, boxMaxX, boxMaxY);
         }
         // Both long lines are projected here rather than left to the canvas transform.
         // Under the perspective a stroke near the horizon is scaled without limit, which
