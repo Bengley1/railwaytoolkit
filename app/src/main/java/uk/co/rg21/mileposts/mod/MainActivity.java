@@ -3447,6 +3447,41 @@ public class MainActivity extends Activity implements LocationListener {
         return gpsLost ? inTunnelName : null;
     }
 
+    /**
+     * Track the station whose approach call should stay on screen. The hold starts inside
+     * the mile approach, and ends 200 m beyond the station, or as soon as the train has
+     * stopped there and begun moving again.
+     */
+    private void updateApproachHold(RailData.Wpt next, float metresAhead) {
+        if (holdStation != null) {
+            if (holdStopped && effectiveSpeedMps() > STOPPED_MPS) {
+                holdStation = null;               // stopped there, now on the move again
+                return;
+            }
+            float along = metresAlongRoute();
+            if (!Float.isNaN(along) && along - holdAlongM > 200f) {
+                holdStation = null;               // well past it now
+                return;
+            }
+        }
+        if (holdStation == null && next != null && metresAhead > 0f
+                && metresAhead <= STATION_APPROACH_M
+                && (RouteHolder.route == null || !isSkippedStop(next))) {
+            holdStation = next;
+            float along = metresAlongRoute();
+            float ahead = RouteHolder.route == null ? metresAhead : nextStationAlongM;
+            holdAlongM = Float.isNaN(along) ? ahead : along + ahead;
+            holdStopped = false;
+        }
+    }
+
+    /** Metres along the current route, or NaN when there is no route. */
+    private float metresAlongRoute() {
+        if (RouteHolder.route == null) return Float.NaN;
+        float[] p = routeProjection();
+        return p == null ? Float.NaN : p[1];
+    }
+
     private String approachAhead() {
         if (features == null || !features.loaded || data == null) return null;
         if (pos == null || !pos.valid || pos.line == null || pos.line.isEmpty()) return null;
@@ -3493,6 +3528,11 @@ public class MainActivity extends Activity implements LocationListener {
     private float nextStationAlongM;
     /** Station we are standing at, or null. */
     private RailData.Wpt atStationWpt;
+    /** Station whose approach call is being held past the station, or null. */
+    private RailData.Wpt holdStation;
+    /** Metres along the route of that station, and whether we stopped at it. */
+    private float holdAlongM;
+    private boolean holdStopped;
     private String lastPickName;
     /** True while the map is temporarily north-up because a searched location was picked. */
     private boolean temporaryNorthUp;
@@ -4062,9 +4102,24 @@ public class MainActivity extends Activity implements LocationListener {
                 metresAhead = Math.abs(next.dist - pos.dist) * 1609.344f;
             }
         }
+        // An approach call is worth keeping past the station itself: a badge that vanishes
+        // the instant the mileage reaches nought is easy to miss, and the train's rear is
+        // still passing the platform. It is held until 200 m beyond it, unless the train
+        // actually stopped there and has set off again, in which case it has served its
+        // purpose.
+        updateApproachHold(next, metresAhead);
         // one badge, either where we are stopped or what we are running up to
         if (atStation != null) {
             info.add("At " + atStation);
+            if (holdStation != null && sameSpot(atStationWpt, holdStation)) holdStopped = true;
+        } else if (holdStation != null) {
+            boolean stillApproaching = next != null && sameSpot(next, holdStation)
+                    && metresAhead > 0f;
+            if (stillApproaching) {
+                info.add("Approaching " + holdStation.name + "   " + dist(metresAhead));
+            } else {
+                info.add("Approaching " + holdStation.name);
+            }
         } else if (next != null && metresAhead > 0f) {
             // inside a mile the countdown becomes an approach call
             boolean onPattern = RouteHolder.route == null || !isSkippedStop(next);
