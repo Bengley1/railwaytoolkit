@@ -35,8 +35,8 @@ public class MapView extends View {
     private static final float HALO_STROKE_RATIO = 0.13f;
     private float anchorY = 0f;
     /** Sat-nav tilt: view the flat map from above and behind rather than straight down. */
-    private static final float TILT_DEG = 22f;
-    private static final float TILT_EYE_PX = 6000f;
+    private static final float TILT_DEG = 55f;
+    private static final float TILT_EYE_PX = 9000f;
     private final android.graphics.Matrix tiltMatrix = new android.graphics.Matrix();
     private final android.graphics.Matrix tiltInverse = new android.graphics.Matrix();
     private boolean tiltActive;
@@ -538,7 +538,7 @@ public class MapView extends View {
             float u = rx - px, v = ry - py;
             // past the horizon the division flips sign and the label would be thrown to
             // the far side of the screen; park it well off-screen instead
-            if (v < tiltSafeV) {
+            if (v < tiltSafeV || v > tiltSafeBack) {
                 p[0] = -1e6f;
                 p[1] = -1e6f;
                 return;
@@ -553,6 +553,17 @@ public class MapView extends View {
         }
         p[0] = rx;
         p[1] = ry;
+    }
+
+    /**
+     * Map-space screen point to final screen point, returning false when it lies past the
+     * tilt's horizon. Used to draw the long polylines with an identity canvas: leaving
+     * them under the perspective meant a stroke near the horizon was scaled without limit
+     * and filled the screen with track colour.
+     */
+    private boolean projectPoint(float[] p) {
+        screenPoint(p);
+        return p[0] != -1e6f;
     }
 
     private void drawTextUpright(Canvas c, String s, float x, float y, Paint p) {
@@ -735,7 +746,7 @@ public class MapView extends View {
 
     /** The tilt shows far more ground ahead than the plain screen rectangle contains. */
     private float reachScale() {
-        return tiltActive ? 2.8f : 1f;
+        return tiltActive ? 3.6f : 1f;
     }
 
     @Override
@@ -814,21 +825,26 @@ public class MapView extends View {
             // anything short of this leaves the black wedge at the top.
             tiles.draw(canvas, data.projection, centreX, centreY, mpp,
                     getWidth(), getHeight(), headingUp ? anchorY : 0f,
-                    tiltActive ? 1.55f : 1f);
+                    tiltActive ? 2.6f : 1f, tiltActive,
+                    tiltPivotY + tiltSafeV, tiltPivotY + tiltSafeBack);
         }
+        // Both long lines are projected here rather than left to the canvas transform.
+        // Under the perspective a stroke near the horizon is scaled without limit, which
+        // painted the whole screen in track colour at some zoom levels.
+        canvas.save();
+        canvas.setMatrix(null);
         for (RailData.Part p : data.parts) {
             if (p.maxX < minX || p.minX > maxX || p.maxY < minY || p.minY > maxY) continue;
             path.reset();
             boolean started = false;
             for (RailData.Pt pt : p.pts) {
-                float sx = halfW + (pt.x - centreX) / mpp;
-                float sy = halfH - (pt.y - centreY) / mpp;
-                if (tiltOut(sy)) {
+                float[] s = {halfW + (pt.x - centreX) / mpp, halfH - (pt.y - centreY) / mpp};
+                if (!projectPoint(s)) {
                     started = false;   // break the line rather than wrap it
                     continue;
                 }
-                if (!started) { path.moveTo(sx, sy); started = true; }
-                else path.lineTo(sx, sy);
+                if (!started) { path.moveTo(s[0], s[1]); started = true; }
+                else path.lineTo(s[0], s[1]);
             }
             canvas.drawPath(path, pTrack);
         }
@@ -837,17 +853,18 @@ public class MapView extends View {
             path.reset();
             boolean routeStarted = false;
             for (int i = 0; i < routeX.length; i++) {
-                float sx = halfW + (routeX[i] - centreX) / mpp;
-                float sy = halfH - (routeY[i] - centreY) / mpp;
-                if (tiltOut(sy)) {
+                float[] s = {halfW + (routeX[i] - centreX) / mpp,
+                        halfH - (routeY[i] - centreY) / mpp};
+                if (!projectPoint(s)) {
                     routeStarted = false;
                     continue;
                 }
-                if (!routeStarted) { path.moveTo(sx, sy); routeStarted = true; }
-                else path.lineTo(sx, sy);
+                if (!routeStarted) { path.moveTo(s[0], s[1]); routeStarted = true; }
+                else path.lineTo(s[0], s[1]);
             }
             canvas.drawPath(path, pRoute);
         }
+        canvas.restore();
 
         // Town and village names come first, underneath everything else: they are
         // context for pinpointing where the train is, and a station label must win the

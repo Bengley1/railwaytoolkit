@@ -35,7 +35,7 @@ public final class TileLayer {
     // compressed into a thin band at the top but still needs real tiles. With the old
     // 1024-entry cache the visible set no longer fitted, so tiles were evicted and
     // re-requested every frame, which showed up as constant flicker.
-    private final LruCache<String, Bitmap> cache = new LruCache<String, Bitmap>(4096) {
+    private final LruCache<String, Bitmap> cache = new LruCache<String, Bitmap>(8192) {
         @Override
         protected int sizeOf(String key, Bitmap value) {
             return 1;
@@ -70,6 +70,20 @@ public final class TileLayer {
      */
     public void draw(Canvas canvas, String projection, float centreX, float centreY,
                      float mpp, int w, int h, float anchorY, float reachScale) {
+        draw(canvas, projection, centreX, centreY, mpp, w, h, anchorY, reachScale,
+                false, 0f, 0f);
+    }
+
+    /**
+     * @param tiltOn  drawn through the perspective tilt, in which case tiles outside
+     *                [minY, maxY] are past the horizon and must not be drawn: a tile
+     *                that straddles it is projected inverted and paints the screen.
+     * @param minY    upper limit, in pre-tilt screen y
+     * @param maxY    lower limit, in pre-tilt screen y
+     */
+    public void draw(Canvas canvas, String projection, float centreX, float centreY,
+                     float mpp, int w, int h, float anchorY, float reachScale,
+                     boolean tiltOn, float minY, float maxY) {
         if (mpp <= 0) return;
 
         // heading-up translates the canvas, so the world point at the centre of the
@@ -141,6 +155,8 @@ public final class TileLayer {
                         || bottom < -margin || top > h + margin) {
                     continue;
                 }
+                // and never draw past the tilt's horizon: the projection inverts there
+                if (tiltOn && (top < minY || bottom > maxY)) continue;
 
                 Bitmap bmp = cache.get(key(z, tx, ty));
                 if (bmp == null) {
