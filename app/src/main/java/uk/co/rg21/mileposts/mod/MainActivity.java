@@ -545,7 +545,8 @@ public class MainActivity extends Activity implements LocationListener {
         offsetFoot.setVisibility(View.GONE);
         FrameLayout.LayoutParams footLp = new FrameLayout.LayoutParams(-2, -2,
                 Gravity.BOTTOM | Gravity.END);
-        footLp.rightMargin = sp * 3;
+        // hard into the corner, clear only of the rounded screen edge
+        footLp.rightMargin = (int) (4 * getResources().getDisplayMetrics().density);
         footLp.bottomMargin = (int) (2 * getResources().getDisplayMetrics().density);
         root.addView(offsetFoot, footLp);
 
