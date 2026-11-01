@@ -74,6 +74,8 @@ public class MainActivity extends Activity implements LocationListener {
     private float simLever;
     private float simMps;
     private PowerBrakeView powerBrake;
+    /** Synthesised traction whine, only while a simulated run is going. */
+    private EngineSound engineSound;
     private boolean simStraight;
     private float simAx, simAy, simBx, simBy, simStraightLen, simStraightDist;
     private String simLineName;
@@ -2145,6 +2147,8 @@ public class MainActivity extends Activity implements LocationListener {
         super.onPause();
         // no fixes arrive while paused, so stop the interpolation frame loop
         cancelFrame();
+        // and the simulated whine has no business playing over whatever comes next
+        if (engineSound != null) engineSound.stop();
         if (lm != null) {
             try {
                 lm.removeUpdates(this);
@@ -2920,6 +2924,10 @@ public class MainActivity extends Activity implements LocationListener {
             powerBrake.setLever(0f);
             powerBrake.setVisibility(View.VISIBLE);
         }
+        // the whine goes with the run, starting from silence at 0 mph
+        if (engineSound == null) engineSound = new EngineSound();
+        engineSound.setState(0f, 0f);
+        engineSound.start();
 
         if (planRoute) {
             RouteHolder.simulating = true;
@@ -3073,13 +3081,14 @@ public class MainActivity extends Activity implements LocationListener {
         stickyPick = null;
         stickyAlong = 0f;
         lastPickName = null;
-        // the lever goes with the run, whether or not the tick had started
+        // the lever and the whine go with the run, whether or not the tick had started
         simLever = 0f;
         simMps = 0f;
         if (powerBrake != null) {
             powerBrake.setLever(0f);
             powerBrake.setVisibility(View.GONE);
         }
+        if (engineSound != null) engineSound.stop();
         if (!simRunning) {
             RouteHolder.simulating = false;
             return;
@@ -3130,6 +3139,7 @@ public class MainActivity extends Activity implements LocationListener {
             if (simMps > SIM_MAX_MPS) simMps = SIM_MAX_MPS;
             simMph = simMps / 0.44704f;
             speedMps = simMps;
+            if (engineSound != null) engineSound.setState(simMph, simLever);
             haveSpeedFix = true;   // the simulation's speed is authoritative for the run
             float step = speedMps * dt;
 
