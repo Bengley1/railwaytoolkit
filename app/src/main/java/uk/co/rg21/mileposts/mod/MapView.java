@@ -49,6 +49,8 @@ public class MapView extends View {
     /** Pivot the tilt is applied about, and the pre-tilt distance still safe to draw. */
     private float tiltPivotX, tiltPivotY;
     private float tiltSafeV;      // ahead: negative limit
+    /** Pre-tilt screen y of the top and bottom of the visible screen. */
+    private float tiltTopPre, tiltBottomPre;
     private float tiltSafeBack;   // behind: positive limit
     private long lastInteraction = 0L;
     private long movingSince = 0L;
@@ -740,6 +742,11 @@ public class MapView extends View {
         // flickered while moving: geometry sweeping across the singularity. Keep clear of
         // it by a wide margin.
         tiltSafeV = -0.75f * (TILT_EYE_PX / Math.max(0.01f, sin));
+        // where the top and bottom of the screen land before the projection, which is
+        // how far from the train the imagery has to reach
+        tiltTopPre = pivotY + (-pivotY * d) / (cos * d - pivotY * sin);
+        float belowPivot = getHeight() - pivotY;
+        tiltBottomPre = pivotY + (belowPivot * d) / (cos * d + belowPivot * sin);
         // Behind the pivot the divisor shrinks the other way and flips at d/s, which drew
         // a line sections-worth of track across the whole screen in the track colour.
         tiltSafeBack = 0.80f * (TILT_EYE_PX / Math.max(0.01f, sin));
@@ -874,10 +881,19 @@ public class MapView extends View {
             // tilted view actually needs rather than by the vector cull: at 40 degrees
             // the top of the screen sits several screen-heights above the train, and
             // anything short of this leaves the black wedge at the top.
+            float asx = halfW, asy = halfH;
+            if (pos != null && pos.valid) {
+                asx = halfW + (pos.x - centreX) / mpp;
+                asy = halfH - (pos.y - centreY) / mpp;
+            }
+            float tiltRadius = 0f;
+            if (tiltActive) {
+                tiltRadius = Math.max(Math.max(asy - tiltTopPre, tiltBottomPre - asy),
+                        0.5f * (float) Math.hypot(getWidth(), getHeight())) + 300f;
+            }
             tiles.draw(canvas, data.projection, centreX, centreY, mpp,
                     getWidth(), getHeight(), headingUp ? anchorY : 0f,
-                    tiltActive ? 2.6f : 1f, tiltActive,
-                    tiltPivotY + tiltSafeV, tiltPivotY + tiltSafeBack);
+                    tiltActive ? 2.6f : 1f, tiltActive, asx, asy, tiltRadius);
         }
         // Both long lines are projected here rather than left to the canvas transform.
         // Under the perspective a stroke near the horizon is scaled without limit, which

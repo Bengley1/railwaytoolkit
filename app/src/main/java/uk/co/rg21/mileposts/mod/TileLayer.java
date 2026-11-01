@@ -35,12 +35,15 @@ public final class TileLayer {
     // compressed into a thin band at the top but still needs real tiles. With the old
     // 1024-entry cache the visible set no longer fitted, so tiles were evicted and
     // re-requested every frame, which showed up as constant flicker.
-    private final LruCache<String, Bitmap> cache = new LruCache<String, Bitmap>(8192) {
-        @Override
-        protected int sizeOf(String key, Bitmap value) {
-            return 1;
-        }
-    };
+    /** Bitmap budget. Counting entries hid the real cost: 8,192 tiles is two gigabytes. */
+    private static final int CACHE_BYTES = 192 * 1024 * 1024;
+    private final LruCache<String, Bitmap> cache =
+            new LruCache<String, Bitmap>(CACHE_BYTES) {
+                @Override
+                protected int sizeOf(String key, Bitmap value) {
+                    return value.getByteCount();
+                }
+            };
     private final Set<String> pending = new HashSet<String>();
     private final ExecutorService pool = Executors.newFixedThreadPool(4);
     private final File dir;
@@ -71,19 +74,19 @@ public final class TileLayer {
     public void draw(Canvas canvas, String projection, float centreX, float centreY,
                      float mpp, int w, int h, float anchorY, float reachScale) {
         draw(canvas, projection, centreX, centreY, mpp, w, h, anchorY, reachScale,
-                false, 0f, 0f);
+                false, 0f, 0f, 0f);
     }
 
     /**
-     * @param tiltOn  drawn through the perspective tilt, in which case tiles outside
-     *                [minY, maxY] are past the horizon and must not be drawn: a tile
-     *                that straddles it is projected inverted and paints the screen.
-     * @param minY    upper limit, in pre-tilt screen y
-     * @param maxY    lower limit, in pre-tilt screen y
+     * @param tiltOn     drawn through the perspective tilt, where the view reaches far
+     *                   beyond the screen rectangle in one direction
+     * @param anchorSx   the train, in pre-tilt screen coordinates
+     * @param anchorSy   the train, in pre-tilt screen coordinates
+     * @param tiltRadius how far from the train the tilted view can reach, in pixels
      */
     public void draw(Canvas canvas, String projection, float centreX, float centreY,
                      float mpp, int w, int h, float anchorY, float reachScale,
-                     boolean tiltOn, float minY, float maxY) {
+                     boolean tiltOn, float anchorSx, float anchorSy, float tiltRadius) {
         if (mpp <= 0) return;
 
         // heading-up translates the canvas, so the world point at the centre of the
@@ -149,6 +152,23 @@ public final class TileLayer {
         x1 = Math.min(maxTile, x1 + 1);
         y1 = Math.min(maxTile, y1 + 1);
 
+        // Warm a coarse level under the view first: it is a few dozen tiles, it caches
+        // well, and it is what the per-tile fallback draws when a fine tile is missing.
+        int cz = Math.max(3, drawZ - 3);
+        int cx0 = lon2tile(Math.min(nw[1], se[1]), cz);
+        int cx1 = lon2tile(Math.max(nw[1], se[1]), cz);
+        int cy0 = lat2tile(Math.max(nw[0], se[0]), cz);
+        int cy1 = lat2tile(Math.min(nw[0], se[0]), cz);
+        int coarse = 0;
+        for (int tx = cx0; tx <= cx1 && coarse < 48; tx++) {
+            for (int ty = cy0; ty <= cy1 && coarse < 48; ty++) {
+                if (cache.get(key(cz, tx, ty)) == null && !pending.contains(key(cz, tx, ty))) {
+                    request(cz, tx, ty);
+                    coarse++;
+                }
+            }
+        }
+
         int drawn = 0;
         int requested = 0;
         // heading-up rotates the canvas, so a tile can appear on screen from as far out
@@ -182,24 +202,47 @@ public final class TileLayer {
                         || bottom < -margin || top > h + margin) {
                     continue;
                 }
-                // and never draw past the tilt's horizon: the projection inverts there
-                if (tiltOn && (top < minY || bottom > maxY)) continue;
+                // under the tilt the visible ground is a trapezoid reaching far past the
+                // screen; a circle from the train covers it, and covers the rotation too
+                if (tiltOn) {
+                    float tcx = (left + right) / 2f, tcy = (top + bottom) / 2f;
+                    if (Math.hypot(tcx - anchorSx, tcy - anchorSy) > tiltRadius) continue;
+                }
 
                 Bitmap bmp = cache.get(key(drawZ, tx, ty));
-                if (bmp == null) {
+                if (bmp == null && requested < 220) {
                     // ask for the level we want even while showing the one we have
-                    if (requested < 220) {
-                        request(z, tileAt(tx, drawZ, z), tileAt(ty, drawZ, z));
-                        requested++;
-                    }
-                    continue;
+                    request(z, tileAt(tx, drawZ, z), tileAt(ty, drawZ, z));
+                    requested++;
                 }
-                float[] src = {0f, 0f, bmp.getWidth(), 0f, bmp.getWidth(), bmp.getHeight(),
-                        0f, bmp.getHeight()};
+                // A missing tile falls back to its nearest cached ancestor, stretched to
+                // fit the same square. That way there is never a hole in the imagery: the
+                // coarse levels are few, cheap and stay in cache, so something is always
+                // there to draw.
+                int shift = 0;
+                Bitmap draw = bmp;
+                while (draw == null && shift < 6) {
+                    shift++;
+                    int az = drawZ - shift;
+                    if (az < 3) break;
+                    draw = cache.get(key(az, tx >> shift, ty >> shift));
+                }
+                if (draw == null) continue;
+                float[] src;
+                if (shift == 0) {
+                    src = new float[]{0f, 0f, draw.getWidth(), 0f, draw.getWidth(),
+                            draw.getHeight(), 0f, draw.getHeight()};
+                } else {
+                    float fw = draw.getWidth() / (float) (1 << shift);
+                    float fh = draw.getHeight() / (float) (1 << shift);
+                    float ox = (tx - ((tx >> shift) << shift)) * fw;
+                    float oy = (ty - ((ty >> shift) << shift)) * fh;
+                    src = new float[]{ox, oy, ox + fw, oy, ox + fw, oy + fh, ox, oy + fh};
+                }
                 float[] dst = {p0[0], p0[1], p1[0], p1[1], p2[0], p2[1], p3[0], p3[1]};
                 Matrix m = new Matrix();
                 m.setPolyToPoly(src, 0, dst, 0, 4);
-                canvas.drawBitmap(bmp, m, paint);
+                canvas.drawBitmap(draw, m, paint);
                 drawn++;
             }
         }
