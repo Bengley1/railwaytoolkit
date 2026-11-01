@@ -30,6 +30,12 @@ public class MainActivity extends Activity implements LocationListener {
     private static final float MARK_MIN_SPEED_MPS = 0.4f;
     /** How much of each fix's track distance the countdown adopts over its own integral. */
     private static final float MARK_RECONCILE_WEIGHT = 0.6f;
+    /** Driving the simulation: roughly a modern EMU under power and on the brake. */
+    private static final float SIM_ACCEL_MPS2 = 0.70f;
+    private static final float SIM_BRAKE_MPS2 = 0.95f;
+    /** Rolling resistance when the lever is off, so a coast decays gently. */
+    private static final float SIM_COAST_MPS2 = 0.08f;
+    private static final float SIM_MAX_MPS = 89.4f;          // 200 mph ceiling
     /** A station within this distance is called out as an approach rather than "Next". */
     private static final float STATION_APPROACH_M = 1609.344f;
     /** At or below this speed (m/s) the train counts as stopped, ~2 mph. */
@@ -64,6 +70,10 @@ public class MainActivity extends Activity implements LocationListener {
     private float simDist;
     private float simMph = 100f;
     private float pendingSimMph = -1f;
+    /** +1 full brake, -1 full power, 0 off; only meaningful while simulating. */
+    private float simLever;
+    private float simMps;
+    private PowerBrakeView powerBrake;
     private boolean simStraight;
     private float simAx, simAy, simBx, simBy, simStraightLen, simStraightDist;
     private String simLineName;
@@ -490,6 +500,18 @@ public class MainActivity extends Activity implements LocationListener {
         root.addView(trainBtn, trainLp);
         trainLengthM = prefs.getFloat("trainLengthM", 0f);
         updateTrainBtn();
+
+        // Power/brake lever, shown only while a simulation is running. Down is power,
+        // up is brake, the middle is off, the way a driver's controller works.
+        powerBrake = new PowerBrakeView(this);
+        int pbW = (int) (74 * getResources().getDisplayMetrics().density);
+        int pbH = (int) (330 * getResources().getDisplayMetrics().density);
+        FrameLayout.LayoutParams pbLp = new FrameLayout.LayoutParams(pbW, pbH,
+                Gravity.END | Gravity.CENTER_VERTICAL);
+        pbLp.rightMargin = (int) (2 * getResources().getDisplayMetrics().density);
+        powerBrake.setVisibility(View.GONE);
+        powerBrake.setOnLever(v -> simLever = v);
+        root.addView(powerBrake, pbLp);
 
         // offset readout sits just above the TL button; while a countdown runs it shows
         // that instead, which is why the button can stay small
@@ -2023,7 +2045,9 @@ public class MainActivity extends Activity implements LocationListener {
         skippedStops.clear();
         routeStopsCache = null;
         applyRoute();
-        if (pendingSimMph > 0) {
+        // pendingSimMph is -1 when no run is waiting; 0 is a legitimate starting speed
+        // now that the lever provides the power
+        if (pendingSimMph >= 0f) {
             simMph = pendingSimMph;
             pendingSimMph = -1f;
             startRouteSimulation();
@@ -2741,12 +2765,6 @@ public class MainActivity extends Activity implements LocationListener {
         });
         box.addView(toBox);
 
-        final android.widget.EditText speedBox = new android.widget.EditText(this);
-        speedBox.setHint("Speed (mph)");
-        speedBox.setText("100");
-        speedBox.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-        box.addView(speedBox);
-
         final android.widget.CheckBox planBox = new android.widget.CheckBox(this);
         planBox.setText("Plan a route for the simulation");
         planBox.setChecked(true);
@@ -2756,15 +2774,9 @@ public class MainActivity extends Activity implements LocationListener {
                 .setTitle("Simulate run")
                 .setView(box)
                 .setPositiveButton("Start", (d, w) -> {
-                    float mph = 100f;
-                    try {
-                        mph = Float.parseFloat(speedBox.getText().toString().trim());
-                    } catch (Exception ignored) {
-                    }
-                    if (mph < 1f) mph = 1f;
-                    if (mph > 2000f) mph = 2000f;   // testing speeds
+                    // always from a stand: the power/brake lever does the rest
                     beginSimulation(plainName(fromBox.getText().toString()),
-                            plainName(toBox.getText().toString()), mph, planBox.isChecked());
+                            plainName(toBox.getText().toString()), 0f, planBox.isChecked());
                 })
                 .setNegativeButton("Cancel", null)
                 .show();
@@ -2901,7 +2913,13 @@ public class MainActivity extends Activity implements LocationListener {
 
         stopSimulation();
         simMph = mph;
+        simMps = mph * 0.44704f;
+        simLever = 0f;
         simStraight = !planRoute;
+        if (powerBrake != null) {
+            powerBrake.setLever(0f);
+            powerBrake.setVisibility(View.VISIBLE);
+        }
 
         if (planRoute) {
             RouteHolder.simulating = true;
@@ -2981,7 +2999,7 @@ public class MainActivity extends Activity implements LocationListener {
             simRunning = true;
             invalidateOptionsMenu();
             android.widget.Toast.makeText(this,
-                    "Simulating " + Math.round(mph) + " mph without a route",
+                    "Simulating - lever for power and brake",
                     android.widget.Toast.LENGTH_SHORT).show();
             simHandler.post(simTick);
         }
@@ -2998,7 +3016,7 @@ public class MainActivity extends Activity implements LocationListener {
         simRunning = true;
         invalidateOptionsMenu();
         android.widget.Toast.makeText(this,
-                "Simulating route at " + Math.round(simMph) + " mph",
+                "Simulating - lever for power and brake",
                 android.widget.Toast.LENGTH_SHORT).show();
         simHandler.post(simTick);
     }
@@ -3055,6 +3073,13 @@ public class MainActivity extends Activity implements LocationListener {
         stickyPick = null;
         stickyAlong = 0f;
         lastPickName = null;
+        // the lever goes with the run, whether or not the tick had started
+        simLever = 0f;
+        simMps = 0f;
+        if (powerBrake != null) {
+            powerBrake.setLever(0f);
+            powerBrake.setVisibility(View.GONE);
+        }
         if (!simRunning) {
             RouteHolder.simulating = false;
             return;
@@ -3094,7 +3119,17 @@ public class MainActivity extends Activity implements LocationListener {
             float dt = lastSimMs == 0L ? 0.05f : (now - lastSimMs) / 1000f;
             lastSimMs = now;
             if (dt > 0.5f) dt = 0.5f;                // do not leap after a pause
-            speedMps = simMph * 0.44704f;
+            // Power and brake, integrated the way a train gathers and loses speed: a
+            // rise and fall over tens of seconds rather than an instant set speed.
+            float accel;
+            if (simLever > 0.03f) accel = -SIM_BRAKE_MPS2 * simLever;
+            else if (simLever < -0.03f) accel = SIM_ACCEL_MPS2 * -simLever;
+            else accel = -SIM_COAST_MPS2;
+            simMps += accel * dt;
+            if (simMps < 0f) simMps = 0f;
+            if (simMps > SIM_MAX_MPS) simMps = SIM_MAX_MPS;
+            simMph = simMps / 0.44704f;
+            speedMps = simMps;
             haveSpeedFix = true;   // the simulation's speed is authoritative for the run
             float step = speedMps * dt;
 
