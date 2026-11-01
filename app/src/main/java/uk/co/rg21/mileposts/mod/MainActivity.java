@@ -127,6 +127,7 @@ public class MainActivity extends Activity implements LocationListener {
                     if (pos == null || lineView == null || mapView == null) return;
                     long now = android.os.SystemClock.elapsedRealtime();
                     gpsLost = lastFixClockMs > 0L && now - lastFixClockMs > GPS_LOST_MS;
+                    updateGpsIcon();
                     // Entering a tunnel is judged by the loss itself, but only when a
                     // tunnel on this line is due: a loss anywhere else is just a loss.
                     if (!gpsLost) {
@@ -195,6 +196,10 @@ public class MainActivity extends Activity implements LocationListener {
     private final android.os.Handler markHandler =
             new android.os.Handler(android.os.Looper.getMainLooper());
     private android.widget.TextView offsetText;
+    /** Red satellite, shown above the TL button when no fix has arrived for a while. */
+    private android.widget.ImageView gpsLostIcon;
+    /** When the activity started, so the icon does not appear before a first fix can. */
+    private long startedMs;
     private final android.os.Handler followHandler =
             new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable followTick = new Runnable() {
@@ -230,6 +235,7 @@ public class MainActivity extends Activity implements LocationListener {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        startedMs = android.os.SystemClock.elapsedRealtime();
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
@@ -527,6 +533,18 @@ public class MainActivity extends Activity implements LocationListener {
         offLp.rightMargin = sp * 3;
         offLp.bottomMargin = bottomInset + trainSize + sp;
         root.addView(offsetText, offLp);
+
+        // no fix for a while: a red satellite above the button says so
+        gpsLostIcon = new android.widget.ImageView(this);
+        gpsLostIcon.setImageResource(R.drawable.ic_no_gps);
+        gpsLostIcon.setVisibility(View.GONE);
+        int gpsSize = (int) (22 * getResources().getDisplayMetrics().density);
+        FrameLayout.LayoutParams gpsLp = new FrameLayout.LayoutParams(gpsSize, gpsSize,
+                Gravity.BOTTOM | Gravity.END);
+        gpsLp.rightMargin = sp * 3 + (trainSize - gpsSize) / 2;
+        gpsLp.bottomMargin = bottomInset + trainSize + (int) (24 * getResources()
+                .getDisplayMetrics().density);
+        root.addView(gpsLostIcon, gpsLp);
 
         // "which line?" prompt: a slim bar that asks the driver instead of guessing
         linePrompt = new android.widget.LinearLayout(this);
@@ -3875,6 +3893,20 @@ public class MainActivity extends Activity implements LocationListener {
     }
 
     /** Build or reuse the badge views, one rounded box per line of information. */
+    /**
+     * Show the red satellite when no fix has arrived for a while. Before the first fix
+     * ever arrives it waits a few seconds, so the icon means "lost" rather than "starting
+     * up", and it stays out of the way entirely during a simulated run.
+     */
+    private void updateGpsIcon() {
+        if (gpsLostIcon == null) return;
+        long now = android.os.SystemClock.elapsedRealtime();
+        boolean lost = lastFixClockMs > 0L
+                ? now - lastFixClockMs > GPS_LOST_MS
+                : now - startedMs > 8000L;
+        gpsLostIcon.setVisibility(lost && !simRunning ? View.VISIBLE : View.GONE);
+    }
+
     private void setInfoLines(java.util.List<String> lines) {
         if (infoBar == null) return;
         boolean show = lines != null && !lines.isEmpty() && mapMode;
@@ -4035,6 +4067,7 @@ public class MainActivity extends Activity implements LocationListener {
             if (ap != null) info.add(ap);
         }
         setInfoLines(info);
+        updateGpsIcon();
     }
 
     @Override
