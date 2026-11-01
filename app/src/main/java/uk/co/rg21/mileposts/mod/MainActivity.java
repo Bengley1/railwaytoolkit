@@ -85,6 +85,11 @@ public class MainActivity extends Activity implements LocationListener {
     private String pisArrivedStop;
     /** Set when PIS is switched on, so the departure announcement starts afresh. */
     private boolean pisPendingWelcome;
+    /** What the pattern and destination looked like last time, to spot changes. */
+    private String pisSnapDest;
+    private String pisSnapRoute;
+    private final java.util.LinkedHashMap<String, Float> pisSnapAhead =
+            new java.util.LinkedHashMap<>();
     /** Synthesised traction whine, only while a simulated run is going. */
     private EngineSound engineSound;
     private boolean simStraight;
@@ -520,11 +525,9 @@ public class MainActivity extends Activity implements LocationListener {
         trainLp.bottomMargin = bottomInset;
         root.addView(trainBtn, trainLp);
         trainLengthM = prefs.getFloat("trainLengthM", 0f);
-        pisEnabled = prefs.getBoolean("pis", false);
-        if (pisEnabled) {
-            pis = new PisTts();
-            pis.init(this);
-        }
+        // PIS always starts off, whatever the last session left it at
+        pisEnabled = false;
+        prefs.edit().putBoolean("pis", false).apply();
         updateTrainBtn();
 
         // Power/brake lever, shown only while a simulation is running. Down is power,
@@ -3583,6 +3586,11 @@ public class MainActivity extends Activity implements LocationListener {
             }
         }
 
+        // 1b. the pattern or the destination has been changed under us
+        if (announcePatternChange(dest, routeKey, metresAlongRoute())) {
+            return;                     // let the change call finish before anything else
+        }
+
         // 2. approach call as the badge appears, for stops on the pattern only
         if (holdStation != null && !isSkippedStop(holdStation)
                 && !sameName(holdStation.name, pisApproachedStop)) {
@@ -3618,6 +3626,90 @@ public class MainActivity extends Activity implements LocationListener {
                 pisArrivedStop = atStationWpt.name;   // nothing is said at the terminus
             }
         }
+    }
+
+    /**
+     * Announce a change to the stopping pattern, the destination, or the route itself.
+     *
+     * <p>Compares the pattern ahead of the train against the last one seen. A stop that has
+     * disappeared but is still ahead of us was taken off the pattern; one that vanished
+     * because the train passed it is simply gone. When the route itself changed at the same
+     * time, the wording is that of a diversion.
+     *
+     * @return true when something was said, so the caller can hold back other calls
+     */
+    private boolean announcePatternChange(String dest, String routeKey, float alongNow) {
+        java.util.LinkedHashMap<String, Float> ahead = new java.util.LinkedHashMap<>();
+        for (RouteStop s : routeStops()) {
+            if (s.wpt == null || isSkippedStop(s.wpt)) continue;
+            if (!Float.isNaN(alongNow) && s.alongM <= alongNow + 30f) continue;
+            String n = speechName(s.wpt.name);
+            if (n.isEmpty() || ahead.containsKey(n)) continue;
+            ahead.put(n, s.alongM);
+        }
+        boolean first = pisSnapDest == null;
+        java.util.ArrayList<String> added = new java.util.ArrayList<>();
+        java.util.ArrayList<String> removed = new java.util.ArrayList<>();
+        if (!first) {
+            for (String n : ahead.keySet()) {
+                if (!pisSnapAhead.containsKey(n)) added.add(n);
+            }
+            for (java.util.Map.Entry<String, Float> e : pisSnapAhead.entrySet()) {
+                if (ahead.containsKey(e.getKey())) continue;
+                if (!Float.isNaN(alongNow) && e.getValue() <= alongNow + 30f) continue;
+                removed.add(e.getKey());
+            }
+        }
+        boolean destChanged = !first && !dest.equals(pisSnapDest);
+        boolean routeChanged = !first && !routeKey.equals(pisSnapRoute);
+
+        String text = null;
+        if (destChanged) {
+            text = "The destination of this train has changed. This train is now a service to "
+                    + dest + ".";
+        } else if (!added.isEmpty() || !removed.isEmpty()) {
+            if (routeChanged) {
+                StringBuilder sb = new StringBuilder("This train has been diverted");
+                if (!removed.isEmpty()) {
+                    sb.append(" and will no longer call at ").append(spokenList(removed));
+                }
+                sb.append(". This train will now call at ")
+                        .append(spokenList(new java.util.ArrayList<>(ahead.keySet())))
+                        .append(".");
+                text = sb.toString();
+            } else {
+                StringBuilder sb = new StringBuilder(
+                        "The stopping pattern of this train has changed.");
+                if (!added.isEmpty()) {
+                    sb.append(" This train will now call additionally at ")
+                            .append(spokenList(added)).append(".");
+                }
+                if (!removed.isEmpty()) {
+                    sb.append(" This train will no longer call at ")
+                            .append(spokenList(removed)).append(".");
+                }
+                text = sb.toString();
+            }
+        }
+        if (text != null && pis.say(text)) {
+            pisSnapDest = dest;
+            pisSnapRoute = routeKey;
+            pisSnapAhead.clear();
+            pisSnapAhead.putAll(ahead);
+            return true;
+        }
+        if (text == null && !first) {
+            pisSnapRoute = routeKey;      // nothing to say: keep the snapshot current
+            pisSnapAhead.clear();
+            pisSnapAhead.putAll(ahead);
+        }
+        if (first) {
+            pisSnapDest = dest;
+            pisSnapRoute = routeKey;
+            pisSnapAhead.clear();
+            pisSnapAhead.putAll(ahead);
+        }
+        return false;
     }
 
     /**
