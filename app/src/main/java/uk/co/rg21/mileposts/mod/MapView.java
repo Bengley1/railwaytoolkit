@@ -35,14 +35,15 @@ public class MapView extends View {
     private static final float HALO_STROKE_RATIO = 0.13f;
     private float anchorY = 0f;
     /** Sat-nav tilt: view the flat map from above and behind rather than straight down. */
-    private static final float TILT_DEG = 30f;
-    private static final float TILT_EYE_PX = 5000f;
+    private static final float TILT_DEG = 22f;
+    private static final float TILT_EYE_PX = 6000f;
     private final android.graphics.Matrix tiltMatrix = new android.graphics.Matrix();
     private final android.graphics.Matrix tiltInverse = new android.graphics.Matrix();
     private boolean tiltActive;
     /** Pivot the tilt is applied about, and the pre-tilt distance still safe to draw. */
     private float tiltPivotX, tiltPivotY;
-    private float tiltSafeV;
+    private float tiltSafeV;      // ahead: negative limit
+    private float tiltSafeBack;   // behind: positive limit
     private long lastInteraction = 0L;
     private long movingSince = 0L;
     private float speedMps = 0f;
@@ -715,7 +716,21 @@ public class MapView extends View {
         // flickered while moving: geometry sweeping across the singularity. Keep clear of
         // it by a wide margin.
         tiltSafeV = -0.75f * (TILT_EYE_PX / Math.max(0.01f, sin));
+        // Behind the pivot the divisor shrinks the other way and flips at d/s, which drew
+        // a line sections-worth of track across the whole screen in the track colour.
+        tiltSafeBack = 0.80f * (TILT_EYE_PX / Math.max(0.01f, sin));
         tiltActive = true;
+    }
+
+    /**
+     * True when a point in map screen space is past the tilt's horizon in either
+     * direction. Such a point projects through the singularity and comes back inverted,
+     * which is how a single stretch of track came to paint the whole screen.
+     */
+    private boolean tiltOut(float sy) {
+        if (!tiltActive) return false;
+        float v = sy - tiltPivotY;
+        return v < tiltSafeV || v > tiltSafeBack;
     }
 
     /** The tilt shows far more ground ahead than the plain screen rectangle contains. */
@@ -808,7 +823,7 @@ public class MapView extends View {
             for (RailData.Pt pt : p.pts) {
                 float sx = halfW + (pt.x - centreX) / mpp;
                 float sy = halfH - (pt.y - centreY) / mpp;
-                if (tiltActive && (sy - tiltPivotY) < tiltSafeV) {
+                if (tiltOut(sy)) {
                     started = false;   // break the line rather than wrap it
                     continue;
                 }
@@ -824,7 +839,7 @@ public class MapView extends View {
             for (int i = 0; i < routeX.length; i++) {
                 float sx = halfW + (routeX[i] - centreX) / mpp;
                 float sy = halfH - (routeY[i] - centreY) / mpp;
-                if (tiltActive && (sy - tiltPivotY) < tiltSafeV) {
+                if (tiltOut(sy)) {
                     routeStarted = false;
                     continue;
                 }
@@ -847,6 +862,7 @@ public class MapView extends View {
                 float fy = halfH - (ft.y - centreY) / mpp;
                 float reachPx = ((float) Math.hypot(w, h) / 2f + 40f + anchorReach) * reachScale();
                 if (Math.abs(fx - halfW) > reachPx || Math.abs(fy - halfH) > reachPx) continue;
+                if (tiltOut(fy)) continue;
                 if (town) {
                     // a town is useful further out than a village; one the user added is
                     // always shown, whatever the zoom
@@ -878,6 +894,7 @@ public class MapView extends View {
             float wsx0 = halfW + (wp.x - centreX) / mpp;
             float wsy0 = halfH - (wp.y - centreY) / mpp;
             if (Math.abs(wsx0 - halfW) > wre || Math.abs(wsy0 - halfH) > wre) continue;
+            if (tiltOut(wsy0)) continue;
             float sx = halfW + (wp.x - centreX) / mpp;
             float sy = halfH - (wp.y - centreY) / mpp;
             // A location the user added is drawn larger and labelled regardless of the
@@ -930,6 +947,7 @@ public class MapView extends View {
                 float fy = halfH - (ft.y - centreY) / mpp;
                 float reachPx = ((float) Math.hypot(w, h) / 2f + 40f + anchorReach) * reachScale();
                 if (Math.abs(fx - halfW) > reachPx || Math.abs(fy - halfH) > reachPx) continue;
+                if (tiltOut(fy)) continue;
                 if (ft.type == RailFeatures.CROSSING) {
                     if (mpp > 40 && !ft.added) continue;
                     canvas.drawLine(fx - 7, fy - 7, fx + 7, fy + 7, pCross);
