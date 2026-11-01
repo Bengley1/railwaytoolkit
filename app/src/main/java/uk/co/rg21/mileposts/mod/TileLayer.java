@@ -36,7 +36,17 @@ public final class TileLayer {
     // 1024-entry cache the visible set no longer fitted, so tiles were evicted and
     // re-requested every frame, which showed up as constant flicker.
     /** Bitmap budget. Counting entries hid the real cost: 8,192 tiles is two gigabytes. */
-    private static final int CACHE_BYTES = 192 * 1024 * 1024;
+    private static final int CACHE_BYTES = 320 * 1024 * 1024;
+    /**
+     * Imagery has no alpha worth keeping, and 16-bit halves the cost of every tile. At the
+     * close zooms the tilted view wants several hundred at once, and 32-bit tiles did not
+     * fit the budget: they were evicted while still on screen and re-fetched, which is
+     * what flickered.
+     */
+    private static final BitmapFactory.Options TILE_OPTS = new BitmapFactory.Options();
+    static {
+        TILE_OPTS.inPreferredConfig = Bitmap.Config.RGB_565;
+    }
     private final LruCache<String, Bitmap> cache =
             new LruCache<String, Bitmap>(CACHE_BYTES) {
                 @Override
@@ -301,7 +311,7 @@ public final class TileLayer {
                 Bitmap bmp = null;
                 File f = new File(dir, k.replace('/', '_') + ".png");
                 if (f.exists()) {
-                    bmp = BitmapFactory.decodeFile(f.getAbsolutePath());
+                    bmp = BitmapFactory.decodeFile(f.getAbsolutePath(), TILE_OPTS);
                 }
                 if (bmp == null) {
                     try {
@@ -317,7 +327,7 @@ public final class TileLayer {
                         while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
                         in.close();
                         byte[] data = bos.toByteArray();
-                        bmp = BitmapFactory.decodeByteArray(data, 0, data.length);
+                        bmp = BitmapFactory.decodeByteArray(data, 0, data.length, TILE_OPTS);
                         if (bmp != null) {
                             try {
                                 FileOutputStream out = new FileOutputStream(f);

@@ -893,7 +893,7 @@ public class MapView extends View {
             }
             tiles.draw(canvas, data.projection, centreX, centreY, mpp,
                     getWidth(), getHeight(), headingUp ? anchorY : 0f,
-                    tiltActive ? 2.6f : 1f, tiltActive, asx, asy, tiltRadius);
+                    tiltActive ? 2.2f : 1f, tiltActive, asx, asy, tiltRadius);
         }
         // Both long lines are projected here rather than left to the canvas transform.
         // Under the perspective a stroke near the horizon is scaled without limit, which
