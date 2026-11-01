@@ -3566,28 +3566,26 @@ public class MainActivity extends Activity implements LocationListener {
             float alongStart = metresAlongRoute();
             boolean atOrigin = atStation != null
                     || (!Float.isNaN(alongStart) && alongStart < 3f * 1609.344f);
-            if (atOrigin) {
+            if (atOrigin && pis.say("Welcome aboard this service to " + dest + ".")) {
+                // marked only once the engine has accepted it; a refusal is retried on the
+                // next update rather than being lost
                 pisWelcomeRoute = routeKey;
-                pis.say("Welcome aboard this service to " + dest + ".");
             }
         }
 
         // 2. approach call as the badge appears, for stops on the pattern only
         if (holdStation != null && !isSkippedStop(holdStation)
                 && !sameName(holdStation.name, pisApproachedStop)) {
-            pisApproachedStop = holdStation.name;
             String nm = speechName(holdStation.name);
-            if (isDestinationStation(holdStation)) {
-                pis.say("We are now approaching " + nm
-                        + " which is our final stop. Thank you for travelling with us.");
-            } else {
-                pis.say("We are now approaching " + nm + ".");
-            }
+            boolean spoken = isDestinationStation(holdStation)
+                    ? pis.say("We are now approaching " + nm
+                            + " which is our final stop. Thank you for travelling with us.")
+                    : pis.say("We are now approaching " + nm + ".");
+            if (spoken) pisApproachedStop = holdStation.name;   // otherwise retried
         }
 
         // 3. arrival call, once per station
         if (atStationWpt != null && !sameName(atStationWpt.name, pisArrivedStop)) {
-            pisArrivedStop = atStationWpt.name;
             if (!isDestinationStation(atStationWpt)) {
                 String nm = speechName(atStationWpt.name);
                 RailData.Wpt onward = (next != null && metresAhead > 60f)
@@ -3598,7 +3596,9 @@ public class MainActivity extends Activity implements LocationListener {
                     sb.append(" The next station is ").append(speechName(onward.name))
                             .append(".");
                 }
-                pis.say(sb.toString());
+                if (pis.say(sb.toString())) pisArrivedStop = atStationWpt.name;
+            } else {
+                pisArrivedStop = atStationWpt.name;   // nothing is said at the terminus
             }
         }
     }

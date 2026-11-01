@@ -91,14 +91,60 @@ public final class PisTts {
         return chosen != null && chosen.isNetworkConnectionRequired();
     }
 
-    /** Speak now, cutting off anything still being said: an announcement has to be current. */
-    public void say(String text) {
-        if (!ready || tts == null || text == null || text.isEmpty()) return;
+    /**
+     * Speak now, cutting off anything still being said: an announcement has to be current.
+     *
+     * @return false when the engine refused the utterance, so the caller can leave the
+     *         announcement unmarked and try again. A voice that needs downloading refuses
+     *         silently, and treating that as delivered is how an announcement disappears.
+     */
+    public boolean say(String text) {
+        if (!ready || tts == null || text == null || text.isEmpty()) return false;
         try {
             tts.stop();
-            tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "pis");
+            if (tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "pis")
+                    == TextToSpeech.SUCCESS) {
+                return true;
+            }
         } catch (Exception ignored) {
         }
+        // refused: drop to the best local voice and try once more
+        try {
+            Voice local = bestLocal();
+            if (local != null && (chosen == null || !local.equals(chosen))) {
+                if (tts.setVoice(local) == TextToSpeech.SUCCESS) {
+                    chosen = local;
+                    return tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "pis")
+                            == TextToSpeech.SUCCESS;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return false;
+    }
+
+    /** The best installed UK voice that needs no network. */
+    private Voice bestLocal() {
+        Voice best = null;
+        int bestScore = Integer.MIN_VALUE;
+        try {
+            Set<Voice> voices = tts == null ? null : tts.getVoices();
+            if (voices == null) return null;
+            for (Voice v : voices) {
+                if (v == null || v.getLocale() == null) continue;
+                if (!"en".equals(v.getLocale().getLanguage())) continue;
+                if (v.isNetworkConnectionRequired()) continue;
+                int score = "GB".equals(v.getLocale().getCountry()) ? 40 : 0;
+                if (v.getQuality() == Voice.QUALITY_VERY_HIGH) score += 30;
+                else if (v.getQuality() == Voice.QUALITY_HIGH) score += 20;
+                if (score > bestScore) {
+                    bestScore = score;
+                    best = v;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return best;
     }
 
     public void stop() {
