@@ -35,6 +35,12 @@ public class MapView extends View {
     private static final float HALO_STROKE_RATIO = 0.13f;
     private float anchorY = 0f;
     /** Sat-nav tilt: view the flat map from above and behind rather than straight down. */
+    // Speed-dependent zoom. Slow running needs detail at the front of the train;
+    // line speed needs to see the next junction coming.
+    private static final float SPEED_ZOOM_SLOW_MPS = 13.4f;   // 30 mph, fully in
+    private static final float SPEED_ZOOM_FAST_MPS = 44.7f;   // 100 mph, fully out
+    private static final float SPEED_ZOOM_NEAR_MPP = 0.55f;
+    private static final float SPEED_ZOOM_FAR_MPP = 3.4f;
     private static final float TILT_DEG = 55f;
     private static final float TILT_EYE_PX = 9000f;
     private final android.graphics.Matrix tiltMatrix = new android.graphics.Matrix();
@@ -47,6 +53,9 @@ public class MapView extends View {
     private long lastInteraction = 0L;
     private long movingSince = 0L;
     private float speedMps = 0f;
+    /** How far the driver has zoomed from the speed-based default, kept across speeds. */
+    private float zoomFactor = 1f;
+    private long lastZoomFrame;
 
     public interface FollowListener { void onFollowChanged(boolean following); }
     private FollowListener followListener;
@@ -253,6 +262,8 @@ public class MapView extends View {
             @Override
             public boolean onScale(ScaleGestureDetector d) {
                 mpp = Math.max(0.15f, Math.min(60f, mpp / d.getScaleFactor()));
+                // remember the pinch as a ratio, so the map still opens out with speed
+                zoomFactor = Math.max(0.3f, Math.min(4f, mpp / baseMpp()));
                 invalidate();
                 return true;
             }
@@ -464,7 +475,11 @@ public class MapView extends View {
     }
 
     /** Called with the current speed so follow mode can resume on its own. */
-    public void setSpeed(float mps) { speedMps = mps; }
+    public void setSpeed(float mps) {
+        if (Math.abs(mps - speedMps) < 0.2f) return;
+        speedMps = mps;
+        if (headingUp && autoTrack) postInvalidateOnAnimation();
+    }
 
     /** False once the user has panned away from the train. */
     public boolean isFollowing() { return autoTrack; }
@@ -749,10 +764,48 @@ public class MapView extends View {
         return tiltActive ? 3.6f : 1f;
     }
 
+    /**
+     * Zoom the map to the speed, only while following in heading-up. Slow running closes
+     * right in, so the track under the front of the train is legible; as speed builds the
+     * view draws back to a still-readable level at line speed.
+     *
+     * The change is eased rather than stepped: a train accelerating away would otherwise
+     * make the map lurch once per speed band. A pinch multiplies this default instead of
+     * replacing it, so a driver who likes a wider view keeps that width at any speed.
+     */
+    private void applySpeedZoom() {
+        if (!headingUp || !autoTrack) {
+            lastZoomFrame = 0L;
+            return;
+        }
+        long now = android.os.SystemClock.uptimeMillis();
+        float dt = lastZoomFrame == 0L ? 0.016f
+                : Math.min(0.25f, (now - lastZoomFrame) / 1000f);
+        lastZoomFrame = now;
+        float target = Math.max(0.15f, Math.min(60f, baseMpp() * zoomFactor));
+        float alpha = 1f - (float) Math.exp(-dt / 1.5f);
+        mpp += (target - mpp) * alpha;
+        if (Math.abs(target - mpp) > 1e-3f) postInvalidateOnAnimation();
+    }
+
+    /** Metres per pixel the current speed asks for, before the driver's own zoom. */
+    private float baseMpp() {
+        float t = (speedMps - SPEED_ZOOM_SLOW_MPS)
+                / (SPEED_ZOOM_FAST_MPS - SPEED_ZOOM_SLOW_MPS);
+        t = Math.max(0f, Math.min(1f, t));
+        t = t * t * (3f - 2f * t);        // smoothstep: no kink at either end
+        // geometric, so the pull-back feels even across the range
+        return (float) Math.exp(Math.log(SPEED_ZOOM_NEAR_MPP) * (1f - t)
+                + Math.log(SPEED_ZOOM_FAR_MPP) * t);
+    }
+
     @Override
     protected void onDraw(Canvas canvas) {
         canvas.drawColor(COL_BG);
         if (data == null) return;
+        // speed decides how much of the road ahead is worth seeing: close in when
+        // crawling, pulled back when running
+        applySpeedZoom();
         if (headingUp) {
             // ease the rotation toward the travel direction so it turns smoothly
             // instead of snapping at every polyline vertex
