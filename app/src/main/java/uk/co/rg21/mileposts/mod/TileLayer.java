@@ -114,7 +114,9 @@ public final class TileLayer {
         } else {
             z = lastZ;
         }
-        z = Math.max(3, Math.min(19, z));
+        // the imagery itself stops at level 18; level 19 is only ever upsampled from it,
+        // which is why the closest zoom looked pixelated
+        z = Math.max(3, Math.min(18, z));
 
         // Do not jump level before the new level has arrived: every switch needs a whole
         // new set of tiles, and while they load there is nothing to draw, so the map goes
@@ -196,17 +198,16 @@ public final class TileLayer {
                 float top = Math.min(Math.min(p0[1], p1[1]), Math.min(p2[1], p3[1]));
                 float bottom = Math.max(Math.max(p0[1], p1[1]), Math.max(p2[1], p3[1]));
 
-                // skip anything that cannot appear on screen: a zoomed-out view used to
-                // queue hundreds of tiles across many zoom levels
-                if (right < -margin || left > w + margin
-                        || bottom < -margin || top > h + margin) {
-                    continue;
-                }
-                // under the tilt the visible ground is a trapezoid reaching far past the
-                // screen; a circle from the train covers it, and covers the rotation too
+                // Which tiles can be seen. Flat, that is the screen plus the rotation
+                // margin. Tilted, it is a circle from the train: the projection reaches
+                // thousands of pixels past the top of the screen, and testing against the
+                // screen rectangle first is what cut the far field off and left the wedge.
                 if (tiltOn) {
                     float tcx = (left + right) / 2f, tcy = (top + bottom) / 2f;
                     if (Math.hypot(tcx - anchorSx, tcy - anchorSy) > tiltRadius) continue;
+                } else if (right < -margin || left > w + margin
+                        || bottom < -margin || top > h + margin) {
+                    continue;
                 }
 
                 Bitmap bmp = cache.get(key(drawZ, tx, ty));
