@@ -73,27 +73,38 @@ public final class RouteGraph {
     // ------------------------------------------------------- junction vertices
 
     private void insertJunctions() {
-        HashMap<Long, ArrayList<RailData.Wpt>> buckets = new HashMap<>();
+        // Junction waypoints are grouped by POSITION, but the two sides of a connection
+        // are not always at identical coordinates: Kirkby's "Connection to WKL2" and
+        // "Connection to WJK" are six metres apart, so an exact-coordinate key put them
+        // in separate groups and the through route was never built. Cluster by proximity
+        // instead, which joins them while leaving genuinely separate junctions alone.
+        ArrayList<ArrayList<RailData.Wpt>> buckets = new ArrayList<>();
         // always build the network from the dataset as loaded: user edits only
         // affect labels, never the topology the router depends on
         java.util.List<RailData.Wpt> jnSrc =
                 data.baseWpts.isEmpty() ? data.wpts : data.baseWpts;
         for (RailData.Wpt w : jnSrc) {
             if (!"G02".equals(w.group)) continue;
-            long k = key(Math.round(w.x), Math.round(w.y));
-            ArrayList<RailData.Wpt> list = buckets.get(k);
-            if (list == null) {
-                list = new ArrayList<>(2);
-                buckets.put(k, list);
+            ArrayList<RailData.Wpt> hit = null;
+            for (ArrayList<RailData.Wpt> list : buckets) {
+                RailData.Wpt first = list.get(0);
+                if (Math.hypot(first.x - w.x, first.y - w.y) <= 25f) {
+                    hit = list;
+                    break;
+                }
             }
-            list.add(w);
+            if (hit == null) {
+                hit = new ArrayList<>(2);
+                buckets.add(hit);
+            }
+            hit.add(w);
         }
 
         ArrayList<ArrayList<float[]>> inserts = new ArrayList<>(parts.size());
         for (int i = 0; i < parts.size(); i++) inserts.add(null);
         ArrayList<ArrayList<float[]>> groups = new ArrayList<>();
 
-        for (ArrayList<RailData.Wpt> group : buckets.values()) {
+        for (ArrayList<RailData.Wpt> group : buckets) {
             ArrayList<float[]> projections = new ArrayList<>();
             for (RailData.Wpt w : group) {
                 String line = w.line.split("_")[0];
