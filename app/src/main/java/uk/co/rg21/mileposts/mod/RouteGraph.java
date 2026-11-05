@@ -146,6 +146,29 @@ public final class RouteGraph {
                 }
             }
             if (projections.size() >= 2) groups.add(projections);
+            StringBuilder names = new StringBuilder();
+            for (RailData.Wpt w : group) {
+                if (names.length() > 0) names.append(" + ");
+                names.append(w.line).append('/').append(w.name);
+            }
+            if (names.indexOf("Kirkby") >= 0 || names.indexOf("WKL2") >= 0
+                    || names.indexOf("WJK") >= 0) {
+                android.util.Log.d("RouteDbg", "cluster " + names + " members=" + group.size()
+                        + " projections=" + projections.size());
+            }
+            for (float[] q : projections) {
+                if (Math.hypot(q[0] - 334152f, q[1] - 393207f) < 400f) {
+                    StringBuilder sb = new StringBuilder();
+                    for (RailData.Wpt w : group) {
+                        if (sb.length() > 0) sb.append(" + ");
+                        sb.append(w.line).append('/').append(w.name);
+                    }
+                    android.util.Log.d("RouteDbg", "Sandhills cluster " + sb
+                            + " proj " + Math.round(q[0]) + "," + Math.round(q[1])
+                            + " line=" + lineNames.get((int) q[2]));
+                    break;
+                }
+            }
         }
 
         for (int pi = 0; pi < inserts.size(); pi++) {
@@ -172,7 +195,12 @@ public final class RouteGraph {
             for (int i = 1; i < projections.size(); i++) {
                 float[] q = projections.get(i);
                 float d = (float) Math.hypot(q[0] - first[0], q[1] - first[1]);
-                if (d > 0.5f && d < 200f) {
+                // Always try to link, however close the two projections are. Nodes are
+                // keyed to a 1 m grid, so two points a few centimetres apart can round to
+                // DIFFERENT nodes; the old "near enough to merge" assumption therefore
+                // left junctions disconnected. linkJunctions() drops the link if both
+                // ends round to the same node, so this cannot create duplicates.
+                if (d < 200f) {
                     junctionLinks.add(new float[]{first[0], first[1], q[0], q[1], first[2]});
                 }
             }
@@ -181,7 +209,17 @@ public final class RouteGraph {
 
     /** Add the short connectors between the two sides of each junction. */
     private void linkJunctions() {
+        android.util.Log.d("RouteDbg", "junction links: " + junctionLinks.size());
         for (float[] l : junctionLinks) {
+            if (Math.hypot(l[0] - 334152f, l[1] - 393207f) < 400f) {
+                android.util.Log.d("RouteDbg", "Sandhills link " + Math.round(l[0]) + ","
+                        + Math.round(l[1]) + " -> " + Math.round(l[2]) + "," + Math.round(l[3])
+                        + " len=" + Math.round(Math.hypot(l[2] - l[0], l[3] - l[1])));
+            }
+            if (Math.hypot(l[0] - 340160f, l[1] - 399330f) < 100f) {
+                android.util.Log.d("RouteDbg", "Kirkby link " + Math.round(l[0]) + ","
+                        + Math.round(l[1]) + " -> " + Math.round(l[2]) + "," + Math.round(l[3]));
+            }
             int a = nodeFor(l[0], l[1]);
             int b = nodeFor(l[2], l[3]);
             if (a == b) continue;

@@ -2127,6 +2127,9 @@ public class MainActivity extends Activity implements LocationListener {
         new Thread(() -> {
             RouteGraph.Route strict = chainRoute(g, chain, startNode, false);
             RouteGraph.Route direct = chainRoute(g, chain, startNode, true);
+            android.util.Log.d("RouteDbg", "to " + dest.name
+                    + " strict=" + (strict == null ? "none" : Math.round(strict.total / 1609.344f) + " mi")
+                    + " direct=" + (direct == null ? "none" : Math.round(direct.total / 1609.344f) + " mi"));
             runOnUiThread(() -> chooseRoute(g, chain, strict, direct, dest));
         }, "map-router").start();
     }
@@ -2216,6 +2219,18 @@ public class MainActivity extends Activity implements LocationListener {
     }
 
     private void applyRoute(RouteGraph.Route r, RailData.Wpt dest) {
+        if (r != null) {
+            StringBuilder seq = new StringBuilder();
+            String last = null;
+            for (String ln : r.lines) {
+                if (ln == null || ln.equals(last)) continue;
+                if (seq.length() > 0) seq.append(" > ");
+                seq.append(ln);
+                last = ln;
+            }
+            android.util.Log.d("RouteDbg", "applied " + Math.round(r.total / 1609.344f)
+                    + " mi to " + dest.name + " via " + seq);
+        }
         stickyPick = null;
         stickyAlong = 0f;
         lastPickName = null;
