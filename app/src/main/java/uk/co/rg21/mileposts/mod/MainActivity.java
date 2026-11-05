@@ -4014,13 +4014,44 @@ public class MainActivity extends Activity implements LocationListener {
         return sb.toString();
     }
 
-    /** A list read aloud: "A, B, C and D". */
+    /**
+     * A list read aloud: "A, B, C, and, D".
+     *
+     * Commas either side of the "and": a speech engine pauses at punctuation, so this
+     * gives the gap between the last station and the "and", and between the "and" and
+     * the destination. Written as "C and D" the three ran together into one hurried
+     * phrase, which is hard to follow at the end of a long list.
+     */
+    /**
+     * Put a breath either side of the connecting words in an announcement.
+     *
+     * A speech engine only pauses at punctuation, so "service to Crewe" ran together as
+     * one word-group and the destination - the part that matters - was hurried. The same
+     * applies to "and", "from", "via" and "towards" in the longer calls.
+     *
+     * Only whole words are touched, commas already present are not doubled, and a comma
+     * pushed hard against a full stop is dropped, so the text stays speakable.
+     */
+    private static String speakPaced(String text) {
+        if (text == null || text.isEmpty()) return text;
+        String out = text;
+        for (String w : new String[]{"to", "and", "from", "via", "towards"}) {
+            out = out.replaceAll("(?i)\\s+" + w + "\\s+", ", " + w + ", ");
+        }
+        out = out.replaceAll(",\\s*,", ",");      // ,, from two rules meeting
+        out = out.replaceAll("\\s+,", ",");       // space before a comma
+        out = out.replaceAll(",\\s{2,}", ", ");    // double space after one
+        out = out.replaceAll(",\\s*\\.", ".");   // ,. at the end of a sentence
+        out = out.replaceAll("\\s{2,}", " ");
+        return out;
+    }
+
     private static String spokenList(java.util.List<String> items) {
         int n = items.size();
         if (n == 1) return items.get(0);
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < n; i++) {
-            if (i == n - 1) sb.append(" and ");
+            if (i == n - 1) sb.append(", and, ");
             else if (i > 0) sb.append(", ");
             sb.append(items.get(i));
         }
@@ -4098,6 +4129,7 @@ public class MainActivity extends Activity implements LocationListener {
     }
 
     private boolean announce(String text) {
+        text = speakPaced(text);
         android.util.Log.d("PisDbg", "say: " + text);
         if (text == null || text.isEmpty()) return false;
         if (fish != null && fish.isConfigured() && fish.say(text)) return true;
