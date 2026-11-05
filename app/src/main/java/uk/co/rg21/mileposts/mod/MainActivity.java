@@ -2139,10 +2139,27 @@ public class MainActivity extends Activity implements LocationListener {
         int from = startNode;
         RailData.Wpt prev = null;
         for (RailData.Wpt w : chain) {
-            int to = snapNode(g, w.x, w.y);
             boolean permissive = allowReversal
                     || (prev != null && prev.allowReversal) || w.allowReversal;
-            RouteGraph.Route leg = permissive ? g.routeAllowReversal(from, to) : g.route(from, to);
+            // A station recorded twice - once each side of a buffer stop - must be
+            // reached from whichever side the network can actually get to. Trying each
+            // candidate node and keeping the shortest leg stops Ormskirk being routed
+            // from the far side via Preston.
+            int to = snapNode(g, w.x, w.y);
+            RouteGraph.Route leg = permissive
+                    ? g.routeAllowReversal(from, to) : g.route(from, to);
+            int tried = 0;
+            for (int cand : g.nodesNear(w.x, w.y, 60f)) {
+                if (cand == to) continue;
+                if (++tried > 6) break;          // a handful of candidates is plenty
+                RouteGraph.Route tryLeg = permissive
+                        ? g.routeAllowReversal(from, cand) : g.route(from, cand);
+                if (tryLeg == null) continue;
+                if (leg == null || tryLeg.total + 1f < leg.total) {
+                    leg = tryLeg;
+                    to = cand;
+                }
+            }
             prev = w;
             if (leg == null) return null;
             acc = acc == null ? leg : g.concat(acc, leg);

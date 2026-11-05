@@ -263,6 +263,34 @@ public final class RouteGraph {
 
     public float nodeY(int i) { return ny[i]; }
 
+    /**
+     * Graph nodes within radius of a point, nearest first.
+     *
+     * A station can exist twice, once on each side of a buffer stop - Ormskirk is the
+     * example, its two platforms recorded under SJO2 and FCO two metres apart. Picking
+     * the single nearest node may choose the side that is only reachable the long way
+     * round, so routing asks for the candidates and keeps whichever gives the shorter
+     * leg.
+     */
+    public int[] nodesNear(float x, float y, float radius) {
+        ArrayList<Integer> hits = new ArrayList<>();
+        ArrayList<Float> dists = new ArrayList<>();
+        for (int i = 0; i < nx.length; i++) {
+            float dx = nx[i] - x, dy = ny[i] - y;
+            float d2 = dx * dx + dy * dy;
+            if (d2 <= radius * radius) {
+                hits.add(i);
+                dists.add(d2);
+            }
+        }
+        Integer[] order = new Integer[hits.size()];
+        for (int i = 0; i < order.length; i++) order[i] = i;
+        java.util.Arrays.sort(order, (a, b) -> Float.compare(dists.get(a), dists.get(b)));
+        int[] out = new int[order.length];
+        for (int i = 0; i < order.length; i++) out[i] = hits.get(order[i]);
+        return out;
+    }
+
     public int nearestNode(float x, float y) {
         int best = -1;
         float bestD = Float.MAX_VALUE;
