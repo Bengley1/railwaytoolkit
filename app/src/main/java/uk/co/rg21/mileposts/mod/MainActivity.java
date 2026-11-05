@@ -4015,12 +4015,11 @@ public class MainActivity extends Activity implements LocationListener {
     }
 
     /**
-     * A list read aloud: "A, B, C, and, D".
+     * A list read aloud: "A, B, C and, D".
      *
-     * Commas either side of the "and": a speech engine pauses at punctuation, so this
-     * gives the gap between the last station and the "and", and between the "and" and
-     * the destination. Written as "C and D" the three ran together into one hurried
-     * phrase, which is hard to follow at the end of a long list.
+     * The comma after "and" makes the engine pause before the final station; a pause
+     * before "and" as well sounded halting, so the list keeps a natural rhythm up to
+     * the last item and only then takes a breath.
      */
     /**
      * Put a breath either side of the connecting words in an announcement.
@@ -4036,7 +4035,9 @@ public class MainActivity extends Activity implements LocationListener {
         if (text == null || text.isEmpty()) return text;
         String out = text;
         for (String w : new String[]{"to", "and", "from", "via", "towards"}) {
-            out = out.replaceAll("(?i)\\s+" + w + "\\s+", ", " + w + ", ");
+            // the breath belongs after the connective: pausing before it as well made
+            // the sentence sound halting, the way a comma splice does
+            out = out.replaceAll("(?i)\\s+" + w + "\\s+", " " + w + ", ");
         }
         // "is" takes the breath after it only: "this, is, Crewe" would sound wrong, but
         // "this is, Crewe" is how the real announcements land
@@ -4054,7 +4055,7 @@ public class MainActivity extends Activity implements LocationListener {
         if (n == 1) return items.get(0);
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < n; i++) {
-            if (i == n - 1) sb.append(", and, ");
+            if (i == n - 1) sb.append(" and, ");
             else if (i > 0) sb.append(", ");
             sb.append(items.get(i));
         }
