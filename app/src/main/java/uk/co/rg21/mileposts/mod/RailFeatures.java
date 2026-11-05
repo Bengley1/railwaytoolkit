@@ -25,6 +25,8 @@ public final class RailFeatures {
         public char type;
         public String name = "";
         public float x, y;
+        /** Position as loaded, so a move can be undone before edits are re-applied. */
+        public float baseX, baseY;
         /** Added by the user rather than loaded from the asset. */
         public boolean added;
     }
@@ -51,6 +53,16 @@ public final class RailFeatures {
 
     private static final int CELL = 500;
     private final java.util.HashMap<Long, ArrayList<Feature>> cells = new java.util.HashMap<>();
+    /** Put every feature back where it was loaded from. */
+    public void restoreBasePositions() {
+        for (Feature f : items) {
+            f.x = f.baseX;
+            f.y = f.baseY;
+        }
+        reindex();
+    }
+
+
 
     /**
      * Rebuild the spatial index from {@link #items}. Needed after items have been removed
@@ -145,6 +157,8 @@ public final class RailFeatures {
                     x.name = p[1];
                     x.x = (float) xy[0];
                     x.y = (float) xy[1];
+                    x.baseX = x.x;
+                    x.baseY = x.y;
                     f.items.add(x);
                     f.baseItems.add(x);
                     int cx = (int) Math.floor(x.x / CELL), cy = (int) Math.floor(x.y / CELL);

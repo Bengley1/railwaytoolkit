@@ -282,7 +282,7 @@ public class MainActivity extends Activity implements LocationListener {
                 mapView.setHeadingUpQuiet(prefs.getBoolean("headingUp", false));
             }
         });
-        mapView.setLocationTapListener((tx, ty) -> showLocationSheet(tx, ty));
+        mapView.setLocationTapListener((tx, ty) -> onMapTap(tx, ty));
 
         // Info badges: one rounded box per piece of information, stacked at the top.
         // They wrap like the old bar did, so long guidance text is never truncated.
@@ -1197,6 +1197,29 @@ public class MainActivity extends Activity implements LocationListener {
         buildRoute();
     }
 
+    /** Station held by the no-route badge until the train is past it. */
+    private RailData.Wpt noRouteHold;
+    /** Straight-line distance to that station when it was picked. */
+    private float holdStraightM = Float.MAX_VALUE;
+    /** Distance to the no-route badge station, measured along the track. */
+    private float noRouteAheadM = -1f;
+    /** ELR the approach hold was picked on. */
+    private String holdLine;
+    /** Straight-line distance to the approach hold when it was picked. */
+    private float holdApproachStraightM = Float.MAX_VALUE;
+    /** ELR the badge hold was picked on. */
+    private String badgeLine;
+    /** Set when the direction of travel has just flipped, so the bearing can snap. */
+    private boolean directionChanged;
+    /** Previous ground-track bearing, used to tell a reversal from an ELR hand-over. */
+    private float lastTravelBearing = Float.NaN;
+
+    /** Last "next station" the badge showed, so a change can be logged once. */
+    private String lastNextBadge;
+
+    /** Feature the user has asked to move, waiting for the tap that places it. */
+    private RailFeatures.Feature pendingMove;
+
     /** User edits to named locations: DEL / REN / ADD lines in preferences. */
     private static final String LOC_KEY = "locationEdits";
 
@@ -1228,6 +1251,7 @@ public class MainActivity extends Activity implements LocationListener {
         if (features != null && !features.baseItems.isEmpty()) {
             features.items.clear();
             features.items.addAll(features.baseItems);
+            features.restoreBasePositions();
         }
     }
 
@@ -1239,6 +1263,7 @@ public class MainActivity extends Activity implements LocationListener {
         java.util.HashSet<String> featNames = new java.util.HashSet<>();
         java.util.HashMap<String, String> featRenamed = new java.util.HashMap<>();
         java.util.HashMap<String, String> renamed = new java.util.HashMap<>();
+        java.util.HashMap<String, float[]> featureMoves = new java.util.HashMap<>();
         java.util.ArrayList<RailData.Wpt> added = new java.util.ArrayList<>();
         java.util.ArrayList<RailFeatures.Feature> addedFeatures = new java.util.ArrayList<>();
         for (String ln : locEdits()) {
@@ -1251,6 +1276,8 @@ public class MainActivity extends Activity implements LocationListener {
                 featGone.add(p[1] + "|" + p[2]);
             } else if (p.length >= 4 && p[0].equals("FREN")) {
                 featRenamed.put(p[1] + "|" + p[2], p[3]);
+            } else if (p.length >= 4 && p[0].equals("FMOV")) {
+                featureMoves.put(p[1], new float[]{Float.parseFloat(p[2]), Float.parseFloat(p[3])});
             } else if (p.length >= 5 && p[0].equals("FADD")) {
                 // junctions, tunnels and level crossings are map features, not stations
                 RailFeatures.Feature nf = new RailFeatures.Feature();
@@ -1294,6 +1321,21 @@ public class MainActivity extends Activity implements LocationListener {
                     String nn = featRenamed.get(k);
                     if (nn != null) f.name = nn;
                 }
+            }
+            android.util.Log.d("MoveDbg", "apply moves=" + featureMoves.size()
+                    + " items=" + features.items.size());
+            if (!featureMoves.isEmpty()) {
+                for (RailFeatures.Feature f : features.items) {
+                    String key = Math.round(f.baseX) + "|" + Math.round(f.baseY);
+                    float[] to = featureMoves.get(key);
+                    if (to != null) {
+                        android.util.Log.d("MoveDbg", "moving " + f.name + " -> "
+                                + to[0] + "," + to[1]);
+                        f.x = to[0];
+                        f.y = to[1];
+                    }
+                }
+                features.reindex();
             }
             for (RailFeatures.Feature nf : addedFeatures) features.add(nf);
             if (mapView != null) mapView.invalidate();
@@ -1343,6 +1385,44 @@ public class MainActivity extends Activity implements LocationListener {
     }
 
     /** Tap on the map: offer editing for a named location, or add one here. */
+    /** A tap either places a pending move or opens the location sheet. */
+    private void onMapTap(float x, float y) {
+        if (pendingMove != null) {
+            finishMove(pendingMove, x, y);
+            return;
+        }
+        showLocationSheet(x, y);
+    }
+
+    /** Arm a move: the next tap on the map sets the new position. */
+    private void beginMove(final RailFeatures.Feature f) {
+        pendingMove = f;
+        String what = f.name == null || f.name.isEmpty() ? "this location" : f.name;
+        android.widget.Toast.makeText(this, "Tap where " + what + " should be",
+                android.widget.Toast.LENGTH_LONG).show();
+    }
+
+    private void finishMove(RailFeatures.Feature f, float x, float y) {
+        pendingMove = null;
+        java.util.List<String> edits = locEdits();
+        String key = Math.round(f.baseX) + "|" + Math.round(f.baseY);
+        java.util.ArrayList<String> kept = new java.util.ArrayList<>();
+        for (String ln : edits) {
+            String[] p = ln.split("\\t", -1);
+            if (p.length >= 2 && p[0].equals("FMOV") && p[1].equals(key)) continue;
+            kept.add(ln);
+        }
+        kept.add("FMOV\t" + key + "\t" + Math.round(x) + "\t" + Math.round(y));
+        android.util.Log.d("MoveDbg", "saved: " + kept.get(kept.size() - 1)
+                + " key=" + key);
+        saveLocEdits(kept);
+        applyLocationEdits();
+        if (mapView != null) mapView.invalidate();
+        if (lineView != null) lineView.invalidate();
+        if (pos != null && pos.valid) updateHeader();
+        android.widget.Toast.makeText(this, "Moved", android.widget.Toast.LENGTH_SHORT).show();
+    }
+
     private void showLocationSheet(float x, float y) {
         if (data == null) return;
         RailData.Wpt wpt = nearestWpt(x, y, 250f);
@@ -1357,6 +1437,7 @@ public class MainActivity extends Activity implements LocationListener {
             labels.add("Navigate here");
             if (RouteHolder.destination != null) labels.add("Add as via");
             labels.add("Rename \u201c" + name + "\u201d");
+            if (fNear != null) labels.add("Move \u201c" + name + "\u201d");
             labels.add("Delete \u201c" + name + "\u201d");
         }
         labels.add("Add a location here");
@@ -1367,6 +1448,10 @@ public class MainActivity extends Activity implements LocationListener {
                 .setItems(items, (dlg, which) -> {
                     String pick = items[which];
                     if (pick.equals("Close")) return;
+                    if (pick.startsWith("Move ")) {
+                        if (fNear != null) beginMove(fNear);
+                        return;
+                    }
                     if (pick.equals("Add as via")) {
                         RailData.Wpt via = wNear;
                         if (via == null && fNear != null) {
@@ -2355,14 +2440,21 @@ public class MainActivity extends Activity implements LocationListener {
         }
         lastPosX = x;
         lastPosY = y;
+        if (!Float.isNaN(travelBearing)) lastTravelBearing = travelBearing;
 
         // direction of travel comes straight from the chainage: it cannot be
         // confused by a stale or noisy heading the way a bearing comparison can
         boolean stopped = effectiveSpeedMps() <= STOPPED_MPS;
         boolean increasing = lastIncreasing;
-        if (!stopped && pos != null && pos.valid && !Float.isNaN(lastDist)) {
+        if (pos != null && pos.valid && !Float.isNaN(lastDist)) {
             float moved = pos.dist - lastDist;
-            if (Math.abs(moved) > 0.002f && Math.abs(moved) < 1f) {
+            // a metre of movement is enough to know which way we are going. Waiting for
+            // speed left the map rotated 180 degrees for the first couple of hundred
+            // metres of a run, so the train appeared to set off backwards.
+            if (Math.abs(moved) > 0.0006f && Math.abs(moved) < 1f) {
+                if ((moved > 0f) != increasing) {
+                    directionChanged = true;
+                }
                 increasing = moved > 0f;
                 lastIncreasing = increasing;
             }
@@ -2377,10 +2469,23 @@ public class MainActivity extends Activity implements LocationListener {
             if (initBearing) {
                 smoothBearing = pos.bearing;
             } else {
+                if (directionChanged) {
+                    // a reversal (or the first movement of a run) is not a curve
+                    smoothBearing = pos.bearing;
+                    directionChanged = false;
+                }
                 float delta = ((pos.bearing - smoothBearing + 540f) % 360f) - 180f;
-                if (Math.abs(delta) > 90f) {
-                    // a reversal is not a curve: the train has turned round at a
-                    // terminus, so adopt the new direction instead of slewing to it
+                // A big jump in the line's own bearing is usually the dataset handing
+                // over from one ELR to the next, where the new line is digitised at a
+                // different angle - not the train turning. Only a genuine reversal, seen
+                // in the direction the train is actually moving, may snap the map.
+                boolean realReversal = false;
+                if (!Float.isNaN(travelBearing) && !Float.isNaN(lastTravelBearing)) {
+                    float travDelta = ((travelBearing - lastTravelBearing + 540f) % 360f) - 180f;
+                    realReversal = Math.abs(travDelta) > 120f;
+                }
+                if (realReversal) {
+                    android.util.Log.d("HeadingDbg", "reversal detected, snapping bearing");
                     smoothBearing = pos.bearing;
                 } else {
                     long dtMs = lastBearingMs == 0L ? 1000L
@@ -3009,6 +3114,7 @@ public class MainActivity extends Activity implements LocationListener {
         }
         // a new run carries nothing over from where the train really is
         holdStation = null;
+        noRouteHold = null;
         holdStopped = false;
         pisWelcomeRoute = null;
         pisApproachedStop = null;
@@ -3491,6 +3597,13 @@ public class MainActivity extends Activity implements LocationListener {
      * stopped there and begun moving again.
      */
     private void updateApproachHold(RailData.Wpt next, float metresAhead) {
+        if (holdStation != null && holdLine != null && pos != null
+                && pos.line != null && !holdLine.equals(pos.line)) {
+            android.util.Log.d("NextDbg", "hold dropped " + holdStation.name
+                    + " (line changed " + holdLine + " -> " + pos.line + ")");
+            holdStation = null;
+            holdDistMi = Float.MAX_VALUE;
+        }
         if (holdStation != null) {
             if (holdStopped && effectiveSpeedMps() > STOPPED_MPS) {
                 holdStation = null;               // stopped there, now on the move again
@@ -3499,25 +3612,58 @@ public class MainActivity extends Activity implements LocationListener {
             // Straight-line distance, not chainage. A simulated run - or any jump - leaves
             // the along-route bookkeeping describing the old route, and the hold then stuck
             // on a station hundreds of miles away, announcing it over the simulation.
-            if (pos != null && pos.valid
-                    && Math.hypot(holdStation.x - pos.x, holdStation.y - pos.y) > 5000f) {
-                holdStation = null;
-                return;
+            if (pos != null && pos.valid) {
+                float away = (float) Math.hypot(holdStation.x - pos.x, holdStation.y - pos.y);
+                if (away > 5000f || (holdApproachStraightM != Float.MAX_VALUE
+                        && away > holdApproachStraightM + 150f)) {
+                    android.util.Log.d("NextDbg", "hold dropped " + holdStation.name
+                            + " (receding: " + Math.round(away) + " m from "
+                            + Math.round(holdApproachStraightM) + " m)");
+                    holdStation = null;
+                    holdApproachStraightM = Float.MAX_VALUE;
+                    return;
+                }
             }
             float along = metresAlongRoute();
-            if (!Float.isNaN(along) && along - holdAlongM > 200f) {
-                holdStation = null;               // well past it now
-                return;
+            if (!Float.isNaN(along)) {
+                if (along - holdAlongM > 200f) {
+                    android.util.Log.d("NextDbg", "hold released (route past)");
+                    holdStation = null;
+                    return;
+                }
+            } else if (holdDistMi != Float.MAX_VALUE && pos != null && pos.valid) {
+                // No route: metres along it are unknown, so release on chainage progress
+                // instead. Without this the hold never expired and the badge sat on the
+                // station we had left while the train passed others.
+                float passed = (pos.dist - holdDistMi) * (lastIncreasing ? 1f : -1f);
+                if (passed * 1609.344f > 200f) {
+                    android.util.Log.d("NextDbg", "hold released (chainage passed by "
+                            + Math.round(passed * 1609.344f) + " m)");
+                    holdStation = null;
+                    return;
+                }
             }
         }
         if (holdStation == null && next != null && metresAhead > 0f
                 && metresAhead <= STATION_APPROACH_M
+                && !isAtStation(next)
                 && (RouteHolder.route == null || !isSkippedStop(next))) {
             holdStation = next;
             float along = metresAlongRoute();
             float ahead = RouteHolder.route == null ? metresAhead : nextStationAlongM;
             holdAlongM = Float.isNaN(along) ? ahead : along + ahead;
+            if (Float.isNaN(along)) {
+                holdDistMi = pos != null ? pos.dist + (ahead / 1609.344f) * (lastIncreasing ? 1f : -1f)
+                        : Float.MAX_VALUE;
+            } else if (pos != null) {
+                holdDistMi = pos.dist + (ahead / 1609.344f) * (lastIncreasing ? 1f : -1f);
+            }
             holdStopped = false;
+            holdLine = pos != null ? pos.line : null;
+            holdApproachStraightM = (pos != null && pos.valid)
+                    ? (float) Math.hypot(next.x - pos.x, next.y - pos.y) : Float.MAX_VALUE;
+            android.util.Log.d("NextDbg", "hold " + next.name + " ahead="
+                    + Math.round(ahead) + (RouteHolder.route == null ? " (chainage)" : " (route)"));
         }
     }
 
@@ -3525,6 +3671,33 @@ public class MainActivity extends Activity implements LocationListener {
      * "Next: ..." for the nearest station further along the line we are on, skipping
      * anything within {@code minAheadM} so the platform we are standing at is not named.
      */
+    /**
+     * "Next: ..." measured along the route, so the figure comes from the same projection
+     * as the approach call. Reading it off the chainage instead gave a different number
+     * for the same pair of stations, and the display jumped when the two swapped over.
+     */
+    private String nextStopOnward(float minAheadM) {
+        if (RouteHolder.route != null) {
+            float now = metresAlongRoute();
+            RouteStop best = null;
+            for (RouteStop s : routeStops()) {
+                if (s.wpt == null || isSkippedStop(s.wpt)) continue;
+                if (!Float.isNaN(now) && s.alongM <= now + minAheadM) continue;
+                if (best == null || s.alongM < best.alongM) best = s;
+            }
+            if (best != null && !Float.isNaN(now)) {
+                float m = best.alongM - now;
+                android.util.Log.d("NextDbg", "onward " + best.wpt.name
+                        + " along=" + Math.round(best.alongM) + " now=" + Math.round(now)
+                        + " ahead=" + Math.round(m) + " (route)");
+                return "Next: " + best.wpt.name + "   " + dist(m);
+            }
+        }
+        String line = nextStationBeyond(minAheadM);
+        android.util.Log.d("NextDbg", "onward (line) " + line);
+        return line;
+    }
+
     private String nextStationBeyond(float minAheadM) {
         RailData.Wpt w = nextStationWptBeyond(minAheadM);
         if (w == null) return null;
@@ -3640,7 +3813,19 @@ public class MainActivity extends Activity implements LocationListener {
         // the origin is the station the train is standing in rather than one it calls at.
         // It also flushed the welcome mid-sentence, since a new utterance cuts off the one
         // being spoken.
-        if (atStationWpt != null && !sameName(atStationWpt.name, pisArrivedStop)) {
+        // a station the pattern does not call at gets no arrival call: the train may
+        // stand there (a signal, a pathing stop) but it is not a stop for the passenger
+        if (atStationWpt != null
+                && !sameName(atStationWpt.name, pisArrivedStop)) {
+            if (!isPatternStop(atStationWpt)) {
+                android.util.Log.d("PisDbg", "no arrival call at " + atStationWpt.name
+                        + " (not a booked stop)");
+                pisArrivedStop = atStationWpt.name;
+                pisArrivalPending = null;
+            }
+        }
+        if (atStationWpt != null && isPatternStop(atStationWpt)
+                && !sameName(atStationWpt.name, pisArrivedStop)) {
             float alongNow = metresAlongRoute();
             boolean atRouteStart = !Float.isNaN(alongNow) && alongNow < 150f;
             if (atRouteStart) {
@@ -3881,6 +4066,7 @@ public class MainActivity extends Activity implements LocationListener {
     }
 
     private boolean announce(String text) {
+        android.util.Log.d("PisDbg", "say: " + text);
         if (text == null || text.isEmpty()) return false;
         if (fish != null && fish.isConfigured() && fish.say(text)) return true;
         return pis != null && pis.say(text);
@@ -3888,6 +4074,7 @@ public class MainActivity extends Activity implements LocationListener {
 
     /** True while either voice is speaking. */
     private boolean announcing() {
+        android.util.Log.d("PisDbg", "busy");
         return (fish != null && fish.isSpeaking()) || (pis != null && pis.isSpeaking());
     }
 
@@ -3961,6 +4148,8 @@ public class MainActivity extends Activity implements LocationListener {
     private RailData.Wpt atStationWpt;
     /** Station whose approach call is being held past the station, or null. */
     private RailData.Wpt holdStation;
+    /** Chainage of the held station, used when there is no route to measure along. */
+    private float holdDistMi = Float.MAX_VALUE;
     /** Metres along the route of that station, and whether we stopped at it. */
     private float holdAlongM;
     private boolean holdStopped;
@@ -4073,6 +4262,20 @@ public class MainActivity extends Activity implements LocationListener {
     private final java.util.HashSet<String> skippedStops = new java.util.HashSet<>();
     /** Resolved stop list for the current route; rebuilt when the route changes. */
     private java.util.ArrayList<RouteStop> routeStopsCache;
+
+    /** True when this station is a booked stop: on the route and not skipped. */
+    private boolean isPatternStop(RailData.Wpt w) {
+        if (w == null) return false;
+        if (isSkippedStop(w)) return false;
+        if (isDestinationStation(w)) return true;
+        for (RouteStop s : routeStops()) {
+            if (s.wpt == null) continue;
+            if (sameSpot(s.wpt, w) || sameName(s.wpt.name, w.name)) {
+                return !isSkippedStop(s.wpt);
+            }
+        }
+        return false;
+    }
 
     private boolean isSkippedStop(RailData.Wpt w) {
         return w != null && w.name != null && skippedStops.contains(w.name.toLowerCase());
@@ -4309,23 +4512,140 @@ public class MainActivity extends Activity implements LocationListener {
     }
 
     /** First station ahead on the current line, whatever else sits between. */
+    /**
+     * Distance along the drawn track of an ELR, in metres from the start of its first
+     * part, or NaN when the point is nowhere near that line.
+     *
+     * Waypoint chainages are the dataset's own scale and cannot be subtracted across
+     * ELRs: doing that put Bank Hall 32 miles from a train a mile away from it.
+     */
+    private float alongLine(String line, float x, float y) {
+        if (data == null || line == null) return Float.NaN;
+        float run = 0f;
+        float bestOff = Float.MAX_VALUE;
+        float bestArc = Float.NaN;
+        for (RailData.Part p : data.parts) {
+            if (p == null || !line.equals(p.line) || p.pts.size() < 2) continue;
+            float cum = run;
+            for (int i = 1; i < p.pts.size(); i++) {
+                RailData.Pt a = p.pts.get(i - 1);
+                RailData.Pt b = p.pts.get(i);
+                float dx = b.x - a.x, dy = b.y - a.y;
+                float l2 = dx * dx + dy * dy;
+                float seg = (float) Math.sqrt(l2);
+                float tt = l2 <= 0f ? 0f : ((x - a.x) * dx + (y - a.y) * dy) / l2;
+                tt = Math.max(0f, Math.min(1f, tt));
+                float px = a.x + tt * dx, py = a.y + tt * dy;
+                float off = (float) Math.hypot(x - px, y - py);
+                if (off < bestOff) {
+                    bestOff = off;
+                    bestArc = cum + tt * seg;
+                }
+                cum += seg;
+            }
+            run += p.length;      // keep the arc continuous across a line's parts
+        }
+        return bestOff < 250f ? bestArc : Float.NaN;
+    }
+
     private RailData.Wpt nextStationAhead() {
         if (data == null || pos == null || !pos.valid || pos.line == null) return null;
         java.util.ArrayList<RailData.Wpt> list = data.byLine.get(pos.line);
         if (list == null) return null;
+
+        // Which way we are actually pointing, from geometry rather than the sign of the
+        // chainage: a stale direction of travel used to leave the badge naming a station
+        // behind us, and it stayed there for miles because every candidate ahead of the
+        // train was being measured in the wrong direction.
+        float heading = Float.isNaN(smoothBearing) ? pos.bearing : smoothBearing;
+        boolean haveHeading = !Float.isNaN(heading);
+
+        // Hold the station we already named until it is genuinely behind us. Without
+        // this, GPS jitter at a platform swaps the badge back and forth.
+        if (noRouteHold != null && badgeLine != null && !badgeLine.equals(pos.line)) {
+            android.util.Log.d("NextDbg", "badge dropped " + noRouteHold.name
+                    + " (line changed " + badgeLine + " -> " + pos.line + ")");
+            noRouteHold = null;
+            holdStraightM = Float.MAX_VALUE;
+            badgeLine = null;
+        }
+        if (noRouteHold != null) {
+            float d = haveHeading ? bearingTo(noRouteHold) : 0f;
+            float line = (float) Math.hypot(noRouteHold.x - pos.x, noRouteHold.y - pos.y);
+            boolean receding = holdStraightM != Float.MAX_VALUE
+                    && line > holdStraightM + 150f;
+            if (!receding && Math.abs(d) <= 100f && line < 4000f && !isAtStation(noRouteHold)) {
+                float posArc2 = alongLine(pos.line, pos.x, pos.y);
+                float staArc2 = alongLine(pos.line, noRouteHold.x, noRouteHold.y);
+                noRouteAheadM = (!Float.isNaN(posArc2) && !Float.isNaN(staArc2))
+                        ? Math.abs(staArc2 - posArc2) : line;
+                return noRouteHold;
+            }
+            if (receding) {
+                android.util.Log.d("NextDbg", "badge released " + noRouteHold.name
+                        + " (receding: " + Math.round(line) + " m from "
+                        + Math.round(holdStraightM) + " m)");
+            }
+            noRouteHold = null;
+            holdStraightM = Float.MAX_VALUE;
+        }
+
+        float posArc = alongLine(pos.line, pos.x, pos.y);
         RailData.Wpt best = null;
-        float bestAhead = Float.MAX_VALUE;
+        float bestDist = Float.MAX_VALUE;
+        float bestAheadM = -1f;
         for (RailData.Wpt w : list) {
             if (!"G01".equals(w.group)) continue;
             if (w.name == null || w.name.isEmpty()) continue;
             if (w.name.toLowerCase().startsWith("connection to")) continue;
-            float ahead = w.dist - pos.dist;
-            if (!lastIncreasing) ahead = -ahead;
-            if (ahead <= 0.001f) continue;
-            if (isAtStation(w)) continue;   // we are standing at it, not heading for it
-            if (ahead < bestAhead) { bestAhead = ahead; best = w; }
+            if (isAtStation(w)) continue;            // standing at it, not heading for it
+            if (haveHeading) {
+                float d = bearingTo(w);
+                if (Math.abs(d) > 80f) continue;     // behind us, whichever way the chainage runs
+            } else {
+                float ahead = w.dist - pos.dist;
+                if (!lastIncreasing) ahead = -ahead;
+                if (ahead <= 0.001f) continue;
+            }
+            float straight = (float) Math.hypot(w.x - pos.x, w.y - pos.y);
+            if (straight > 8000f) continue;
+            // Distance along the track to this station. Which way along the line is
+            // "ahead" is decided by the direction of travel, not by the sign of the arc:
+            // on SJO1 Kirkdale sits at a LOWER arc than Sandhills, so requiring a larger
+            // arc hid the next station completely.
+            float staArc = alongLine(pos.line, w.x, w.y);
+            float arcGap = (!Float.isNaN(posArc) && !Float.isNaN(staArc))
+                    ? Math.abs(staArc - posArc) : Float.NaN;
+            float score = Float.isNaN(arcGap) ? straight + 1e6f : arcGap;
+            if (score < bestDist) {
+                bestDist = score;
+                best = w;
+                bestAheadM = Float.isNaN(arcGap) ? straight : arcGap;
+            }
         }
+        noRouteHold = best;
+        noRouteAheadM = bestAheadM;
+        badgeLine = (best == null) ? null : pos.line;
+        holdStraightM = (best == null) ? Float.MAX_VALUE
+                : (float) Math.hypot(best.x - pos.x, best.y - pos.y);
         return best;
+    }
+
+    /**
+     * Bearing to a feature relative to our direction of travel, -180 to +180 degrees.
+     *
+     * Uses the direction the train is moving over the ground rather than the map's
+     * rotation: the two agree in the real world, but a simulation sets the rotation from
+     * its own idea of the route, and a wrong rotation left the badge naming a station it
+     * was steaming away from.
+     */
+    private float bearingTo(RailData.Wpt w) {
+        if (w == null || pos == null) return 0f;
+        float heading = Float.isNaN(travelBearing)
+                ? (Float.isNaN(smoothBearing) ? pos.bearing : smoothBearing)
+                : travelBearing;
+        float brg = (float) Math.toDegrees(Math.atan2(w.x - pos.x, w.y - pos.y));
+        return ((brg - heading + 540f) % 360f) - 180f;
     }
 
     /**
@@ -4521,6 +4841,7 @@ public class MainActivity extends Activity implements LocationListener {
             metresAhead = nextStationAlongM;      // along the route, or unknown
         } else {
             next = nextStationAhead();
+            metresAhead = noRouteAheadM;
         }
         if (simRunning) {
             android.util.Log.d("SimTrace", "HDR route=" + (RouteHolder.route != null)
@@ -4530,16 +4851,30 @@ public class MainActivity extends Activity implements LocationListener {
                     + " nextAlongM=" + Math.round(nextStationAlongM)
                     + " sticky=" + (stickyPick == null ? "null" : stickyPick.name));
         }
-        if (next != null) {
-            if (metresAhead <= 0f && RouteHolder.route == null) {
-                metresAhead = Math.abs(next.dist - pos.dist) * 1609.344f;
-            }
+        if (next != null && metresAhead <= 0f && RouteHolder.route == null) {
+            // last resort only: the geometry figure above is preferred, since chainages
+            // from different ELRs cannot be subtracted
+            metresAhead = Math.abs(next.dist - pos.dist) * 1609.344f;
         }
         // An approach call is worth keeping past the station itself: a badge that vanishes
         // the instant the mileage reaches nought is easy to miss, and the train's rear is
         // still passing the platform. It is held until 200 m beyond it, unless the train
         // actually stopped there and has set off again, in which case it has served its
         // purpose.
+        if (next != null) {
+            String badge = next.name + "|" + Math.round(metresAhead / 40f);
+            if (!badge.equals(lastNextBadge)) {
+                android.util.Log.d("NextDbg", "badge " + next.name
+                        + " ahead=" + Math.round(metresAhead) + " m ("
+                        + (RouteHolder.route != null ? "route arc" : "chainage") + ")"
+                        + " pos.dist=" + Math.round(pos.dist * 1000f) / 1000f
+                        + " line=" + pos.line);
+                lastNextBadge = badge;
+            }
+        } else if (lastNextBadge != null) {
+            android.util.Log.d("NextDbg", "badge cleared");
+            lastNextBadge = null;
+        }
         updateApproachHold(next, metresAhead);
         // one badge, either where we are stopped or what we are running up to
         if (atStation != null) {
@@ -4550,9 +4885,9 @@ public class MainActivity extends Activity implements LocationListener {
             if (next != null && metresAhead > 60f) {
                 onward = "Next: " + next.name + "   " + dist(metresAhead);
             } else {
-                // The route cannot always answer this - at an origin its stop list begins
-                // with the station after the train - so ask the line instead.
-                onward = nextStationBeyond(60f);
+                // measured on the route when there is one, so it cannot disagree with
+                // the countdown that follows it
+                onward = nextStopOnward(60f);
             }
             if (onward != null) info.add(onward);
         } else if (holdStation != null) {
