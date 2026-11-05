@@ -4038,6 +4038,9 @@ public class MainActivity extends Activity implements LocationListener {
         for (String w : new String[]{"to", "and", "from", "via", "towards"}) {
             out = out.replaceAll("(?i)\\s+" + w + "\\s+", ", " + w + ", ");
         }
+        // "is" takes the breath after it only: "this, is, Crewe" would sound wrong, but
+        // "this is, Crewe" is how the real announcements land
+        out = out.replaceAll("(?i)\\s+is\\s+", " is, ");
         out = out.replaceAll(",\\s*,", ",");      // ,, from two rules meeting
         out = out.replaceAll("\\s+,", ",");       // space before a comma
         out = out.replaceAll(",\\s{2,}", ", ");    // double space after one
