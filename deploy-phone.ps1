@@ -30,7 +30,28 @@ param(
 
 $ErrorActionPreference = "Continue"   # adb writes warnings to stderr
 
-$sdk      = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { "C:\Users\benji\AppData\Local\Android\Sdk" }
+$sdk = $env:ANDROID_HOME
+if (-not $sdk -or -not (Test-Path (Join-Path $sdk "platform-tools\adb.exe"))) {
+    # No usable ANDROID_HOME: look where the SDK usually lands rather than assuming one
+    # machine's layout. The first candidate with adb in it wins.
+    $sdk = $null
+    foreach ($candidate in @(
+            "$env:LOCALAPPDATA\Android\Sdk",
+            "C:\Program Files (x86)\Android\android-sdk",
+            "C:\Program Files\Android\android-sdk",
+            "C:\Android\Sdk",
+            "D:\Android\Sdk")) {
+        if ($candidate -and (Test-Path (Join-Path $candidate "platform-tools\adb.exe"))) {
+            $sdk = $candidate
+            break
+        }
+    }
+    if (-not $sdk) {
+        throw ("Android SDK not found. Set ANDROID_HOME to the SDK folder " +
+               "(one containing platform-tools\adb.exe).")
+    }
+    Write-Host "Using Android SDK at $sdk"
+}
 $adb      = Join-Path $sdk "platform-tools\adb.exe"
 $bt       = Join-Path $sdk "build-tools\35.0.0"
 $gradle   = Join-Path (Split-Path -Parent $PSScriptRoot) "tools\gradle-8.13\bin\gradle.bat"
@@ -38,7 +59,24 @@ $ks       = Join-Path (Split-Path -Parent $PSScriptRoot) "build\mileposts-debug.
 $dist     = Join-Path (Split-Path -Parent $PSScriptRoot) "dist"
 $apk      = Join-Path $dist "MilepostsMod-1.0.0.apk"
 
-$env:JAVA_HOME = if ($env:JAVA_HOME) { $env:JAVA_HOME } else { "C:\Users\benji\AppData\Local\Programs\temurin-21" }
+if (-not $env:JAVA_HOME -or -not (Test-Path (Join-Path $env:JAVA_HOME "bin\javac.exe"))) {
+    # Same idea as the SDK above: find a JDK rather than hard-coding one machine's path.
+    $found = $null
+    foreach ($candidate in @(
+            "C:\Program Files\Java\jdk-21",
+            "C:\Program Files\Eclipse Adoptium\jdk-21*",
+            "$env:LOCALAPPDATA\Programs\temurin-21",
+            "C:\Program Files\Android\Android Studio\jbr")) {
+        $hit = Get-Item $candidate -ErrorAction SilentlyContinue |
+               Where-Object { Test-Path (Join-Path $_.FullName "bin\javac.exe") } |
+               Select-Object -First 1
+        if ($hit) { $found = $hit.FullName; break }
+    }
+    if (-not $found) {
+        throw "No JDK found. Set JAVA_HOME to a JDK 17+ folder (one containing bin\javac.exe)."
+    }
+    $env:JAVA_HOME = $found
+}
 $env:ANDROID_HOME = $sdk
 
 if (-not $Serial) {
