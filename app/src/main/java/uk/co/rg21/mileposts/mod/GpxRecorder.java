@@ -38,6 +38,8 @@ public final class GpxRecorder {
 
     private static final String TAG = "GpxDbg";
     private static final float STOPPED_MPS = 1.5f;
+    /** Speed is averaged over this window, long enough to be stable at walking pace. */
+    private static final long WINDOW_MS = 5000L;
 
     /** A point on the track. */
     private static final class Fix {
@@ -92,6 +94,9 @@ public final class GpxRecorder {
     }
 
     public String headcode = "";
+    /** Where the run began and ended, in words, for the file name. */
+    public String startPlace = "";
+    public String endPlace = "";
     public String loco1 = "";
     public String loco2 = "";
 
@@ -135,19 +140,51 @@ public final class GpxRecorder {
 
     // ------------------------------------------------------------------ input
 
-    /** One position, already converted to lat/lon. Ignored while paused. */
-    public void addFix(double lat, double lon, long timeMs, float speedMps) {
+    /**
+     * One position, already converted to lat/lon. Ignored while paused.
+     *
+     * Speed is measured from the track - distance between accepted fixes over the time
+     * between them - rather than taken from whatever the app was displaying. In a
+     * simulation the displayed speed is a target the position does not necessarily follow,
+     * so tagging it produced a file whose speeds disagreed with its own geometry: 53 mph
+     * average on a track that had covered 1.2 km in 65 seconds.
+     */
+    public void addFix(double lat, double lon, long timeMs, float reportedMps) {
         if (!recording || paused) return;
-        // A fix per metre would bloat the file without adding shape; per couple of metres
-        // keeps a full run to a sensible size while preserving detail at junctions.
+
+        // One point per second, or sooner if the train has covered 25 m. At the app's 5 Hz
+        // update rate most points shared a timestamp once written to whole seconds, and a
+        // zero interval is what made Google Earth's profile show impossible speeds.
         if (!fixes.isEmpty()) {
             Fix last = fixes.get(fixes.size() - 1);
             double d = Math.hypot((lat - last.lat) * 111320,
                     (lon - last.lon) * 111320 * Math.cos(Math.toRadians(lat)));
-            if (d < 2.0 && timeMs - last.timeMs < 3000L) return;
+            if (timeMs - last.timeMs < 1000L && d < 25.0) return;
         }
-        fixes.add(new Fix(lat, lon, timeMs, speedMps));
-        trackStop(lat, lon, timeMs, speedMps);
+
+        // Speed over a five-second window, not point to point: a single fix's jitter is
+        // metres per second noise when the interval is a fraction of a second.
+        float measured = reportedMps;
+        if (!fixes.isEmpty()) {
+            double distance = 0;
+            int j = fixes.size() - 1;
+            while (j >= 0 && fixes.get(j).timeMs > timeMs - WINDOW_MS) {
+                if (j > 0) {
+                    Fix a = fixes.get(j - 1), b = fixes.get(j);
+                    distance += Math.hypot((b.lat - a.lat) * 111320,
+                            (b.lon - a.lon) * 111320 * Math.cos(Math.toRadians(b.lat)));
+                }
+                j--;
+            }
+            long span = Math.max(1L, timeMs - fixes.get(Math.max(0, j)).timeMs);
+            if (j > 0 || span >= 1000L) {
+                measured = (float) (distance / (span / 1000.0));
+            }
+            if (measured > 90f) measured = 90f;     // faster than any train: a glitch
+        }
+
+        fixes.add(new Fix(lat, lon, timeMs, measured));
+        trackStop(lat, lon, timeMs, measured);
     }
 
     /** Where the train came to a stand and moved off again. */
@@ -335,7 +372,7 @@ public final class GpxRecorder {
 
     /** ISO 8601 in UTC, which is what GPX requires. */
     static String iso(long ms) {
-        SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.UK);
+        SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.UK);
         f.setTimeZone(TimeZone.getTimeZone("UTC"));
         return f.format(new Date(ms));
     }

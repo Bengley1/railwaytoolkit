@@ -1227,6 +1227,8 @@ public class MainActivity extends Activity implements LocationListener {
     private android.widget.Button gpxPauseBtn;
     private android.widget.Button gpxStopBtn;
     private final java.util.HashSet<String> gpxPlacesSeen = new java.util.HashSet<>();
+    private float gpxFirstX = Float.NaN, gpxFirstY = Float.NaN;
+    private float gpxLastX = Float.NaN, gpxLastY = Float.NaN;
 
     private boolean directionChanged;
     /** Previous ground-track bearing, used to tell a reversal from an ELR hand-over. */
@@ -3265,6 +3267,9 @@ public class MainActivity extends Activity implements LocationListener {
         double[] ll = Projection.toLatLon(data.projection, x, y);
         if (ll == null) return;
         long now = System.currentTimeMillis();
+        if (Float.isNaN(gpxFirstX)) { gpxFirstX = x; gpxFirstY = y; }
+        gpxLastX = x;
+        gpxLastY = y;
         gpx.addFix(ll[1], ll[0], now, effectiveSpeedMps());
         notePlacesNear(x, y, ll[1], ll[0], now);
     }
@@ -3360,6 +3365,7 @@ public class MainActivity extends Activity implements LocationListener {
     private void startGpx() {
         gpx = new GpxRecorder();
         gpxPlacesSeen.clear();
+        gpxFirstX = gpxFirstY = gpxLastX = gpxLastY = Float.NaN;
         gpx.start();
         paintGpx(gpxBtn, 0xCC2E7D32);          // recording: green
         paintGpx(gpxPauseBtn, 0xCC546E7A);
@@ -3433,14 +3439,59 @@ public class MainActivity extends Activity implements LocationListener {
         return e;
     }
 
+    /**
+     * "[YYYY/MM/DD] [start time] - [Start] to [End] - [Headcode] - [Loco1] + [Loco2]",
+     * with the characters a file name cannot hold replaced by dashes.
+     */
+    private String gpxFileName() {
+        java.text.SimpleDateFormat df =
+                new java.text.SimpleDateFormat("yyyy/MM/dd HH:mm", java.util.Locale.UK);
+        String when = df.format(new java.util.Date(gpx.startMs()));
+
+        String from = gpx.startPlace == null || gpx.startPlace.isEmpty()
+                ? "Start" : gpx.startPlace;
+        String to = gpx.endPlace == null || gpx.endPlace.isEmpty()
+                ? "End" : gpx.endPlace;
+        String locos = gpx.loco1;
+        if (!gpx.loco2.isEmpty()) {
+            locos = locos.isEmpty() ? gpx.loco2 : locos + " + " + gpx.loco2;
+        }
+
+        StringBuilder sb = new StringBuilder();
+        sb.append(when).append(" - ").append(from).append(" to ").append(to);
+        if (!gpx.headcode.isEmpty()) sb.append(" - ").append(gpx.headcode);
+        if (!locos.isEmpty()) sb.append(" - ").append(locos);
+        return safeName(sb.toString()) + ".gpx";
+    }
+
+    /** Replace anything a filename cannot hold; keep the shape readable. */
+    private static String safeName(String s) {
+        return s.replaceAll("[\\\\/:*?\"<>|]", "-")
+                .replaceAll("\\s+", " ")
+                .trim();
+    }
+
+    /** Nearest station to a grid point, for the file name. */
+    private String placeNear(float x, float y) {
+        if (Float.isNaN(x) || Float.isNaN(y) || data == null) return "";
+        RailData.Wpt best = null;
+        float bestD = 8000f;
+        for (RailData.Wpt w : data.wpts) {
+            if (!"G01".equals(w.group)) continue;
+            float d = (float) Math.hypot(w.x - x, w.y - y);
+            if (d < bestD) { bestD = d; best = w; }
+        }
+        return best == null ? "" : stationLabel(best.name);
+    }
+
     private void finishGpx(String headcode, String loco1, String loco2) {
         gpx.headcode = headcode;
         gpx.loco1 = loco1;
         gpx.loco2 = loco2;
 
-        String stamp = new java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.UK)
-                .format(new java.util.Date(gpx.startMs()));
-        String name = (headcode.isEmpty() ? "recording" : headcode) + "-" + stamp + ".gpx";
+        gpx.startPlace = placeNear(gpxFirstX, gpxFirstY);
+        gpx.endPlace = placeNear(gpxLastX, gpxLastY);
+        String name = gpxFileName();
         try {
             android.net.Uri uri = gpx.saveToDownloads(this, name);
             resetGpxButtons();
