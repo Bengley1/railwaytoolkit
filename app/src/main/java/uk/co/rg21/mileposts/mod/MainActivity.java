@@ -1453,15 +1453,39 @@ public class MainActivity extends Activity implements LocationListener {
     /** true once the user has widened the board to an hour either side. */
     private boolean boardWide;
 
-    /** The station the user is at, or the nearest one if not at a station. */
+    /** The station the user is at, or the nearest one to the map centre as a fallback. */
     private RailData.Wpt nearestStationToMe() {
-        if (data == null || pos == null || !pos.valid) return null;
-        if (atStationWpt != null && "G01".equals(atStationWpt.group)) return atStationWpt;
+        if (data == null) return null;
+        if (atStationWpt != null && "G01".equals(atStationWpt.group)) {
+            android.util.Log.d("BoardDbg", "nearest: at station " + atStationWpt.name);
+            return atStationWpt;
+        }
+        if (pos != null && pos.valid) {
+            RailData.Wpt w = nearestStationTo(pos.x, pos.y);
+            android.util.Log.d("BoardDbg", "nearest: pos valid -> "
+                    + (w == null ? "none within 3 km" : w.name));
+            if (w != null) return w;
+        } else {
+            android.util.Log.d("BoardDbg", "nearest: no valid position");
+        }
+        // no fix, or nothing near it: use whatever the map is showing
+        if (mapView != null) {
+            RailData.Wpt w = nearestStationTo(mapView.centreX(), mapView.centreY());
+            android.util.Log.d("BoardDbg", "nearest: map centre -> "
+                    + (w == null ? "none" : w.name));
+            return w;
+        }
+        return null;
+    }
+
+    /** Nearest station to a grid point, within {@code limit} metres. */
+    private RailData.Wpt nearestStationTo(float x, float y) {
+        if (data == null || Float.isNaN(x) || Float.isNaN(y)) return null;
         RailData.Wpt best = null;
         float bestD = 3000f;
         for (RailData.Wpt w : data.wpts) {
             if (!"G01".equals(w.group)) continue;
-            float d = (float) Math.hypot(w.x - pos.x, w.y - pos.y);
+            float d = (float) Math.hypot(w.x - x, w.y - y);
             if (d < bestD) { bestD = d; best = w; }
         }
         return best;
@@ -1470,15 +1494,27 @@ public class MainActivity extends Activity implements LocationListener {
     /** TIPLOC whose description matches a station name, ignoring the [CRS] suffix. */
     private String tiplocForStation(String stationName) {
         String want = cleanStationName(stationName).trim().toLowerCase(java.util.Locale.UK);
+        if (want.isEmpty()) return null;
         java.util.LinkedHashMap<String, String> names = timetable.tiplocs();
         for (java.util.Map.Entry<String, String> e : names.entrySet()) {
-            String d = e.getValue().trim().toLowerCase(java.util.Locale.UK);
-            if (d.equals(want)) return e.getKey();
+            if (e.getValue().trim().toLowerCase(java.util.Locale.UK).equals(want)) return e.getKey();
         }
         for (java.util.Map.Entry<String, String> e : names.entrySet()) {
-            String d = e.getValue().trim().toLowerCase(java.util.Locale.UK);
-            if (d.startsWith(want + " ")) return e.getKey();
+            if (e.getValue().trim().toLowerCase(java.util.Locale.UK).startsWith(want + " ")) {
+                return e.getKey();
+            }
         }
+        // last resort: a description that contains the name, which catches the suffixes
+        // ("Junction", "Central", "International") that the exact passes miss
+        for (java.util.Map.Entry<String, String> e : names.entrySet()) {
+            String d = e.getValue().trim().toLowerCase(java.util.Locale.UK);
+            if (d.contains(want)) {
+                android.util.Log.d("BoardDbg", "tiploc: loose match " + stationName
+                        + " -> " + e.getKey() + " (" + e.getValue() + ")");
+                return e.getKey();
+            }
+        }
+        android.util.Log.d("BoardDbg", "tiploc: no match for " + stationName);
         return null;
     }
 
