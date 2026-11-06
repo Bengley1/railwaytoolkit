@@ -5173,7 +5173,7 @@ public class MainActivity extends Activity implements LocationListener {
         menu.add(0, 1, 1, mapMode ? "Line view" : "Map view");
         if (mapMode) menu.add(0, 10, 2, mapView != null && mapView.isHeadingUp()
                 ? "North up" : "Heading up");
-        menu.add(0, 13, 6, "Live trains\u2026");
+        menu.add(0, 14, 6, "Live trains\u2026");
         if (mapMode) menu.add(0, 12, 3, mapView != null && mapView.isSatellite()
                 ? "Satellite off" : "Satellite imagery");
         menu.add(0, 21, 5, "Fish Audio voice...");
@@ -5258,7 +5258,7 @@ public class MainActivity extends Activity implements LocationListener {
             showTrainLengthDialog();
             return true;
         }
-        if (item.getItemId() == 13) {
+        if (item.getItemId() == 14) {
             showLiveTrains();
             return true;
         }
