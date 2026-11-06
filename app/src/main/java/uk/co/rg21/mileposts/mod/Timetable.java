@@ -78,6 +78,11 @@ public final class Timetable {
         this.dir = filesDir;
     }
 
+    /** Where VSTP schedules heard today are kept, beside the main index. */
+    public File vstpFile() {
+        return new File(dir, "vstp-" + today() + ".txt");
+    }
+
     /** The file the board reads its index from, for writers other than download(). */
     public File indexFile() {
         return cacheFile();
@@ -355,20 +360,21 @@ public final class Timetable {
     /** TIPLOCs that have a departure today, from the cached index. */
     public LinkedHashSet<String> locations() {
         LinkedHashSet<String> out = new LinkedHashSet<>();
-        File f = cacheFile();
-        if (!f.exists()) return out;
-        try (BufferedReader r = new BufferedReader(
-                new InputStreamReader(new FileInputStream(f), StandardCharsets.UTF_8))) {
-            String line;
-            while ((line = r.readLine()) != null) {
-                String[] parts = line.split("\\|");
-                for (int i = 5; i < parts.length; i++) {
-                    String[] c = parts[i].split(",");
-                    if (c.length > 2 && !c[2].isEmpty()) out.add(c[0]);
+        for (File f : indexFiles()) {
+            if (!f.exists()) continue;
+            try (BufferedReader r = new BufferedReader(
+                    new InputStreamReader(new FileInputStream(f), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = r.readLine()) != null) {
+                    String[] parts = line.split("\\|");
+                    for (int i = 5; i < parts.length; i++) {
+                        String[] c = parts[i].split(",");
+                        if (c.length > 2 && !c[2].isEmpty()) out.add(c[0]);
+                    }
                 }
+            } catch (Exception e) {
+                Log.d(TAG, "locations: " + e.getMessage());
             }
-        } catch (Exception e) {
-            Log.d(TAG, "locations: " + e.getMessage());
         }
         return out;
     }
@@ -376,22 +382,28 @@ public final class Timetable {
     /** Every schedule that calls at {@code tiploc}, as Service objects. */
     public ArrayList<Service> at(String tiploc) {
         ArrayList<Service> out = new ArrayList<>();
-        File f = cacheFile();
-        if (!f.exists()) return out;
-        try (BufferedReader r = new BufferedReader(
-                new InputStreamReader(new FileInputStream(f), StandardCharsets.UTF_8))) {
-            String line;
-            while ((line = r.readLine()) != null) {
-                Service s = parseLine(line);
-                if (s == null) continue;
-                for (Call c : s.calls) {
-                    if (c.tiploc.equalsIgnoreCase(tiploc)) { out.add(s); break; }
+        for (File f : indexFiles()) {
+            if (!f.exists()) continue;
+            try (BufferedReader r = new BufferedReader(
+                    new InputStreamReader(new FileInputStream(f), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = r.readLine()) != null) {
+                    Service s = parseLine(line);
+                    if (s == null) continue;
+                    for (Call c : s.calls) {
+                        if (c.tiploc.equalsIgnoreCase(tiploc)) { out.add(s); break; }
+                    }
                 }
+            } catch (Exception e) {
+                Log.d(TAG, "at: " + e.getMessage());
             }
-        } catch (Exception e) {
-            Log.d(TAG, "at: " + e.getMessage());
         }
         return out;
+    }
+
+    /** The main index plus today's VSTP cache. */
+    private File[] indexFiles() {
+        return new File[]{cacheFile(), vstpFile()};
     }
 
     private Service parseLine(String line) {

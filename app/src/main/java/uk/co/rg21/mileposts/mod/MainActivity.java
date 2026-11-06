@@ -1442,6 +1442,7 @@ public class MainActivity extends Activity implements LocationListener {
     private final java.util.HashMap<String, String> liveStatus = new java.util.HashMap<>();
     private final java.util.HashSet<String> liveCancelled = new java.util.HashSet<>();
     private NrodClient nrod;
+    private NrodClient nrodVstp;
 
 
     /**
@@ -1696,6 +1697,7 @@ public class MainActivity extends Activity implements LocationListener {
             }
         });
         startLiveOverlay(list);
+        startVstpOverlay();
 
         float dp = getResources().getDisplayMetrics().density;
         android.widget.LinearLayout box = new android.widget.LinearLayout(this);
@@ -1744,6 +1746,13 @@ public class MainActivity extends Activity implements LocationListener {
     private String boardLastShown = "";
 
     /** Recompute the window and repaint the existing dialog. */
+    /** VSTP is the operative plan, Darwin the current one, CIF the working timetable. */
+    private static int rank(String source) {
+        if ("V".equals(source)) return 3;
+        if ("D".equals(source)) return 2;
+        return 1;
+    }
+
     private void refreshBoard() {
         int now = nowMinutes();
         int from = now + boardStartMin;
@@ -1777,7 +1786,7 @@ public class MainActivity extends Activity implements LocationListener {
                 // Same train from both feeds. Darwin knows the operator, the public times
                 // and which points are passes, so it wins; the working timetable copy is
                 // only useful when Darwin has nothing for that train.
-                if ("C".equals(shown.get(clash).source) && "D".equals(s.source)) {
+                if (rank(s.source) > rank(shown.get(clash).source)) {
                     android.util.Log.d("BoardDbg", "preferring Darwin for " + s.headcode
                             + " " + m + " over uid=" + shown.get(clash).uid);
                     shown.set(clash, s);
@@ -2069,6 +2078,48 @@ public class MainActivity extends Activity implements LocationListener {
      * timestamps - its timestamps run an hour fast during British Summer Time, and a
      * status string sidesteps that entirely.
      */
+    /**
+     * Listen for Very Short Term Planning schedules while the board is open.
+     *
+     * These are the trains created or amended today, which the daily timetable files
+     * cannot contain - a 16:13 alteration is not in a file generated at 02:05. Anything
+     * heard is stored and the board repainted, so a new working appears without leaving
+     * the screen.
+     */
+    private void startVstpOverlay() {
+        final String u = prefs.getString("nrodUser", "").trim();
+        final String p = prefs.getString("nrodPass", "");
+        if (u.isEmpty() || p.isEmpty()) return;
+        if (nrodVstp != null && nrodVstp.isRunning()) return;   // already listening
+
+        nrodVstp = new NrodClient(new NrodClient.Listener() {
+            @Override public void onStatus(String msg) {
+                android.util.Log.d("VstpDbg", msg);
+                if (msg.startsWith("Signed in")) {
+                    new android.os.Handler(getMainLooper()).postDelayed(() -> {
+                        if (nrodVstp != null) { nrodVstp.close(); nrodVstp = null; }
+                        android.util.Log.d("VstpDbg", "window closed");
+                    }, 20000L);
+                }
+            }
+            @Override public void onMessage(String dest, String body) {
+                int n = VstpFeed.ingest(timetable.vstpFile(), body);
+                if (n > 0) {
+                    android.util.Log.d("VstpDbg", "ingested " + n);
+                    runOnUiThread(() -> {
+                        boardAll = timetable.at(boardTiploc);
+                        refreshBoard();
+                    });
+                }
+            }
+            @Override public void onError(String msg) {
+                android.util.Log.d("VstpDbg", "error " + msg);
+            }
+        });
+        nrodVstp.connect(NrodClient.DEFAULT_HOST, NrodClient.DEFAULT_PORT, u, p,
+                NrodClient.TOPIC_VSTP);
+    }
+
     private void startLiveOverlay(final android.widget.ListView list) {
         final String u = prefs.getString("nrodUser", "").trim();
         final String p = prefs.getString("nrodPass", "");
