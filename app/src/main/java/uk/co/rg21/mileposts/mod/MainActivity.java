@@ -3835,9 +3835,9 @@ public class MainActivity extends Activity implements LocationListener {
                 && !sameName(holdStation.name, pisApproachedStop)) {
             String nm = speechName(holdStation.name);
             boolean spoken = isDestinationStation(holdStation)
-                    ? announce("We are now approaching " + nm
-                            + ", which is, our final stop. Thank you for travelling with us.")
-                    : announce("We are now approaching " + nm + ".");
+                    ? announce("We are now approaching, " + nm
+                            + ", which is our final stop. Thank you for travelling with us.")
+                    : announce("We are now approaching, " + nm + ".");
             if (spoken) pisApproachedStop = holdStation.name;   // otherwise retried
         }
 
@@ -3880,7 +3880,7 @@ public class MainActivity extends Activity implements LocationListener {
                         RailData.Wpt onward = (next != null && metresAhead > 60f)
                                 ? next : nextStationWptBeyond(60f);
                         StringBuilder sb = new StringBuilder("This is, ").append(nm)
-                                .append(". This is, the service, to, ").append(dest).append(".");
+                                .append(". This is the service to, ").append(dest).append(".");
                         if (onward != null && !sameSpot(onward, atStationWpt)) {
                             sb.append(" The next station is, ")
                                     .append(speechName(onward.name)).append(".");
@@ -3939,7 +3939,7 @@ public class MainActivity extends Activity implements LocationListener {
             if (routeChanged) {
                 StringBuilder sb = new StringBuilder("This train has been diverted");
                 if (!removed.isEmpty()) {
-                    sb.append(", and, will no longer call at, ").append(spokenList(removed));
+                    sb.append(" and will no longer call at, ").append(spokenList(removed));
                 }
                 sb.append(". This train will now call at, ")
                         .append(spokenList(new java.util.ArrayList<>(ahead.keySet())))

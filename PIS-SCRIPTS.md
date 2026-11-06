@@ -34,13 +34,13 @@ Welcome aboard this service, to, {dest}. We will be calling, at, {list}. The nex
 Line ~3836
 
 ```
-We are now approaching {name}.
+We are now approaching, {name}.
 ```
 
 At the terminus instead:
 
 ```
-We are now approaching {name}, which is, our final stop. Thank you for travelling with us.
+We are now approaching, {name}, which is our final stop. Thank you for travelling with us.
 ```
 
 ---
@@ -58,7 +58,7 @@ This is, {name}, our final stop. Thank you for travelling with us.
 Ordinary stop:
 
 ```
-This is, {name}. This is, the service, to, {dest}. The next station is, {onward}.
+This is, {name}. This is the service to, {dest}. The next station is, {onward}.
 ```
 
 - The third sentence is omitted when the following station cannot be resolved.
@@ -78,7 +78,7 @@ The destination of this train has changed. This train is now a service, to, {des
 ## 5. Diversion (route changed)
 
 ```
-This train has been diverted, and, will no longer call at, {removed}. This train will now call at, {kept}.
+This train has been diverted and will no longer call at, {removed}. This train will now call at, {kept}.
 ```
 
 - The first clause is dropped if no stops were removed.
