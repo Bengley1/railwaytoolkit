@@ -1552,6 +1552,7 @@ public class MainActivity extends Activity implements LocationListener {
         int to = now + (wide ? 60 : 60);
 
         final java.util.ArrayList<Timetable.Service> shown = new java.util.ArrayList<>();
+        final java.util.HashSet<String> seen = new java.util.HashSet<>();
         final java.util.ArrayList<Integer> times = new java.util.ArrayList<>();
         for (Timetable.Service s : services) {
             Timetable.Call here = null;
@@ -1563,6 +1564,10 @@ public class MainActivity extends Activity implements LocationListener {
             if (tm.isEmpty()) continue;
             int m = minutesOf(tm);
             if (m < 0 || !inWindow(m, from, to)) continue;
+            // Several CIF records can describe the same departure (a permanent schedule
+            // and an overlay). Keep the first of each headcode, time and destination.
+            String key = s.headcode + '|' + m + '|' + s.destination;
+            if (!seen.add(key)) continue;
             shown.add(s);
             times.add(m);
         }

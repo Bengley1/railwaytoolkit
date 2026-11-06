@@ -318,10 +318,11 @@ public final class Timetable {
     /** First usable time from a call: public first, then working, arrival then departure. */
     public static String timeAt(Call c, boolean departure) {
         if (c == null) return "";
-        String t = departure
-                ? firstOf(c.publicDepart, c.depart, c.publicArrive, c.arrive)
-                : firstOf(c.publicArrive, c.arrive, c.publicDepart, c.depart);
-        return t;
+        // Strictly one side or the other. Falling back to the arrival time made trains
+        // that TERMINATE here look like departures, which is why arrivals were listed.
+        return departure
+                ? firstOf(c.publicDepart, c.depart)
+                : firstOf(c.publicArrive, c.arrive);
     }
 
     private static String firstOf(String... vals) {
