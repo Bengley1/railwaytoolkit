@@ -20,6 +20,15 @@ import android.widget.TextView;
 public class MainActivity extends Activity implements LocationListener {
 
     static final String PREFS = "mileposts";
+
+    /**
+     * Departures, timetable download, Darwin and VSTP are complete but switched off.
+     *
+     * The feature is kept whole rather than deleted: flip this to true and the menu
+     * entries, the board and the settings card return with no other change. While it is
+     * false nothing runs - no timetables are fetched and no feeds are opened.
+     */
+    private static final boolean DEPARTURES_ENABLED = false;
     private static final int CONFIDENT_CM = 300;
     /** Line speeds are parked: the derived data was not reliable enough to show. */
     private static final boolean SPEEDS_ENABLED = false;
@@ -5810,8 +5819,8 @@ public class MainActivity extends Activity implements LocationListener {
         if (RouteHolder.route != null) menu.add(0, 5, 4, "Stop route");
         menu.add(0, 9, 5, simRunning ? "Stop simulation" : "Simulate run...");
         menu.add(0, 13, 6, "Train Length");
-        menu.add(0, 17, 6, "Refresh timetable");
-        menu.add(0, 16, 6, "Departures\u2026");
+        if (DEPARTURES_ENABLED) menu.add(0, 17, 6, "Refresh timetable");
+        if (DEPARTURES_ENABLED) menu.add(0, 16, 6, "Departures\u2026");
         menu.add(0, 3, 3, "Re-centre");
         menu.add(0, 2, 4, "Settings");
         return true;
@@ -5905,11 +5914,11 @@ public class MainActivity extends Activity implements LocationListener {
             showSearch();
             return true;
         }
-        if (item.getItemId() == 17) {
+        if (DEPARTURES_ENABLED && item.getItemId() == 17) {
             refreshTimetable();
             return true;
         }
-        if (item.getItemId() == 16) {
+        if (DEPARTURES_ENABLED && item.getItemId() == 16) {
             showDepartures();
             return true;
         }

@@ -31,6 +31,9 @@ import java.util.ArrayList;
  */
 public class SettingsActivity extends Activity {
 
+    /** Mirrors MainActivity: the Darwin card belongs to the departures feature. */
+    private static final boolean DARWIN_VISIBLE = false;
+
     private SharedPreferences prefs;
     private int padPx;
 
@@ -58,7 +61,7 @@ public class SettingsActivity extends Activity {
 
         buildDatasetSection(root);
         buildDisplaySection(root);
-        buildDarwinSection(root);
+        if (DARWIN_VISIBLE) buildDarwinSection(root);
 
         Button done = new Button(this);
         done.setText("Done");
