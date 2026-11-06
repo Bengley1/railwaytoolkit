@@ -1655,8 +1655,13 @@ public class MainActivity extends Activity implements LocationListener {
             if (m < 0 || !inWindow(m, from, to)) continue;
             // Several CIF records can describe the same departure (a permanent schedule
             // and an overlay). Keep the first of each headcode, time and destination.
-            String key = s.headcode + '|' + m + '|' + s.destination;
-            if (!seen.add(key)) continue;
+            String key = s.headcode + '|' + m;
+            if (!seen.add(key)) {
+                android.util.Log.d("BoardDbg", "duplicate dropped " + key
+                        + " uid=" + s.uid + " dest=" + s.destination
+                        + " keep=" + s.headcode);
+                continue;
+            }
             shown.add(s);
             times.add(m);
         }
@@ -1768,7 +1773,15 @@ public class MainActivity extends Activity implements LocationListener {
 
     /** Station search, styled like the board rather than the stock list. */
     private void showBoardPicker() {
-        final java.util.LinkedHashMap<String, String> names = timetable.tiplocs();
+        // Darwin's reference table, not the CIF side table: the Darwin timetable does not
+        // write the latter, so the picker had nothing to list.
+        final java.util.LinkedHashMap<String, String> names = new java.util.LinkedHashMap<>();
+        for (java.util.Map.Entry<String, String[]> e : darwinRef().entrySet()) {
+            String n = e.getValue()[1];
+            names.put(e.getKey(), n == null || n.isEmpty() ? e.getKey() : n);
+        }
+        if (names.isEmpty()) names.putAll(timetable.tiplocs());
+        android.util.Log.d("BoardDbg", "picker entries=" + names.size());
         final java.util.ArrayList<String> codes = new java.util.ArrayList<>(names.keySet());
         codes.sort((a, b) -> {
             String na = names.get(a), nb = names.get(b);
