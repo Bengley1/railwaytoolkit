@@ -1563,10 +1563,20 @@ public class MainActivity extends Activity implements LocationListener {
         final java.util.ArrayList<String[]> rows = new java.util.ArrayList<>();
         final java.util.ArrayList<Timetable.Service> keep = new java.util.ArrayList<>();
 
+        android.util.Log.d("BoardDbg", tiploc + " services=" + services.size());
+        int logged = 0;
         for (Timetable.Service s : services) {
             Timetable.Call here = null;
             for (Timetable.Call c : s.calls) {
                 if (c.tiploc.equalsIgnoreCase(tiploc)) { here = c; break; }
+            }
+            if (logged < 6) {
+                logged++;
+                android.util.Log.d("BoardDbg", "  " + s.headcode + " pass=" + (here != null && here.pass)
+                        + " arr=" + (here == null ? "?" : here.arrive)
+                        + " dep=" + (here == null ? "?" : here.depart)
+                        + " parr=" + (here == null ? "?" : here.publicArrive)
+                        + " pdep=" + (here == null ? "?" : here.publicDepart));
             }
             if (here == null || here.pass) continue;
             String time = Timetable.timeAt(here, true);
