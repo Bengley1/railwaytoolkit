@@ -665,6 +665,7 @@ public class MainActivity extends Activity implements LocationListener {
         root.requestApplyInsets();
         applyOptions();
         loadData();
+        new android.os.Handler(getMainLooper()).postDelayed(this::boardSelfTest, 4000L);
     }
 
     private int actionBarHeight() {
@@ -1479,10 +1480,12 @@ public class MainActivity extends Activity implements LocationListener {
     }
 
     /** Nearest station to a grid point, within {@code limit} metres. */
-    private RailData.Wpt nearestStationTo(float x, float y) {
+    private RailData.Wpt nearestStationTo(float x, float y) { return nearestStationTo(x, y, 3000f); }
+
+    private RailData.Wpt nearestStationTo(float x, float y, float limit) {
         if (data == null || Float.isNaN(x) || Float.isNaN(y)) return null;
         RailData.Wpt best = null;
-        float bestD = 3000f;
+        float bestD = limit;
         for (RailData.Wpt w : data.wpts) {
             if (!"G01".equals(w.group)) continue;
             float d = (float) Math.hypot(w.x - x, w.y - y);
@@ -1719,6 +1722,51 @@ public class MainActivity extends Activity implements LocationListener {
      * The timetable is fetched once a day; until it is there nothing can be listed, so
      * the download is offered first rather than failing silently.
      */
+    /**
+     * Runs the board's own maths at startup and logs it, so the window can be checked
+     * from a log without opening dialogs: the clock, the window bounds, how many services
+     * call at the nearest station, and how many fall inside the window.
+     */
+    private void boardSelfTest() {
+        try {
+            if (timetable == null) timetable = new Timetable(getFilesDir());
+            if (!timetable.haveToday()) {
+                android.util.Log.d("BoardDbg", "selftest: no timetable cached");
+                return;
+            }
+            RailData.Wpt near = nearestStationToMe();
+            String tiploc = near == null ? null : tiplocForStation(near.name);
+            int now = nowMinutes();
+            java.util.ArrayList<Timetable.Service> all =
+                    tiploc == null ? new java.util.ArrayList<>() : timetable.at(tiploc);
+            int inside = 0;
+            StringBuilder first = new StringBuilder();
+            for (Timetable.Service s : all) {
+                Timetable.Call here = null;
+                for (Timetable.Call c : s.calls) {
+                    if (c.tiploc.equalsIgnoreCase(tiploc)) { here = c; break; }
+                }
+                if (here == null || here.pass) continue;
+                String tm = Timetable.timeAt(here, true);
+                if (tm.isEmpty()) continue;
+                int m = minutesOf(tm);
+                if (m < 0) continue;
+                if (inWindow(m, now - 10, now + 60)) {
+                    inside++;
+                    if (first.length() < 120) first.append(formatTime(tm)).append(' ');
+                }
+            }
+            android.util.Log.d("BoardDbg", "selftest: now=" + (now / 60) + ":"
+                    + String.format(java.util.Locale.UK, "%02d", now % 60)
+                    + " station=" + (near == null ? "none" : near.name)
+                    + " tiploc=" + tiploc
+                    + " services=" + all.size() + " inWindow=" + inside
+                    + " first=" + first);
+        } catch (Throwable e) {
+            android.util.Log.d("BoardDbg", "selftest failed: " + e);
+        }
+    }
+
     private void showDepartures() {
         if (timetable == null) timetable = new Timetable(getFilesDir());
         if (!timetable.haveToday()) {
@@ -1759,7 +1807,7 @@ public class MainActivity extends Activity implements LocationListener {
             }, "cif-download").start();
             return;
         }
-        showLocationPicker();
+        showLocationPicker(false);
     }
 
     /**
@@ -1783,66 +1831,43 @@ public class MainActivity extends Activity implements LocationListener {
             }
         }
         if (tiploc == null || tiploc.isEmpty()) {
-            showLocationPicker();
+            // No fix, no map centre, no history: rather than the raw list, use the station
+            // nearest the middle of the loaded network. Arbitrary, but it is a board, which
+            // is what the menu promised.
+            RailData.Wpt mid = stationNearestNetworkCentre();
+            if (mid != null) {
+                tiploc = tiplocForStation(mid.name);
+                label = cleanStationName(mid.name);
+                android.util.Log.d("BoardDbg", "network centre station " + mid.name
+                        + " tiploc=" + tiploc);
+            }
+        }
+        if (tiploc == null || tiploc.isEmpty()) {
+            showLocationPicker(false);
             return;
         }
         showBoard(tiploc, label, false);
     }
 
-    /** Search every TIPLOC the timetable knows, station or not. */
-    private void showLocationPicker() {
-        final java.util.LinkedHashMap<String, String> names = timetable.tiplocs();
-        final java.util.ArrayList<String> codes = new java.util.ArrayList<>(names.keySet());
-        codes.sort((a, b) -> names.get(a).compareToIgnoreCase(names.get(b)));
-
-        final android.widget.EditText filter = new android.widget.EditText(this);
-        filter.setHint("Station or location, e.g. Derby R.T.C.");
-        final android.widget.ListView list = new android.widget.ListView(this);
-        final java.util.ArrayList<String> shown = new java.util.ArrayList<>();
-        final android.widget.ArrayAdapter<String> adapter = new android.widget.ArrayAdapter<>(
-                this, android.R.layout.simple_list_item_1, new java.util.ArrayList<String>());
-        list.setAdapter(adapter);
-
-        Runnable refresh = () -> {
-            String q = filter.getText().toString().trim().toLowerCase(java.util.Locale.UK);
-            shown.clear();
-            adapter.clear();
-            for (String code : codes) {
-                String nm = names.get(code);
-                if (nm == null || nm.isEmpty()) nm = code;
-                String row = nm + "  (" + code + ")";
-                if (!q.isEmpty() && !row.toLowerCase(java.util.Locale.UK).contains(q)) continue;
-                shown.add(code);
-                adapter.add(row);
-                if (shown.size() >= 80) break;
-            }
-            adapter.notifyDataSetChanged();
-        };
-        filter.addTextChangedListener(new android.text.TextWatcher() {
-            public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
-            public void onTextChanged(CharSequence s, int a, int b, int c) {}
-            public void afterTextChanged(android.text.Editable s) { refresh.run(); }
-        });
-        refresh.run();
-
-        android.widget.LinearLayout box = new android.widget.LinearLayout(this);
-        box.setOrientation(android.widget.LinearLayout.VERTICAL);
-        box.addView(filter);
-        box.addView(list, new android.widget.LinearLayout.LayoutParams(
-                android.widget.LinearLayout.LayoutParams.MATCH_PARENT, 900));
-
-        final android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(this)
-                .setTitle("Location")
-                .setView(box)
-                .setNegativeButton("Close", null)
-                .create();
-        list.setOnItemClickListener((parent, view, pos, id) -> {
-            if (pos < 0 || pos >= shown.size()) return;
-            dlg.dismiss();
-            showBoard(shown.get(pos), names.get(shown.get(pos)), false);
-        });
-        dlg.show();
+    /** Station closest to the centre of the loaded network, as a last resort. */
+    private RailData.Wpt stationNearestNetworkCentre() {
+        if (data == null || data.wpts.isEmpty()) return null;
+        float minX = Float.MAX_VALUE, maxX = -Float.MAX_VALUE;
+        float minY = Float.MAX_VALUE, maxY = -Float.MAX_VALUE;
+        boolean any = false;
+        for (RailData.Wpt w : data.wpts) {
+            if (!"G01".equals(w.group)) continue;
+            minX = Math.min(minX, w.x);
+            maxX = Math.max(maxX, w.x);
+            minY = Math.min(minY, w.y);
+            maxY = Math.max(maxY, w.y);
+            any = true;
+        }
+        if (!any) return null;
+        return nearestStationTo((minX + maxX) / 2f, (minY + maxY) / 2f, 500000f);
     }
+
+
 
     /** The full booked schedule of one service. */
     private void showService(Timetable.Service s,
@@ -3027,6 +3052,7 @@ public class MainActivity extends Activity implements LocationListener {
             dataset = ds;
             data = null;
             loadData();
+        new android.os.Handler(getMainLooper()).postDelayed(this::boardSelfTest, 4000L);
         }
         applyOptions();
         if (RouteHolder.route != null) applyRoute();
