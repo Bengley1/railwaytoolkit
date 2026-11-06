@@ -1556,25 +1556,27 @@ public class MainActivity extends Activity implements LocationListener {
         dlg.show();
     }
 
-    /** Departures from one location, soonest first. */
+    /** Departures from one location, soonest first, each one selectable. */
     private void showBoard(String tiploc, String name) {
+        final java.util.LinkedHashMap<String, String> names = timetable.tiplocs();
         java.util.ArrayList<Timetable.Service> services = timetable.at(tiploc);
-        java.util.ArrayList<String[]> rows = new java.util.ArrayList<>();
-        java.util.ArrayList<Timetable.Service> keep = new java.util.ArrayList<>();
+        final java.util.ArrayList<String[]> rows = new java.util.ArrayList<>();
+        final java.util.ArrayList<Timetable.Service> keep = new java.util.ArrayList<>();
+
         for (Timetable.Service s : services) {
-            String time = null;
+            Timetable.Call here = null;
             for (Timetable.Call c : s.calls) {
-                if (!c.tiploc.equalsIgnoreCase(tiploc)) continue;
-                if (c.pass) break;
-                time = c.publicDepart.isEmpty() ? c.depart : c.publicDepart;
-                if (time.isEmpty()) time = c.publicArrive.isEmpty() ? c.arrive : c.publicArrive;
-                break;
+                if (c.tiploc.equalsIgnoreCase(tiploc)) { here = c; break; }
             }
-            if (time == null || time.isEmpty()) continue;
-            rows.add(new String[]{time, s.headcode, s.destination, s.uid});
+            if (here == null || here.pass) continue;
+            String time = Timetable.timeAt(here, true);
+            String dest = names.containsKey(s.destination) ? names.get(s.destination)
+                    : s.destination;
+            rows.add(new String[]{(time.isEmpty() ? "--:--" : formatTime(time)),
+                    s.headcode, dest});
             keep.add(s);
         }
-        // sort by departure time
+
         Integer[] order = new Integer[rows.size()];
         for (int i = 0; i < order.length; i++) order[i] = i;
         java.util.Arrays.sort(order, (a, b) -> rows.get(a)[0].compareTo(rows.get(b)[0]));
@@ -1583,17 +1585,65 @@ public class MainActivity extends Activity implements LocationListener {
             showMessage("No timetabled departures from " + (name == null ? tiploc : name) + ".");
             return;
         }
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < order.length && i < 80; i++) {
+
+        final java.util.ArrayList<Integer> shownIdx = new java.util.ArrayList<>();
+        final java.util.ArrayList<String> labels = new java.util.ArrayList<>();
+        for (int i = 0; i < order.length; i++) {
             String[] r = rows.get(order[i]);
-            sb.append(r[0]).append("  ").append(r[1]).append("  \u2192 ")
-              .append(r[2]).append("\n");
+            labels.add(r[0] + "   " + r[1] + "   \u2192  " + r[2]);
+            shownIdx.add(order[i]);
+        }
+
+        final android.widget.ArrayAdapter<String> ad = new android.widget.ArrayAdapter<>(
+                this, android.R.layout.simple_list_item_1, labels);
+        final android.widget.ListView list = new android.widget.ListView(this);
+        list.setAdapter(ad);
+
+        final android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(this)
+                .setTitle((name == null ? tiploc : name) + " \u2013 departures")
+                .setView(list)
+                .setNegativeButton("Close", null)
+                .create();
+        list.setOnItemClickListener((p, v, pos, id) -> {
+            dlg.dismiss();
+            showService(keep.get(shownIdx.get(pos)), names);
+        });
+        dlg.show();
+    }
+
+    /** The full booked schedule of one service. */
+    private void showService(Timetable.Service s,
+                             java.util.LinkedHashMap<String, String> names) {
+        StringBuilder sb = new StringBuilder();
+        sb.append(s.headcode).append("  ").append(s.operator).append("\n");
+        sb.append(nm(names, s.origin)).append(" \u2192 ").append(nm(names, s.destination))
+          .append("\n\n");
+        for (Timetable.Call c : s.calls) {
+            String t = Timetable.timeAt(c, true);
+            if (t.isEmpty()) t = Timetable.timeAt(c, false);
+            sb.append(formatTime(t)).append("  ")
+              .append(c.pass ? "(" : "").append(nm(names, c.tiploc)).append(c.pass ? ")" : "")
+              .append("\n");
         }
         new android.app.AlertDialog.Builder(this)
-                .setTitle((name == null ? tiploc : name) + " departures")
+                .setTitle("Service " + s.headcode)
                 .setMessage(sb.toString())
                 .setPositiveButton("Close", null)
                 .show();
+    }
+
+    private static String nm(java.util.LinkedHashMap<String, String> names, String code) {
+        String n = names.get(code);
+        return n == null || n.isEmpty() ? code : n;
+    }
+
+    /** CIF times are hhmm or hhmmss; show hh:mm. */
+    private static String formatTime(String t) {
+        if (t == null || t.length() < 3) return "--:--";
+        String d = t.replaceAll("[^0-9]", "");
+        if (d.length() < 3) return "--:--";
+        if (d.length() == 3) d = "0" + d;
+        return d.substring(0, 2) + ":" + d.substring(2, 4);
     }
 
     private void showLiveTrains() {

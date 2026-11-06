@@ -228,12 +228,15 @@ public final class Timetable {
                 JSONObject l = locs.optJSONObject(i);
                 if (l == null) continue;
                 Call c = new Call();
-                c.tiploc = l.optString("tiploc_code", l.optString("tiploc", ""));
-                c.arrive = l.optString("arrival", "");
-                c.depart = l.optString("departure", "");
-                c.publicArrive = l.optString("public_arrival", "");
-                c.publicDepart = l.optString("public_departure", "");
-                c.pass = "PP".equals(l.optString("location_type", "")) || l.has("pass");
+                c.tiploc = clean(l.optString("tiploc_code", l.optString("tiploc", "")));
+                // The extract writes JSON null for times a location does not have, and
+                // optString turns that into the four letters "null" - which is what the
+                // board was displaying.
+                c.arrive = clean(l.optString("arrival", ""));
+                c.depart = clean(l.optString("departure", ""));
+                c.publicArrive = clean(l.optString("public_arrival", ""));
+                c.publicDepart = clean(l.optString("public_departure", ""));
+                c.pass = "PP".equals(clean(l.optString("location_type", ""))) || l.has("pass");
                 if (c.tiploc.isEmpty()) continue;
                 calls.add(c);
             }
@@ -296,6 +299,29 @@ public final class Timetable {
             Log.d(TAG, "tiplocs: " + e.getMessage());
         }
         return out;
+    }
+
+    /** JSON null arrives as the text "null" through optString; treat that as absent. */
+    private static String clean(String s) {
+        if (s == null) return "";
+        String v = s.trim();
+        return "null".equalsIgnoreCase(v) ? "" : v;
+    }
+
+    /** First usable time from a call: public first, then working, arrival then departure. */
+    public static String timeAt(Call c, boolean departure) {
+        if (c == null) return "";
+        String t = departure
+                ? firstOf(c.publicDepart, c.depart, c.publicArrive, c.arrive)
+                : firstOf(c.publicArrive, c.arrive, c.publicDepart, c.depart);
+        return t;
+    }
+
+    private static String firstOf(String... vals) {
+        for (String v : vals) {
+            if (v != null && !v.isEmpty()) return v;
+        }
+        return "";
     }
 
     private static int todayRunIndex() {
