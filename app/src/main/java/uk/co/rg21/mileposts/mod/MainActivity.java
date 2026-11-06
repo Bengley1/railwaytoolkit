@@ -1754,12 +1754,39 @@ public class MainActivity extends Activity implements LocationListener {
                         showMessage("Timetable download failed: " + err);
                         return;
                     }
-                    showLocationPicker();
+                    showNearestBoard();
                 });
             }, "cif-download").start();
             return;
         }
         showLocationPicker();
+    }
+
+    /**
+     * Open the board at the station the user is at, then at the map centre, then at the
+     * last location they looked at, and only then ask them to search.
+     *
+     * "Waiting for location" is a normal state indoors or on a new install, and it used to
+     * drop straight into the search list with nothing wrong and nothing explained.
+     */
+    private void showNearestBoard() {
+        RailData.Wpt near = nearestStationToMe();
+        String tiploc = near == null ? null : tiplocForStation(near.name);
+        String label = near == null ? "" : cleanStationName(near.name);
+        android.util.Log.d("BoardDbg", "nearest=" + (near == null ? "none" : near.name)
+                + " tiploc=" + tiploc + " posValid=" + (pos != null && pos.valid));
+        if (tiploc == null) {
+            tiploc = prefs.getString("lastBoardTiploc", "");
+            label = prefs.getString("lastBoardName", "");
+            if (!tiploc.isEmpty()) {
+                android.util.Log.d("BoardDbg", "using last board " + tiploc);
+            }
+        }
+        if (tiploc == null || tiploc.isEmpty()) {
+            showLocationPicker();
+            return;
+        }
+        showBoard(tiploc, label);
     }
 
     /** Search every TIPLOC the timetable knows, station or not. */
