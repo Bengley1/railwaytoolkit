@@ -35,7 +35,7 @@ public final class NrodClient {
         void onError(String message);
     }
 
-    private SSLSocket socket;
+    private java.net.Socket socket;
     private volatile boolean running;
     private Thread reader;
     private Thread pinger;
@@ -60,12 +60,41 @@ public final class NrodClient {
                 listener.onStatus("Connecting to " + host + ":" + port + "…");
                 // A filtered port would otherwise hang here for minutes. Connect on a
                 // plain socket with a deadline, then layer TLS over it.
+                long t0 = android.os.SystemClock.elapsedRealtime();
+                android.util.Log.d("NrodDbg", "resolving " + host);
+                java.net.InetAddress[] addrs = java.net.InetAddress.getAllByName(host);
+                android.util.Log.d("NrodDbg", "DNS ok in "
+                        + (android.os.SystemClock.elapsedRealtime() - t0) + " ms -> "
+                        + (addrs.length > 0 ? addrs[0].getHostAddress() : "none"));
                 java.net.Socket plain = new java.net.Socket();
-                plain.connect(new java.net.InetSocketAddress(host, port), 20000);
-                socket = (SSLSocket) ((SSLSocketFactory) SSLSocketFactory.getDefault())
-                        .createSocket(plain, host, port, true);
-                socket.setSoTimeout(0);
-                socket.startHandshake();
+                android.util.Log.d("NrodDbg", "TCP connecting to " + port);
+                plain.connect(new java.net.InetSocketAddress(addrs[0], port), 20000);
+                android.util.Log.d("NrodDbg", "TCP open after "
+                        + (android.os.SystemClock.elapsedRealtime() - t0) + " ms");
+                android.util.Log.d("NrodDbg", "TLS handshake");
+                SSLSocket tls = null;
+                try {
+                    tls = (SSLSocket) ((SSLSocketFactory) SSLSocketFactory.getDefault())
+                            .createSocket(plain, host, port, true);
+                    // A handshake has no deadline of its own: without this a server that
+                    // answers in plaintext on this port leaves it waiting for ever, which
+                    // is exactly what the log showed - TCP open in 38 ms, then silence.
+                    tls.setSoTimeout(12000);
+                    tls.startHandshake();
+                    tls.setSoTimeout(0);
+                    android.util.Log.d("NrodDbg", "TLS ok after "
+                            + (android.os.SystemClock.elapsedRealtime() - t0) + " ms");
+                    socket = tls;
+                } catch (Exception e) {
+                    android.util.Log.d("NrodDbg", "TLS failed (" + e.getClass().getSimpleName()
+                            + "), falling back to plaintext on the same port");
+                    try { if (tls != null) tls.close(); } catch (Exception ignored) {}
+                    try { plain.close(); } catch (Exception ignored) {}
+                    plain = new java.net.Socket();
+                    plain.connect(new java.net.InetSocketAddress(addrs[0], port), 20000);
+                    plain.setSoTimeout(0);
+                    socket = plain;
+                }
                 listener.onStatus("Connected, signing in…");
 
                 StringBuilder connect = new StringBuilder();
@@ -84,8 +113,11 @@ public final class NrodClient {
 
                 startPinger();
                 readLoop();
-            } catch (Exception e) {
-                if (running) listener.onError("Feed error: " + e.getMessage());
+            } catch (Throwable e) {
+                android.util.Log.d("NrodDbg", "FAILED " + e.getClass().getSimpleName()
+                        + ": " + e.getMessage(), e);
+                if (running) listener.onError("Feed error: " + e.getClass().getSimpleName()
+                        + (e.getMessage() == null ? "" : ": " + e.getMessage()));
             } finally {
                 running = false;
                 closeQuietly();
@@ -179,7 +211,7 @@ public final class NrodClient {
 
     public void close() {
         running = false;
-        final SSLSocket s = socket;
+        final java.net.Socket s = socket;
         socket = null;
         listener.onStatus("Disconnected");
         // Off the caller's thread: writing DISCONNECT or closing a socket can block.
