@@ -57,8 +57,12 @@ public final class NrodClient {
         Thread t = new Thread(() -> {
             try {
                 listener.onStatus("Connecting to " + host + ":" + port + "…");
-                socket = (SSLSocket) SSLSocketFactory.getDefault()
-                        .createSocket(host, port);
+                // A filtered port would otherwise hang here for minutes. Connect on a
+                // plain socket with a deadline, then layer TLS over it.
+                java.net.Socket plain = new java.net.Socket();
+                plain.connect(new java.net.InetSocketAddress(host, port), 15000);
+                socket = (SSLSocket) ((SSLSocketFactory) SSLSocketFactory.getDefault())
+                        .createSocket(plain, host, port, true);
                 socket.setSoTimeout(0);
                 socket.startHandshake();
                 listener.onStatus("Connected, signing in…");
@@ -160,14 +164,28 @@ public final class NrodClient {
 
     public void close() {
         running = false;
-        try {
-            if (socket != null && !socket.isClosed()) write("DISCONNECT\n\n\u0000");
-        } catch (Exception ignored) {
-        }
-        closeQuietly();
+        final SSLSocket s = socket;
+        socket = null;
+        listener.onStatus("Disconnected");
+        // Off the caller's thread: writing DISCONNECT or closing a socket can block.
+        Thread t = new Thread(() -> {
+            try {
+                if (s != null && !s.isClosed()) {
+                    OutputStream out = s.getOutputStream();
+                    out.write("DISCONNECT\n\n\u0000".getBytes(StandardCharsets.UTF_8));
+                    out.flush();
+                }
+            } catch (Exception ignored) {
+            }
+            try {
+                if (s != null) s.close();
+            } catch (Exception ignored) {
+            }
+        }, "nrod-close");
+        t.setDaemon(true);
+        t.start();
         if (reader != null) reader.interrupt();
         if (pinger != null) pinger.interrupt();
-        listener.onStatus("Disconnected");
     }
 
     private void closeQuietly() {
