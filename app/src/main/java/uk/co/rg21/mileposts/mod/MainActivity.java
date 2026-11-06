@@ -1570,6 +1570,9 @@ public class MainActivity extends Activity implements LocationListener {
             }
             if (here == null || here.pass) continue;
             String time = Timetable.timeAt(here, true);
+            // a call with no departure is the train terminating here: that is an arrival,
+            // and this board is departures only
+            if (time.isEmpty()) continue;
             String dest = names.containsKey(s.destination) ? names.get(s.destination)
                     : s.destination;
             rows.add(new String[]{(time.isEmpty() ? "--:--" : formatTime(time)),

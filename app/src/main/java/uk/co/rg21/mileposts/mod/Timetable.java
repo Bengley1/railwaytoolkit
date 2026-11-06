@@ -70,13 +70,14 @@ public final class Timetable {
     }
 
     private final File dir;
+    private boolean loggedSample;
 
     public Timetable(File filesDir) {
         this.dir = filesDir;
     }
 
     private File cacheFile() {
-        return new File(dir, "timetable-" + today() + ".txt");
+        return new File(dir, "timetable-v2-" + today() + ".txt");
     }
 
     public static String today() {
@@ -173,6 +174,12 @@ public final class Timetable {
                                 obj.setLength(0);
                                 continue;
                             }
+                            if (!loggedSample && objText.contains("schedule_location")) {
+                                int at = objText.indexOf("schedule_location");
+                                android.util.Log.d(TAG, "sample: "
+                                        + objText.substring(at, Math.min(objText.length(), at + 400)));
+                                loggedSample = true;
+                            }
                             String line = toIndexLine(objText);
                             if (line != null) {
                                 index.write(line.getBytes(StandardCharsets.UTF_8));
@@ -264,7 +271,7 @@ public final class Timetable {
     }
 
     private File tiplocFile() {
-        return new File(dir, "tiplocs-" + today() + ".txt");
+        return new File(dir, "tiplocs-v2-" + today() + ".txt");
     }
 
     /** One TIPLOC record as "code\tname\tstanox". */
