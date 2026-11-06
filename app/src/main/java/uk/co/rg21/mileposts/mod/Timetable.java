@@ -77,7 +77,7 @@ public final class Timetable {
     }
 
     private File cacheFile() {
-        return new File(dir, "timetable-v2-" + today() + ".txt");
+        return new File(dir, "timetable-v3-" + today() + ".txt");
     }
 
     public static String today() {
@@ -243,7 +243,7 @@ public final class Timetable {
                 c.depart = clean(l.optString("departure", ""));
                 c.publicArrive = clean(l.optString("public_arrival", ""));
                 c.publicDepart = clean(l.optString("public_departure", ""));
-                c.pass = "PP".equals(clean(l.optString("location_type", ""))) || l.has("pass");
+                c.pass = "PP".equals(clean(l.optString("location_type", "")));
                 if (c.tiploc.isEmpty()) continue;
                 calls.add(c);
             }
@@ -271,7 +271,7 @@ public final class Timetable {
     }
 
     private File tiplocFile() {
-        return new File(dir, "tiplocs-v2-" + today() + ".txt");
+        return new File(dir, "tiplocs-v3-" + today() + ".txt");
     }
 
     /** One TIPLOC record as "code\tname\tstanox". */
