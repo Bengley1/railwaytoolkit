@@ -40,6 +40,7 @@ public final class NrodClient {
     private Thread reader;
     private Thread pinger;
     private final Listener listener;
+    private String topic;
 
     public NrodClient(Listener listener) {
         this.listener = listener;
@@ -60,7 +61,7 @@ public final class NrodClient {
                 // A filtered port would otherwise hang here for minutes. Connect on a
                 // plain socket with a deadline, then layer TLS over it.
                 java.net.Socket plain = new java.net.Socket();
-                plain.connect(new java.net.InetSocketAddress(host, port), 15000);
+                plain.connect(new java.net.InetSocketAddress(host, port), 20000);
                 socket = (SSLSocket) ((SSLSocketFactory) SSLSocketFactory.getDefault())
                         .createSocket(plain, host, port, true);
                 socket.setSoTimeout(0);
@@ -77,13 +78,9 @@ public final class NrodClient {
                 connect.append("\n\u0000");
                 write(connect.toString());
 
-                StringBuilder sub = new StringBuilder();
-                sub.append("SUBSCRIBE\n");
-                sub.append("id:").append(topic.hashCode()).append("\n");
-                sub.append("destination:").append(topic).append("\n");
-                sub.append("\n\u0000");
-                write(sub.toString());
-                listener.onStatus("Subscribed to " + topic);
+                // SUBSCRIBE waits for CONNECTED: sent straight after CONNECT the server
+                // drops it, which is why nothing ever arrived.
+                this.topic = topic;
 
                 startPinger();
                 readLoop();
@@ -140,6 +137,24 @@ public final class NrodClient {
         String[] parts = raw.split("\n\n", 2);
         String head = parts[0];
         String body = parts.length > 1 ? parts[1] : "";
+        String kind = head.split("\n", 2)[0];
+        android.util.Log.d("NrodDbg", "frame " + kind + " bytes=" + body.length()
+                + (body.isEmpty() ? "" : " head=" + body.substring(0, Math.min(120, body.length()))));
+        if (kind.startsWith("CONNECTED")) {
+            try {
+                StringBuilder sub = new StringBuilder();
+                sub.append("SUBSCRIBE\n");
+                sub.append("id:").append(Math.abs(topic.hashCode())).append("\n");
+                sub.append("destination:").append(topic).append("\n");
+                sub.append("ack:auto\n");
+                sub.append("\n\u0000");
+                write(sub.toString());
+                listener.onStatus("Signed in, subscribed to " + topic);
+            } catch (Exception e) {
+                listener.onError("Could not subscribe: " + e.getMessage());
+            }
+            return;
+        }
         if (head.startsWith("ERROR")) {
             listener.onError("Feed error: " + body.trim() + " " + head.replace('\n', ' '));
             return;

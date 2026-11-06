@@ -1463,12 +1463,14 @@ public class MainActivity extends Activity implements LocationListener {
 
         nrod = new NrodClient(new NrodClient.Listener() {
             @Override public void onStatus(String m) {
+                android.util.Log.d("NrodDbg", m);
                 runOnUiThread(() -> progress.setMessage(m));
             }
             @Override public void onMessage(String dest, String body) {
                 ingestMovements(body);
             }
             @Override public void onError(String m) {
+                android.util.Log.d("NrodDbg", "ERROR " + m);
                 runOnUiThread(() -> progress.setMessage(m));
             }
         });
@@ -1482,7 +1484,7 @@ public class MainActivity extends Activity implements LocationListener {
             }
             progress.dismiss();
             showTrainPicker();
-        }, 12000L);
+        }, 35000L);
     }
 
     /** Parse one TRAIN_MVT message: a JSON array of {header, body} records. */
