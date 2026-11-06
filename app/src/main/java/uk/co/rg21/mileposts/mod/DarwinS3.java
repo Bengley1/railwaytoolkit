@@ -113,7 +113,8 @@ public final class DarwinS3 {
      *
      * @return number of journeys written
      */
-    public int downloadTimetable(String accessKey, String secretKey, File out) throws Exception {
+    public int downloadTimetable(String accessKey, String secretKey, File out,
+                                boolean append) throws Exception {
         String xml = listPrefix(accessKey, secretKey, "PPTimetable/");
         String key = newest(xml, "_v16.xml.gz");
         if (key == null) throw new IOException("no timetable file listed");
@@ -125,7 +126,7 @@ public final class DarwinS3 {
         }
         android.util.Log.d(TAG, "xml head=" + new String(body, 0,
                 Math.min(900, body.length), StandardCharsets.UTF_8).replace('\n', ' '));
-        int n = parseTimetable(body, out);
+        int n = parseTimetable(body, out, append);
         Log.d(TAG, "journeys written: " + n);
         return n;
     }
@@ -145,12 +146,12 @@ public final class DarwinS3 {
      * Times are hh:mm strings, not the CIF's hhmm, which the board's formatter already
      * copes with since it strips non-digits.
      */
-    private int parseTimetable(byte[] xml, File out) throws Exception {
+    private int parseTimetable(byte[] xml, File out, boolean append) throws Exception {
         XmlPullParser p = XmlPullParserFactory.newInstance().newPullParser();
         p.setInput(new ByteArrayInputStream(xml), "UTF-8");
 
         int written = 0;
-        FileOutputStream fos = new FileOutputStream(out);
+        FileOutputStream fos = new FileOutputStream(out, append);
         String uid = "", headcode = "", toc = "";
         ArrayList<String[]> calls = null;
 

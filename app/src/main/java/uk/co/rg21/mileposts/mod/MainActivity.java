@@ -1482,19 +1482,24 @@ public class MainActivity extends Activity implements LocationListener {
             String error = null;
             int kept = 0;
             try {
+                // CIF first: it is the full working timetable, including the non-passenger
+                // and departmental trains Darwin does not carry (Derby R.T.C. departures).
+                runOnUiThread(() -> pd.setMessage("Downloading full timetable…"));
+                kept = timetable.download(u, p, (msg, pct) -> runOnUiThread(() -> {
+                    pd.setMessage(msg);
+                    pd.setProgress(pct);
+                }));
+
+                // Then Darwin, appended: its journeys are the CURRENT state of the
+                // passenger plan, with overlays applied and cancellations resolved.
                 String dk = prefs.getString("darwinKey", "").trim();
                 String ds = prefs.getString("darwinSecret", "");
                 if (!dk.isEmpty() && !ds.isEmpty()) {
-                    // Darwin's timetable is the current state of the plan, so a service
-                    // appears once rather than as several CIF records.
-                    runOnUiThread(() -> pd.setMessage("Downloading Darwin timetable…"));
-                    java.io.File out = timetable.indexFile();   // same file the board reads
-                    kept = new DarwinS3(getFilesDir()).downloadTimetable(dk, ds, out);
-                } else {
-                    kept = timetable.download(u, p, (msg, pct) -> runOnUiThread(() -> {
-                        pd.setMessage(msg);
-                        pd.setProgress(pct);
-                    }));
+                    runOnUiThread(() -> pd.setMessage("Adding Darwin services…"));
+                    int dar = new DarwinS3(getFilesDir())
+                            .downloadTimetable(dk, ds, timetable.indexFile(), true);
+                    android.util.Log.d("BoardDbg", "merged CIF=" + kept + " Darwin=" + dar);
+                    kept += dar;
                 }
             } catch (Exception e) {
                 error = e.getClass().getSimpleName()
@@ -1641,7 +1646,8 @@ public class MainActivity extends Activity implements LocationListener {
         int to = now + (wide ? 60 : 60);
 
         final java.util.ArrayList<Timetable.Service> shown = new java.util.ArrayList<>();
-        final java.util.HashSet<String> seen = new java.util.HashSet<>();
+        final java.util.HashMap<String, java.util.ArrayList<Integer>> seenMinutes =
+                new java.util.HashMap<>();
         final java.util.ArrayList<Integer> times = new java.util.ArrayList<>();
         for (Timetable.Service s : services) {
             Timetable.Call here = null;
@@ -1655,13 +1661,24 @@ public class MainActivity extends Activity implements LocationListener {
             if (m < 0 || !inWindow(m, from, to)) continue;
             // Several CIF records can describe the same departure (a permanent schedule
             // and an overlay). Keep the first of each headcode, time and destination.
-            String key = s.headcode + '|' + m;
-            if (!seen.add(key)) {
-                android.util.Log.d("BoardDbg", "duplicate dropped " + key
-                        + " uid=" + s.uid + " dest=" + s.destination
-                        + " keep=" + s.headcode);
+            // Two sources describe the same train slightly differently, so a headcode is
+            // collapsed when another of the same headcode is within three minutes. Real
+            // same-headcode pairs are hours apart and survive.
+            java.util.ArrayList<Integer> already = seenMinutes.get(s.headcode);
+            if (already == null) {
+                already = new java.util.ArrayList<>();
+                seenMinutes.put(s.headcode, already);
+            }
+            boolean dup = false;
+            for (Integer mm : already) {
+                if (Math.abs(mm - m) <= 3) { dup = true; break; }
+            }
+            if (dup) {
+                android.util.Log.d("BoardDbg", "duplicate dropped " + s.headcode + " " + m
+                        + " uid=" + s.uid + " dest=" + s.destination);
                 continue;
             }
+            already.add(m);
             shown.add(s);
             times.add(m);
         }
