@@ -1428,6 +1428,12 @@ public class MainActivity extends Activity implements LocationListener {
 
     private Timetable timetable;
 
+    /** Live state per headcode, from the movement feed while a board is open. */
+    private final java.util.HashMap<String, String> liveStatus = new java.util.HashMap<>();
+    private final java.util.HashSet<String> liveCancelled = new java.util.HashSet<>();
+    private NrodClient nrod;
+
+
     /**
      * Departures for the station the user is at, or the last one they looked at.
      *
@@ -1616,15 +1622,26 @@ public class MainActivity extends Activity implements LocationListener {
                 col.addView(dest);
 
                 android.widget.TextView sub = new android.widget.TextView(MainActivity.this);
-                sub.setText(s.headcode + (s.operator.isEmpty() ? "" : "   " + s.operator));
+                String line = s.headcode + (s.operator.isEmpty() ? "" : "   " + s.operator);
+                if (liveCancelled.contains(s.headcode)) {
+                    line = line + "   CANCELLED";
+                } else if (liveStatus.containsKey(s.headcode)) {
+                    line = line + "   " + liveStatus.get(s.headcode);
+                }
+                sub.setText(line);
                 sub.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f);
-                sub.setTextColor(0xFF9AA1A8);
+                boolean bad = liveCancelled.contains(s.headcode)
+                        || (liveStatus.get(s.headcode) != null
+                            && liveStatus.get(s.headcode).contains("late"));
+                sub.setTextColor(bad ? 0xFFFFB4A9 : 0xFF9AA1A8);
                 col.addView(sub);
                 row.addView(col, new android.widget.LinearLayout.LayoutParams(
                         0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
                 return row;
             }
         });
+
+        startLiveOverlay(list);
 
         final android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(this)
                 .setTitle(name == null || name.isEmpty() ? tiploc : name)
@@ -1746,6 +1763,95 @@ public class MainActivity extends Activity implements LocationListener {
             showBoard(shown.get(pos2), names.get(shown.get(pos2)), false);
         });
         dlg.show();
+    }
+
+
+    /**
+     * Listen briefly to the movement feed and annotate the board with what it reports.
+     *
+     * The booked time is never replaced: a departed or delayed train keeps its scheduled
+     * departure and gains a status beside it ("4 late", "departed", "cancelled"), which is
+     * what a passenger board does and what keeps the timetable readable.
+     *
+     * TRUST reports a variation as text, so that is used directly rather than comparing
+     * timestamps - its timestamps run an hour fast during British Summer Time, and a
+     * status string sidesteps that entirely.
+     */
+    private void startLiveOverlay(final android.widget.ListView list) {
+        final String u = prefs.getString("nrodUser", "").trim();
+        final String p = prefs.getString("nrodPass", "");
+        if (u.isEmpty() || p.isEmpty()) return;          // no credentials: timetable only
+
+        liveStatus.clear();
+        liveCancelled.clear();
+        if (nrod != null) {
+            nrod.close();
+            nrod = null;
+        }
+        nrod = new NrodClient(new NrodClient.Listener() {
+            @Override public void onStatus(String m) {
+                android.util.Log.d("LiveDbg", m);
+            }
+            @Override public void onMessage(String dest, String body) {
+                if (ingestLive(body)) {
+                    runOnUiThread(() -> {
+                        android.widget.BaseAdapter a =
+                                (android.widget.BaseAdapter) list.getAdapter();
+                        if (a != null) a.notifyDataSetChanged();
+                    });
+                }
+            }
+            @Override public void onError(String m) {
+                android.util.Log.d("LiveDbg", "error " + m);
+            }
+        });
+        nrod.connect(NrodClient.DEFAULT_HOST, NrodClient.DEFAULT_PORT, u, p,
+                NrodClient.TOPIC_MOVEMENTS);
+
+        // a board only needs a snapshot; stop listening rather than hold the feed open
+        new android.os.Handler(getMainLooper()).postDelayed(() -> {
+            if (nrod != null) {
+                nrod.close();
+                nrod = null;
+            }
+            android.util.Log.d("LiveDbg", "snapshot done statuses=" + liveStatus.size()
+                    + " cancelled=" + liveCancelled.size());
+        }, 20000L);
+    }
+
+    /** @return true when something changed that the board should redraw for. */
+    private boolean ingestLive(String body) {
+        if (body == null || body.length() < 2) return false;
+        boolean changed = false;
+        try {
+            org.json.JSONArray arr = new org.json.JSONArray(body);
+            for (int i = 0; i < arr.length(); i++) {
+                org.json.JSONObject rec = arr.optJSONObject(i);
+                if (rec == null) continue;
+                org.json.JSONObject h = rec.optJSONObject("header");
+                org.json.JSONObject b = rec.optJSONObject("body");
+                if (b == null) continue;
+                String type = h == null ? "" : h.optString("msg_type", "");
+                String head = b.optString("train_id", "").trim();
+                if (head.isEmpty()) continue;
+                if ("0002".equals(type)) {
+                    if (liveCancelled.add(head)) changed = true;
+                } else if ("0003".equals(type)) {
+                    String v = b.optString("variation_status", "").trim();
+                    String type2 = b.optString("event_type", "").trim();
+                    String status;
+                    if ("DEPARTURE".equals(type2)) status = "departed";
+                    else if (v.isEmpty() || "ON TIME".equalsIgnoreCase(v)) status = "on time";
+                    else if (v.toUpperCase(java.util.Locale.UK).startsWith("LATE")) status = v.toLowerCase(java.util.Locale.UK);
+                    else if (v.toUpperCase(java.util.Locale.UK).startsWith("EARLY")) status = v.toLowerCase(java.util.Locale.UK);
+                    else status = v.toLowerCase(java.util.Locale.UK);
+                    String prev = liveStatus.put(head, status);
+                    if (!status.equals(prev)) changed = true;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return changed;
     }
 
     private static int nowMinutes() {
