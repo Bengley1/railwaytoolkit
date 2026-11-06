@@ -467,6 +467,13 @@ public class MapView extends View {
 
     /** Direction of travel in degrees from north, used when heading-up is on. */
     public void setBearing(float deg) {
+        if (!Float.isFinite(deg)) {
+            if (!warnedBadBearing) {
+                warnedBadBearing = true;
+                android.util.Log.d("MapDbg", "ignoring non-finite bearing");
+            }
+            return;
+        }
         if (Float.isNaN(deg)) return;
         float d = ((deg % 360f) + 360f) % 360f;
         if (Math.abs(d - bearingTarget) < 0.05f) return;
@@ -578,8 +585,23 @@ public class MapView extends View {
      */
     private boolean projectPoint(float[] p) {
         screenPoint(p);
+        // A NaN or infinite coordinate poisons the whole Path, so one bad point used to
+        // blank the entire line rather than just that segment. Report it once and drop
+        // the point instead.
+        if (!Float.isFinite(p[0]) || !Float.isFinite(p[1])) {
+            if (!warnedBadPoint) {
+                warnedBadPoint = true;
+                android.util.Log.d("MapDbg", "dropping a non-finite screen point"
+                        + " bearing=" + bearing + " mpp=" + mpp);
+            }
+            return false;
+        }
         return p[0] != -1e6f;
     }
+
+    private boolean warnedBadPoint;
+    private boolean warnedBadBearing;
+    private long lastNoTrackMs;
 
     private void drawTextUpright(Canvas c, String s, float x, float y, Paint p) {
         drawTextUpright(c, s, x, y, p, pTextHalo);
@@ -925,6 +947,7 @@ public class MapView extends View {
         // painted the whole screen in track colour at some zoom levels.
         canvas.save();
         canvas.setMatrix(null);
+        int trackPts = 0;
         for (RailData.Part p : data.parts) {
             if (p.maxX < minX || p.minX > maxX || p.maxY < minY || p.minY > maxY) continue;
             path.reset();
@@ -937,8 +960,19 @@ public class MapView extends View {
                 }
                 if (!started) { path.moveTo(s[0], s[1]); started = true; }
                 else path.lineTo(s[0], s[1]);
+                trackPts++;
             }
             canvas.drawPath(path, pTrack);
+        }
+        if (trackPts == 0 && pos != null && pos.valid) {
+            long now2 = android.os.SystemClock.uptimeMillis();
+            if (now2 - lastNoTrackMs > 1000L) {
+                lastNoTrackMs = now2;
+                android.util.Log.d("MapDbg", "no track drawn: bearing=" + bearing
+                        + " mpp=" + mpp + " centre=" + Math.round(centreX) + ","
+                        + Math.round(centreY) + " reach=" + Math.round(reach)
+                        + " tilt=" + tiltActive + " up=" + headingUp);
+            }
         }
 
         if (routeX != null) {
