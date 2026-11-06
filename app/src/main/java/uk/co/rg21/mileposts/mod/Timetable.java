@@ -102,14 +102,19 @@ public final class Timetable {
      *
      * @return number of schedules kept
      */
-    public int download(Progress p) throws IOException {
+    public int download(String user, String pass, Progress p) throws IOException {
         File tmp = new File(dir, "cif-" + today() + ".gz");
         p.onProgress("Downloading timetable…", 5);
 
         HttpURLConnection c = (HttpURLConnection) new URL(CIF_URL).openConnection();
         c.setConnectTimeout(20000);
         c.setReadTimeout(60000);
+        c.setInstanceFollowRedirects(true);            // 302 to a signed S3 URL
         c.setRequestProperty("Accept-Encoding", "gzip");
+        String token = android.util.Base64.encodeToString(
+                (user + ":" + pass).getBytes(StandardCharsets.UTF_8),
+                android.util.Base64.NO_WRAP);
+        c.setRequestProperty("Authorization", "Basic " + token);
         int code = c.getResponseCode();
         if (code != 200) {
             throw new IOException("HTTP " + code + " from the CIF download");
@@ -130,10 +135,12 @@ public final class Timetable {
 
         int kept = 0;
         int seen = 0;
+        int tiplocCount = 0;
         try (InputStream raw = new FileInputStream(tmp);
              InputStream gz = new GZIPInputStream(raw, 64 * 1024);
              BufferedReader r = new BufferedReader(new InputStreamReader(gz, StandardCharsets.UTF_8), 64 * 1024);
-             FileOutputStream index = new FileOutputStream(cacheFile())) {
+             FileOutputStream index = new FileOutputStream(cacheFile());
+             FileOutputStream tiplocs = new FileOutputStream(tiplocFile())) {
             StringBuilder obj = new StringBuilder();
             int depth = 0;
             boolean inString = false, escape = false;
@@ -156,7 +163,17 @@ public final class Timetable {
                         obj.append(ch);
                         if (depth == 0) {
                             seen++;
-                            String line = toIndexLine(obj.toString());
+                            String objText = obj.toString();
+                            if (objText.contains("\"TiplocV1\"")) {
+                                String tl = toTiplocLine(objText);
+                                if (tl != null) {
+                                    tiplocs.write(tl.getBytes(StandardCharsets.UTF_8));
+                                    tiplocCount++;
+                                }
+                                obj.setLength(0);
+                                continue;
+                            }
+                            String line = toIndexLine(objText);
                             if (line != null) {
                                 index.write(line.getBytes(StandardCharsets.UTF_8));
                                 kept++;
@@ -241,6 +258,44 @@ public final class Timetable {
         } catch (Exception e) {
             return null;
         }
+    }
+
+    private File tiplocFile() {
+        return new File(dir, "tiplocs-" + today() + ".txt");
+    }
+
+    /** One TIPLOC record as "code\tname\tstanox". */
+    private static String toTiplocLine(String json) {
+        try {
+            JSONObject root = new JSONObject(json);
+            JSONObject v = root.optJSONObject("TiplocV1");
+            if (v == null) return null;
+            String code = v.optString("tiploc_code", "");
+            String name = v.optString("tps_description", "");
+            String stanox = v.optString("stanox", "");
+            if (code.isEmpty()) return null;
+            return code + "\t" + name + "\t" + stanox + "\n";
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** TIPLOC code to human name, from the reference records in the extract. */
+    public java.util.LinkedHashMap<String, String> tiplocs() {
+        java.util.LinkedHashMap<String, String> out = new java.util.LinkedHashMap<>();
+        File f = tiplocFile();
+        if (!f.exists()) return out;
+        try (BufferedReader r = new BufferedReader(
+                new InputStreamReader(new FileInputStream(f), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = r.readLine()) != null) {
+                String[] f2 = line.split("\t", -1);
+                if (f2.length >= 2) out.put(f2[0], f2[1]);
+            }
+        } catch (Exception e) {
+            Log.d(TAG, "tiplocs: " + e.getMessage());
+        }
+        return out;
     }
 
     private static int todayRunIndex() {

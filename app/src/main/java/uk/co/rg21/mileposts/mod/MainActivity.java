@@ -1447,6 +1447,155 @@ public class MainActivity extends Activity implements LocationListener {
      * The feed is a firehose - a few thousand movements a minute - so this collects for a
      * fixed window rather than trying to hold it open while the dialog is used.
      */
+    // ------------------------------------------------------------ departures
+
+    private Timetable timetable;
+
+    /**
+     * Departure board: pick a location, see what leaves from it, and later drive one of
+     * those trains along its booked route.
+     *
+     * The timetable is fetched once a day; until it is there nothing can be listed, so
+     * the download is offered first rather than failing silently.
+     */
+    private void showDepartures() {
+        if (timetable == null) timetable = new Timetable(getFilesDir());
+        if (!timetable.haveToday()) {
+            final String u = prefs.getString("nrodUser", "").trim();
+            final String p = prefs.getString("nrodPass", "");
+            if (u.isEmpty() || p.isEmpty()) {
+                showMessage("Add your Network Rail username and password in Settings first.");
+                return;
+            }
+            final android.app.ProgressDialog pd = new android.app.ProgressDialog(this);
+            pd.setProgressStyle(android.app.ProgressDialog.STYLE_HORIZONTAL);
+            pd.setMax(100);
+            pd.setMessage("Downloading today's timetable\u2026");
+            pd.setCancelable(false);
+            pd.show();
+            new Thread(() -> {
+                String error = null;
+                int kept = 0;
+                try {
+                    kept = timetable.download(u, p, (msg, pct) -> runOnUiThread(() -> {
+                        pd.setMessage(msg);
+                        pd.setProgress(pct);
+                    }));
+                } catch (Exception e) {
+                    error = e.getClass().getSimpleName()
+                            + (e.getMessage() == null ? "" : ": " + e.getMessage());
+                }
+                final String err = error;
+                final int n = kept;
+                runOnUiThread(() -> {
+                    pd.dismiss();
+                    if (err != null) {
+                        showMessage("Timetable download failed: " + err);
+                        return;
+                    }
+                    showLocationPicker();
+                });
+            }, "cif-download").start();
+            return;
+        }
+        showLocationPicker();
+    }
+
+    /** Search every TIPLOC the timetable knows, station or not. */
+    private void showLocationPicker() {
+        final java.util.LinkedHashMap<String, String> names = timetable.tiplocs();
+        final java.util.ArrayList<String> codes = new java.util.ArrayList<>(names.keySet());
+        codes.sort((a, b) -> names.get(a).compareToIgnoreCase(names.get(b)));
+
+        final android.widget.EditText filter = new android.widget.EditText(this);
+        filter.setHint("Station or location, e.g. Derby R.T.C.");
+        final android.widget.ListView list = new android.widget.ListView(this);
+        final java.util.ArrayList<String> shown = new java.util.ArrayList<>();
+        final android.widget.ArrayAdapter<String> adapter = new android.widget.ArrayAdapter<>(
+                this, android.R.layout.simple_list_item_1, new java.util.ArrayList<String>());
+        list.setAdapter(adapter);
+
+        Runnable refresh = () -> {
+            String q = filter.getText().toString().trim().toLowerCase(java.util.Locale.UK);
+            shown.clear();
+            adapter.clear();
+            for (String code : codes) {
+                String nm = names.get(code);
+                if (nm == null || nm.isEmpty()) nm = code;
+                String row = nm + "  (" + code + ")";
+                if (!q.isEmpty() && !row.toLowerCase(java.util.Locale.UK).contains(q)) continue;
+                shown.add(code);
+                adapter.add(row);
+                if (shown.size() >= 80) break;
+            }
+            adapter.notifyDataSetChanged();
+        };
+        filter.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            public void afterTextChanged(android.text.Editable s) { refresh.run(); }
+        });
+        refresh.run();
+
+        android.widget.LinearLayout box = new android.widget.LinearLayout(this);
+        box.setOrientation(android.widget.LinearLayout.VERTICAL);
+        box.addView(filter);
+        box.addView(list, new android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT, 900));
+
+        final android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(this)
+                .setTitle("Location")
+                .setView(box)
+                .setNegativeButton("Close", null)
+                .create();
+        list.setOnItemClickListener((parent, view, pos, id) -> {
+            if (pos < 0 || pos >= shown.size()) return;
+            dlg.dismiss();
+            showBoard(shown.get(pos), names.get(shown.get(pos)));
+        });
+        dlg.show();
+    }
+
+    /** Departures from one location, soonest first. */
+    private void showBoard(String tiploc, String name) {
+        java.util.ArrayList<Timetable.Service> services = timetable.at(tiploc);
+        java.util.ArrayList<String[]> rows = new java.util.ArrayList<>();
+        java.util.ArrayList<Timetable.Service> keep = new java.util.ArrayList<>();
+        for (Timetable.Service s : services) {
+            String time = null;
+            for (Timetable.Call c : s.calls) {
+                if (!c.tiploc.equalsIgnoreCase(tiploc)) continue;
+                if (c.pass) break;
+                time = c.publicDepart.isEmpty() ? c.depart : c.publicDepart;
+                if (time.isEmpty()) time = c.publicArrive.isEmpty() ? c.arrive : c.publicArrive;
+                break;
+            }
+            if (time == null || time.isEmpty()) continue;
+            rows.add(new String[]{time, s.headcode, s.destination, s.uid});
+            keep.add(s);
+        }
+        // sort by departure time
+        Integer[] order = new Integer[rows.size()];
+        for (int i = 0; i < order.length; i++) order[i] = i;
+        java.util.Arrays.sort(order, (a, b) -> rows.get(a)[0].compareTo(rows.get(b)[0]));
+
+        if (rows.isEmpty()) {
+            showMessage("No timetabled departures from " + (name == null ? tiploc : name) + ".");
+            return;
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < order.length && i < 80; i++) {
+            String[] r = rows.get(order[i]);
+            sb.append(r[0]).append("  ").append(r[1]).append("  \u2192 ")
+              .append(r[2]).append("\n");
+        }
+        new android.app.AlertDialog.Builder(this)
+                .setTitle((name == null ? tiploc : name) + " departures")
+                .setMessage(sb.toString())
+                .setPositiveButton("Close", null)
+                .show();
+    }
+
     private void showLiveTrains() {
         final String user = prefs.getString("nrodUser", "").trim();
         final String pass = prefs.getString("nrodPass", "");
@@ -5175,6 +5324,7 @@ public class MainActivity extends Activity implements LocationListener {
         menu.add(0, 1, 1, mapMode ? "Line view" : "Map view");
         if (mapMode) menu.add(0, 10, 2, mapView != null && mapView.isHeadingUp()
                 ? "North up" : "Heading up");
+        menu.add(0, 15, 6, "Departures\u2026");
         menu.add(0, 14, 6, "Live trains\u2026");
         if (mapMode) menu.add(0, 12, 3, mapView != null && mapView.isSatellite()
                 ? "Satellite off" : "Satellite imagery");
@@ -5258,6 +5408,10 @@ public class MainActivity extends Activity implements LocationListener {
         }
         if (item.getItemId() == 13) {
             showTrainLengthDialog();
+            return true;
+        }
+        if (item.getItemId() == 15) {
+            showDepartures();
             return true;
         }
         if (item.getItemId() == 14) {
