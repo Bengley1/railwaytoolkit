@@ -41,7 +41,7 @@ public class MainActivity extends Activity implements LocationListener {
     /** How far ahead a stop must be to count as the next one, past the platform we are on. */
     private static final float FIRST_AHEAD_M = 60f;
     /** At or below this speed (m/s) the train counts as stopped, ~2 mph. */
-    private static final float STOPPED_MPS = 1.0f;
+    private static final float STOPPED_MPS = 1.5f;   // ~3.4 mph: a station stand can show 1-2
     /** Heading rate limiting only applies above this speed (5 mph). */
     private static final float YAW_LIMIT_ABOVE_MPS = 2.2352f;
     /**
@@ -3856,21 +3856,38 @@ public class MainActivity extends Activity implements LocationListener {
                 pisArrivalPending = null;
             }
         }
-        if (atStationWpt != null && isPatternStop(atStationWpt)
-                && !sameName(atStationWpt.name, pisArrivedStop)) {
+        // The pending arrival is held against the STATION rather than requiring the
+        // "at station" flag to stay true. That flag drops out the moment the speedo
+        // reads above walking pace, so a train standing with 1-2 mph showing kept
+        // resetting the timer and the call never came.
+        long nowAtStation = android.os.SystemClock.elapsedRealtime();
+        if (atStationWpt != null && isPatternStop(atStationWpt)) {
+            if (pisArrivalPending == null
+                    || !sameName(pisArrivalPending.name, atStationWpt.name)) {
+                pisArrivalPending = atStationWpt;
+                pisArrivalPendingMs = nowAtStation;
+                android.util.Log.d("PisDbg", "arrival pending at " + atStationWpt.name);
+            }
+        } else if (pisArrivalPending != null && pos != null && pos.valid) {
+            float away = (float) Math.hypot(pisArrivalPending.x - pos.x,
+                    pisArrivalPending.y - pos.y);
+            if (effectiveSpeedMps() > 3f || away > 150f) {
+                pisArrivalPending = null;             // properly on the move again
+            }
+        }
+        if (pisArrivalPending != null && isPatternStop(pisArrivalPending)
+                && !sameName(pisArrivalPending.name, pisArrivedStop)) {
+            RailData.Wpt atStationWpt = pisArrivalPending;
             float alongNow = metresAlongRoute();
             boolean atRouteStart = !Float.isNaN(alongNow) && alongNow < 150f;
             if (atRouteStart) {
                 pisArrivedStop = atStationWpt.name;       // the welcome covers this one
                 pisArrivalPending = null;
             } else {
-                // A couple of seconds after stopping, so the call lands once the train is
-                // actually at a stand rather than as it rolls in.
-                long now = android.os.SystemClock.elapsedRealtime();
-                if (pisArrivalPending == null || !sameSpot(pisArrivalPending, atStationWpt)) {
-                    pisArrivalPending = atStationWpt;
-                    pisArrivalPendingMs = now;
-                } else if (now - pisArrivalPendingMs >= 5000L) {
+                // five seconds at a stand, so the call lands once the train has actually
+                // stopped rather than as it rolls in
+                long now = nowAtStation;
+                if (now - pisArrivalPendingMs >= 5000L) {
                     String nm = speechName(atStationWpt.name);
                     String text;
                     if (isDestinationStation(atStationWpt)) {
