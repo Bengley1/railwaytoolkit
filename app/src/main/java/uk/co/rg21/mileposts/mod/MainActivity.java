@@ -1428,6 +1428,9 @@ public class MainActivity extends Activity implements LocationListener {
 
     private Timetable timetable;
 
+    /** The board dialog currently on screen, so a redraw replaces rather than stacks. */
+    private android.app.AlertDialog boardDialog;
+
     /** Window edges in minutes relative to now; the +/- buttons move them. */
     private int boardStartMin = -10;
     private int boardEndMin = 60;
@@ -1641,39 +1644,127 @@ public class MainActivity extends Activity implements LocationListener {
     }
 
     /** The board itself: one implementation, windowed, with drawn rows. */
+    // board state, so the dialog is built once and then only repainted
+    private String boardTiploc = "";
+    private String boardName = "";
+    private java.util.LinkedHashMap<String, String> boardNames;
+    private java.util.ArrayList<Timetable.Service> boardAll = new java.util.ArrayList<>();
+    private final java.util.ArrayList<Timetable.Service> boardRows = new java.util.ArrayList<>();
+    private final java.util.ArrayList<Integer> boardRowTimes = new java.util.ArrayList<>();
+    private android.widget.BaseAdapter boardAdapter;
+    private android.widget.TextView boardRange;
+
+    /**
+     * Open the departure board.
+     *
+     * The dialog is created once. Pressing the hour buttons recalculates the window and
+     * repaints the existing list, rather than building another dialog - the earlier
+     * version stacked dialogs, which is why Close appeared to undo a step.
+     */
     private void showBoard(final String tiploc, final String name, final boolean wide) {
         prefs.edit().putString("lastBoardTiploc", tiploc)
                 .putString("lastBoardName", name == null ? "" : name).apply();
 
-        final java.util.LinkedHashMap<String, String> names = timetable.tiplocs();
-        java.util.ArrayList<Timetable.Service> services = timetable.at(tiploc);
+        boardTiploc = tiploc;
+        boardName = name == null ? "" : name;
+        boardNames = timetable.tiplocs();
+        boardAll = timetable.at(tiploc);
+
+        if (boardDialog != null && boardDialog.isShowing()
+                && tiploc.equals(boardLastShown)) {
+            refreshBoard();                 // same station: just repaint
+            return;
+        }
+        boardLastShown = tiploc;
+
+        boardAdapter = new android.widget.BaseAdapter() {
+            @Override public int getCount() { return boardRows.size(); }
+            @Override public Object getItem(int i) { return boardRows.get(i); }
+            @Override public long getItemId(int i) { return i; }
+            @Override public android.view.View getView(int i, android.view.View cv,
+                                                        android.view.ViewGroup parent) {
+                return boardRow(i);
+            }
+        };
+
+        android.widget.ListView list = new android.widget.ListView(this);
+        list.setDivider(null);
+        list.setAdapter(boardAdapter);
+        list.setOnItemClickListener((p, v, pos, id) -> {
+            if (pos >= 0 && pos < boardRows.size()) {
+                showService(boardRows.get(pos), boardNames);
+            }
+        });
+        startLiveOverlay(list);
+
+        float dp = getResources().getDisplayMetrics().density;
+        android.widget.LinearLayout box = new android.widget.LinearLayout(this);
+        box.setOrientation(android.widget.LinearLayout.VERTICAL);
+        box.setPadding((int) (8 * dp), (int) (8 * dp), (int) (8 * dp), (int) (8 * dp));
+
+        boardRange = new android.widget.TextView(this);
+        boardRange.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f);
+        boardRange.setTextColor(0xFF9AA1A8);
+        boardRange.setPadding((int) (12 * dp), 0, 0, (int) (4 * dp));
+        box.addView(boardRange);
+
+        android.widget.Button minus = new android.widget.Button(this);
+        minus.setText("\u2212  1 hour");
+        minus.setOnClickListener(v -> {
+            boardStartMin += 60;
+            if (boardStartMin > boardEndMin - 30) boardStartMin = boardEndMin - 30;
+            refreshBoard();
+        });
+        box.addView(minus);
+
+        box.addView(list, new android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT, 1100));
+
+        android.widget.Button plus = new android.widget.Button(this);
+        plus.setText("+  1 hour");
+        plus.setOnClickListener(v -> {
+            boardEndMin += 60;
+            refreshBoard();
+        });
+        box.addView(plus);
+
+        boardDialog = new android.app.AlertDialog.Builder(this)
+                .setTitle(boardName.isEmpty() ? tiploc : boardName)
+                .setView(box)
+                .setNeutralButton("Change station", (d, w) -> showBoardPicker())
+                .setNegativeButton("Close", null)
+                .create();
+        boardDialog.show();
+        refreshBoard();
+    }
+
+    private String boardLastShown = "";
+
+    /** Recompute the window and repaint the existing dialog. */
+    private void refreshBoard() {
         int now = nowMinutes();
         int from = now + boardStartMin;
         int to = now + boardEndMin;
 
-        final java.util.ArrayList<Timetable.Service> shown = new java.util.ArrayList<>();
-        final java.util.HashMap<String, java.util.ArrayList<Integer>> seenMinutes =
-                new java.util.HashMap<>();
-        final java.util.ArrayList<Integer> times = new java.util.ArrayList<>();
-        for (Timetable.Service s : services) {
+        java.util.HashMap<String, java.util.ArrayList<Integer>> seen = new java.util.HashMap<>();
+        java.util.ArrayList<Timetable.Service> shown = new java.util.ArrayList<>();
+        java.util.ArrayList<Integer> mins = new java.util.ArrayList<>();
+
+        for (Timetable.Service s : boardAll) {
             Timetable.Call here = null;
             for (Timetable.Call c : s.calls) {
-                if (c.tiploc.equalsIgnoreCase(tiploc)) { here = c; break; }
+                if (c.tiploc.equalsIgnoreCase(boardTiploc)) { here = c; break; }
             }
             if (here == null || here.pass) continue;
             String tm = Timetable.timeAt(here, true);
             if (tm.isEmpty()) continue;
             int m = minutesOf(tm);
             if (m < 0 || !inWindow(m, from, to)) continue;
-            // Several CIF records can describe the same departure (a permanent schedule
-            // and an overlay). Keep the first of each headcode, time and destination.
-            // Two sources describe the same train slightly differently, so a headcode is
-            // collapsed when another of the same headcode is within three minutes. Real
-            // same-headcode pairs are hours apart and survive.
-            java.util.ArrayList<Integer> already = seenMinutes.get(s.headcode);
+
+            java.util.ArrayList<Integer> already = seen.get(s.headcode);
             if (already == null) {
                 already = new java.util.ArrayList<>();
-                seenMinutes.put(s.headcode, already);
+                seen.put(s.headcode, already);
             }
             boolean dup = false;
             for (Integer mm : already) {
@@ -1686,121 +1777,76 @@ public class MainActivity extends Activity implements LocationListener {
             }
             already.add(m);
             shown.add(s);
-            times.add(m);
+            mins.add(m);
         }
+
         Integer[] order = new Integer[shown.size()];
         for (int i = 0; i < order.length; i++) order[i] = i;
-        java.util.Arrays.sort(order, (a, b) -> Integer.compare(times.get(a), times.get(b)));
+        java.util.Arrays.sort(order, (a, b) -> Integer.compare(mins.get(a), mins.get(b)));
 
-        final java.util.ArrayList<Timetable.Service> rows = new java.util.ArrayList<>();
-        final java.util.ArrayList<Integer> rowTimes = new java.util.ArrayList<>();
-        for (Integer i : order) { rows.add(shown.get(i)); rowTimes.add(times.get(i)); }
-
-        android.util.Log.d("BoardDbg", "board " + tiploc + " now=" + (now / 60) + ":"
-                + String.format(java.util.Locale.UK, "%02d", now % 60)
-                + " services=" + services.size() + " inWindow=" + rows.size()
-                + " wide=" + wide);
-
-        android.widget.ListView list = new android.widget.ListView(this);
-        list.setDivider(null);
-        list.setAdapter(new android.widget.BaseAdapter() {
-            @Override public int getCount() { return rows.size(); }
-            @Override public Object getItem(int i) { return rows.get(i); }
-            @Override public long getItemId(int i) { return i; }
-            @Override public android.view.View getView(int i, android.view.View cv, android.view.ViewGroup parent) {
-                float dp = getResources().getDisplayMetrics().density;
-                android.widget.LinearLayout row = new android.widget.LinearLayout(MainActivity.this);
-                row.setOrientation(android.widget.LinearLayout.HORIZONTAL);
-                row.setPadding((int) (16 * dp), (int) (12 * dp), (int) (16 * dp), (int) (12 * dp));
-                row.setBackgroundColor(i % 2 == 0 ? 0xFF1A1E22 : 0xFF14171A);
-
-                android.widget.TextView time = new android.widget.TextView(MainActivity.this);
-                time.setText(formatHHMM(rowTimes.get(i)));
-                time.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 20f);
-                time.setTextColor(0xFFEDEFF2);
-                time.setTypeface(android.graphics.Typeface.MONOSPACE);
-                time.setWidth((int) (78 * dp));
-                row.addView(time);
-
-                android.widget.LinearLayout col = new android.widget.LinearLayout(MainActivity.this);
-                col.setOrientation(android.widget.LinearLayout.VERTICAL);
-                Timetable.Service s = rows.get(i);
-                android.widget.TextView dest = new android.widget.TextView(MainActivity.this);
-                String dn = nameOf(s.destination, names);
-                dest.setText(dn == null || dn.isEmpty() ? s.destination : dn);
-                dest.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 16f);
-                dest.setTextColor(0xFFEDEFF2);
-                col.addView(dest);
-
-                android.widget.TextView sub = new android.widget.TextView(MainActivity.this);
-                String line = s.headcode + (s.operator.isEmpty() ? "" : "   " + s.operator);
-                if (liveCancelled.contains(s.headcode)) {
-                    line = line + "   CANCELLED";
-                } else if (liveStatus.containsKey(s.headcode)) {
-                    line = line + "   " + liveStatus.get(s.headcode);
-                }
-                sub.setText(line);
-                sub.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f);
-                boolean bad = liveCancelled.contains(s.headcode)
-                        || (liveStatus.get(s.headcode) != null
-                            && liveStatus.get(s.headcode).contains("late"));
-                sub.setTextColor(bad ? 0xFFFFB4A9 : 0xFF9AA1A8);
-                col.addView(sub);
-                row.addView(col, new android.widget.LinearLayout.LayoutParams(
-                        0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-                return row;
-            }
-        });
-
-        startLiveOverlay(list);
-
-        float dp2 = getResources().getDisplayMetrics().density;
-        android.widget.LinearLayout box = new android.widget.LinearLayout(this);
-        box.setOrientation(android.widget.LinearLayout.VERTICAL);
-        box.setPadding((int) (8 * dp2), (int) (8 * dp2), (int) (8 * dp2), (int) (8 * dp2));
-
-        android.widget.TextView range = new android.widget.TextView(this);
-        range.setText(formatHHMM(from) + "  \u2013  " + formatHHMM(to)
-                + "   (" + rows.size() + ")");
-        range.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f);
-        range.setTextColor(0xFF9AA1A8);
-        range.setPadding((int) (12 * dp2), 0, 0, (int) (4 * dp2));
-        box.addView(range);
-
-        // minus removes an hour from the top of the list
-        android.widget.Button minus = new android.widget.Button(this);
-        minus.setText("\u2212  1 hour");
-        minus.setOnClickListener(v -> {
-            boardStartMin += 60;
-            if (boardStartMin > boardEndMin - 30) boardStartMin = boardEndMin - 30;
-            showBoard(tiploc, name, wide);
-        });
-        box.addView(minus);
-
-        box.addView(list, new android.widget.LinearLayout.LayoutParams(
-                android.widget.LinearLayout.LayoutParams.MATCH_PARENT, 1100));
-
-        // plus adds an hour to the bottom, as many times as it is pressed
-        android.widget.Button plus = new android.widget.Button(this);
-        plus.setText("+  1 hour");
-        plus.setOnClickListener(v -> {
-            boardEndMin += 60;
-            showBoard(tiploc, name, wide);
-        });
-        box.addView(plus);
-
-        final android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(this)
-                .setTitle(name == null || name.isEmpty() ? tiploc : name)
-                .setView(box)
-                .setNeutralButton("Change station", (d, w) -> showBoardPicker())
-                .setNegativeButton("Close", null)
-                .create();
-        list.setOnItemClickListener((p, v, pos2, id) -> showService(rows.get(pos2), names));
-        dlg.show();
-        if (rows.isEmpty()) {
-            showMessage("No departures in the next hour from "
-                    + (name == null || name.isEmpty() ? tiploc : name) + ".");
+        boardRows.clear();
+        boardRowTimes.clear();
+        for (Integer i : order) {
+            boardRows.add(shown.get(i));
+            boardRowTimes.add(mins.get(i));
         }
+
+        if (boardRange != null) {
+            boardRange.setText(formatHHMM(from) + "  \u2013  " + formatHHMM(to)
+                    + "   (" + boardRows.size() + ")");
+        }
+        if (boardAdapter != null) boardAdapter.notifyDataSetChanged();
+
+        android.util.Log.d("BoardDbg", "board " + boardTiploc + " now=" + (now / 60) + ":"
+                + String.format(java.util.Locale.UK, "%02d", now % 60)
+                + " services=" + boardAll.size() + " inWindow=" + boardRows.size()
+                + " from=" + formatHHMM(from) + " to=" + formatHHMM(to));
+    }
+
+    /** One row of the board, drawn rather than inflated from a layout. */
+    private android.view.View boardRow(int i) {
+        float dp = getResources().getDisplayMetrics().density;
+        android.widget.LinearLayout row = new android.widget.LinearLayout(this);
+        row.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+        row.setPadding((int) (16 * dp), (int) (12 * dp), (int) (16 * dp), (int) (12 * dp));
+        row.setBackgroundColor(i % 2 == 0 ? 0xFF1A1E22 : 0xFF14171A);
+
+        android.widget.TextView time = new android.widget.TextView(this);
+        time.setText(formatHHMM(boardRowTimes.get(i)));
+        time.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 20f);
+        time.setTextColor(0xFFEDEFF2);
+        time.setTypeface(android.graphics.Typeface.MONOSPACE);
+        time.setWidth((int) (78 * dp));
+        row.addView(time);
+
+        android.widget.LinearLayout col = new android.widget.LinearLayout(this);
+        col.setOrientation(android.widget.LinearLayout.VERTICAL);
+        Timetable.Service s = boardRows.get(i);
+
+        android.widget.TextView dest = new android.widget.TextView(this);
+        dest.setText(nameOf(s.destination, boardNames));
+        dest.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 16f);
+        dest.setTextColor(0xFFEDEFF2);
+        col.addView(dest);
+
+        String line = s.headcode + (s.operator.isEmpty() ? "" : "   " + s.operator);
+        if (liveCancelled.contains(s.headcode)) {
+            line = line + "   CANCELLED";
+        } else if (liveStatus.containsKey(s.headcode)) {
+            line = line + "   " + liveStatus.get(s.headcode);
+        }
+        android.widget.TextView sub = new android.widget.TextView(this);
+        sub.setText(line);
+        sub.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f);
+        boolean bad = liveCancelled.contains(s.headcode)
+                || (liveStatus.get(s.headcode) != null
+                    && liveStatus.get(s.headcode).contains("late"));
+        sub.setTextColor(bad ? 0xFFFFB4A9 : 0xFF9AA1A8);
+        col.addView(sub);
+
+        row.addView(col, new android.widget.LinearLayout.LayoutParams(
+                0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        return row;
     }
 
     /** The full booked schedule of one service. */
