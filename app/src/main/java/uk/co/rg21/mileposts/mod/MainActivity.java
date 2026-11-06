@@ -1641,8 +1641,88 @@ public class MainActivity extends Activity implements LocationListener {
         new android.app.AlertDialog.Builder(this)
                 .setTitle("Service " + s.headcode)
                 .setMessage(sb.toString())
-                .setPositiveButton("Close", null)
+                .setPositiveButton("Work train", (d, w) -> workTrain(s, names))
+                .setNegativeButton("Close", null)
                 .show();
+    }
+
+    /**
+     * Plot a timetable service as the navigation route.
+     *
+     * Its calling points are matched to stations on the map by name - the extract gives a
+     * TIPLOC description such as "ATHERSTONE", and station waypoints carry names like
+     * "Atherstone [ATH]" - so the route runs through the places the train actually calls
+     * rather than through every junction it passes. Points that cannot be matched (goods
+     * loops, depots, junctions with no station) are counted and reported rather than
+     * silently dropped.
+     */
+    private void workTrain(Timetable.Service s,
+                           java.util.LinkedHashMap<String, String> names) {
+        if (data == null) {
+            showMessage("The map is still loading.");
+            return;
+        }
+        java.util.ArrayList<RailData.Wpt> places = new java.util.ArrayList<>();
+        int missed = 0;
+        for (Timetable.Call c : s.calls) {
+            if (c.pass) continue;
+            float[] xy = null;   // no coordinates in the timetable index
+            String desc = names.get(c.tiploc);
+            RailData.Wpt w = matchStation(c.tiploc, desc == null ? "" : desc, xy);
+            if (w == null) {
+                missed++;
+                if (!places.isEmpty()) continue;
+                continue;
+            }
+            if (!places.isEmpty() && sameSpot(places.get(places.size() - 1), w)) continue;
+            places.add(w);
+        }
+        if (places.size() < 2) {
+            showMessage("Could not match enough of this train's calling points to the map ("
+                    + places.size() + " matched, " + missed + " not).");
+            return;
+        }
+        RailData.Wpt dest = places.get(places.size() - 1);
+        RouteHolder.snapshot();
+        RouteHolder.destination = dest;
+        RouteHolder.vias.clear();
+        for (int i = 1; i < places.size() - 1; i++) {
+            RailData.Wpt v = places.get(i);
+            if (!sameSpot(v, dest)) RouteHolder.vias.add(v);
+        }
+        buildRoute();
+        followTrainInHeadingUp();
+        showMessage("Working " + s.headcode + ": " + places.size() + " calling points"
+                + (missed > 0 ? ", " + missed + " not on the map" : ""));
+        android.util.Log.d("Timetable", "workTrain " + s.headcode + " places=" + places.size()
+                + " vias=" + RouteHolder.vias.size() + " dest=" + dest.name
+                + " missed=" + missed);
+    }
+
+    /** Match a TIPLOC to a station waypoint: by name first, then by nearest station. */
+    private RailData.Wpt matchStation(String tiploc, String desc, float[] xy) {
+        String want = desc.trim().toLowerCase(java.util.Locale.UK);
+        String code = tiploc.trim().toLowerCase(java.util.Locale.UK);
+        for (RailData.Wpt w : data.wpts) {
+            if (!"G01".equals(w.group)) continue;
+            String n = w.name.toLowerCase(java.util.Locale.UK);
+            // "Atherstone [ATH]" matches "ATHERSTONE", and the TIPLOC sometimes appears
+            // in the bracket, which is an exact match when it does
+            if (!want.isEmpty() && (n.equals(want) || n.startsWith(want + " ["))) return w;
+            if (n.contains("[" + code + "]")) return w;
+        }
+        // no name match: fall back to the nearest station to the timed location
+        if (xy != null) {
+            RailData.Wpt best = null;
+            float bestD = 1200f;
+            for (RailData.Wpt w : data.wpts) {
+                if (!"G01".equals(w.group)) continue;
+                float d = (float) Math.hypot(w.x - xy[0], w.y - xy[1]);
+                if (d < bestD) { bestD = d; best = w; }
+            }
+            return best;
+        }
+        return null;
     }
 
     private static String nm(java.util.LinkedHashMap<String, String> names, String code) {
