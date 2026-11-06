@@ -58,7 +58,6 @@ public class SettingsActivity extends Activity {
 
         buildDatasetSection(root);
         buildDisplaySection(root);
-        buildNetworkSection(root);
 
         Button done = new Button(this);
         done.setText("Done");
@@ -186,87 +185,6 @@ public class SettingsActivity extends Activity {
         card.addView(wptDist);
     }
 
-    private void buildNetworkSection(LinearLayout root) {
-        final LinearLayout card = card(root, "Network Rail open data",
-                "Sign-in for publicdatafeeds.networkrail.co.uk. Needed for live train "
-                        + "positions and running times.");
-
-        label(card, "Username");
-        final EditText user = field(card, "your portal email",
-                prefs.getString("nrodUser", ""), false);
-        user.addTextChangedListener(new android.text.TextWatcher() {
-            public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
-            public void onTextChanged(CharSequence s, int a, int b, int c) {}
-            public void afterTextChanged(android.text.Editable s) {
-                prefs.edit().putString("nrodUser", s.toString().trim()).apply();
-            }
-        });
-
-        label(card, "Password");
-        final EditText pass = field(card, "your portal password",
-                prefs.getString("nrodPass", ""), true);
-        pass.addTextChangedListener(new android.text.TextWatcher() {
-            public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
-            public void onTextChanged(CharSequence s, int a, int b, int c) {}
-            public void afterTextChanged(android.text.Editable s) {
-                prefs.edit().putString("nrodPass", s.toString()).apply();
-            }
-        });
-
-        final TextView status = new TextView(this);
-        status.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
-        status.setTextColor(0xFF9AA1A8);
-        status.setPadding(0, padPx / 2, 0, 0);
-        card.addView(status);
-
-        final Button test = button(card, "Test connection");
-        final NrodClient[] client = new NrodClient[1];
-        final int[] received = {0};
-        test.setOnClickListener(v -> {
-            String u = prefs.getString("nrodUser", "").trim();
-            String p = prefs.getString("nrodPass", "");
-            if (u.isEmpty() || p.isEmpty()) {
-                status.setTextColor(0xFFFF9E9E);
-                status.setText("Enter the username and password first.");
-                return;
-            }
-            status.setTextColor(0xFF9AA1A8);
-            status.setText("Connecting\u2026");
-            test.setEnabled(false);
-            received[0] = 0;
-
-            client[0] = new NrodClient(new NrodClient.Listener() {
-                @Override public void onStatus(String m) {
-                    runOnUiThread(() -> status.setText(m));
-                }
-                @Override public void onMessage(String dest, String body) {
-                    received[0]++;
-                }
-                @Override public void onError(String m) {
-                    runOnUiThread(() -> {
-                        status.setTextColor(0xFFFF9E9E);
-                        status.setText(m);
-                    });
-                }
-            });
-            client[0].connect(NrodClient.DEFAULT_HOST, NrodClient.DEFAULT_PORT, u, p,
-                    NrodClient.TOPIC_MOVEMENTS);
-
-            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
-                if (client[0] != null) {
-                    boolean running = client[0].isRunning();
-                    client[0].close();
-                    client[0] = null;
-                }
-                test.setEnabled(true);
-                status.setTextColor(received[0] > 0 ? 0xFF9FE39F : 0xFFFFCE7E);
-                status.setText(received[0] > 0
-                        ? "Connected. " + received[0] + " movements received."
-                        : "Connected, but nothing arrived in 15 seconds. "
-                          + "Check the account has live feed access.");
-            }, 15000L);
-        });
-    }
 
     /** Reads "#G01<TAB>label" headers from the waypoint asset of the selected dataset. */
     private ArrayList<String[]> readGroups(String dataset) {

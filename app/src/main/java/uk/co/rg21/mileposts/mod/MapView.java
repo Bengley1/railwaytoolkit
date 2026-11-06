@@ -18,10 +18,6 @@ public class MapView extends View {
     private Locator.Pos pos;
 
     private float centreX, centreY;
-
-    /** The map's current centre, so callers can fall back to what is on screen. */
-    public float centreX() { return centreX; }
-    public float centreY() { return centreY; }
     private TileLayer tiles;
     private boolean satellite = false;
     private float mpp = 2.0f;          // metres per pixel
