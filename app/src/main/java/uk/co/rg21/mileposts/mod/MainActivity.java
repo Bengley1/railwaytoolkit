@@ -1450,6 +1450,231 @@ public class MainActivity extends Activity implements LocationListener {
     // ------------------------------------------------------------ departures
 
     private Timetable timetable;
+    /** true once the user has widened the board to an hour either side. */
+    private boolean boardWide;
+
+    /** The station the user is at, or the nearest one if not at a station. */
+    private RailData.Wpt nearestStationToMe() {
+        if (data == null || pos == null || !pos.valid) return null;
+        if (atStationWpt != null && "G01".equals(atStationWpt.group)) return atStationWpt;
+        RailData.Wpt best = null;
+        float bestD = 3000f;
+        for (RailData.Wpt w : data.wpts) {
+            if (!"G01".equals(w.group)) continue;
+            float d = (float) Math.hypot(w.x - pos.x, w.y - pos.y);
+            if (d < bestD) { bestD = d; best = w; }
+        }
+        return best;
+    }
+
+    /** TIPLOC whose description matches a station name, ignoring the [CRS] suffix. */
+    private String tiplocForStation(String stationName) {
+        String want = cleanStationName(stationName).trim().toLowerCase(java.util.Locale.UK);
+        java.util.LinkedHashMap<String, String> names = timetable.tiplocs();
+        for (java.util.Map.Entry<String, String> e : names.entrySet()) {
+            String d = e.getValue().trim().toLowerCase(java.util.Locale.UK);
+            if (d.equals(want)) return e.getKey();
+        }
+        for (java.util.Map.Entry<String, String> e : names.entrySet()) {
+            String d = e.getValue().trim().toLowerCase(java.util.Locale.UK);
+            if (d.startsWith(want + " ")) return e.getKey();
+        }
+        return null;
+    }
+
+    /** "Atherstone [ATH]" -> "Atherstone". */
+    private static String cleanStationName(String n) {
+        if (n == null) return "";
+        int i = n.indexOf(" [");
+        return i > 0 ? n.substring(0, i) : n;
+    }
+
+    /** Search every TIPLOC the timetable knows, station or not. */
+    private void showLocationPicker(final boolean wide) {
+        final java.util.LinkedHashMap<String, String> names = timetable.tiplocs();
+        final java.util.ArrayList<String> codes = new java.util.ArrayList<>(names.keySet());
+        codes.sort((a, b) -> names.get(a).compareToIgnoreCase(names.get(b)));
+
+        final android.widget.EditText filter = new android.widget.EditText(this);
+        filter.setHint("Station or location, e.g. Derby R.T.C.");
+        final android.widget.ListView list = new android.widget.ListView(this);
+        final java.util.ArrayList<String> shown = new java.util.ArrayList<>();
+        final android.widget.ArrayAdapter<String> adapter = new android.widget.ArrayAdapter<>(
+                this, android.R.layout.simple_list_item_1, new java.util.ArrayList<String>());
+        list.setAdapter(adapter);
+
+        Runnable refresh = () -> {
+            String q = filter.getText().toString().trim().toLowerCase(java.util.Locale.UK);
+            shown.clear();
+            adapter.clear();
+            for (String code : codes) {
+                String nm = names.get(code);
+                if (nm == null || nm.isEmpty()) nm = code;
+                String row = nm + "  (" + code + ")";
+                if (!q.isEmpty() && !row.toLowerCase(java.util.Locale.UK).contains(q)) continue;
+                shown.add(code);
+                adapter.add(row);
+                if (shown.size() >= 80) break;
+            }
+            adapter.notifyDataSetChanged();
+        };
+        filter.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            public void afterTextChanged(android.text.Editable s) { refresh.run(); }
+        });
+        refresh.run();
+
+        android.widget.LinearLayout box = new android.widget.LinearLayout(this);
+        box.setOrientation(android.widget.LinearLayout.VERTICAL);
+        box.addView(filter);
+        box.addView(list, new android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT, 900));
+
+        final android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(this)
+                .setTitle("Choose location")
+                .setView(box)
+                .setNegativeButton("Cancel", null)
+                .create();
+        list.setOnItemClickListener((parent, view, p, id) -> {
+            if (p < 0 || p >= shown.size()) return;
+            dlg.dismiss();
+            showBoard(shown.get(p), names.get(shown.get(p)), wide);
+        });
+        dlg.show();
+    }
+
+    /** Departures from one location within the board's time window, soonest first. */
+    private void showBoard(final String tiploc, final String name, final boolean wide) {
+        final java.util.LinkedHashMap<String, String> names = timetable.tiplocs();
+        java.util.ArrayList<Timetable.Service> services = timetable.at(tiploc);
+
+        int nowMin = nowMinutes();
+        int from = wide ? nowMin - 60 : nowMin - 10;
+        int to = nowMin + (wide ? 60 : 60);
+
+        final java.util.ArrayList<Timetable.Service> keep = new java.util.ArrayList<>();
+        final java.util.ArrayList<Integer> mins = new java.util.ArrayList<>();
+        for (Timetable.Service s : services) {
+            Timetable.Call here = null;
+            for (Timetable.Call c : s.calls) {
+                if (c.tiploc.equalsIgnoreCase(tiploc)) { here = c; break; }
+            }
+            if (here == null || here.pass) continue;
+            String time = Timetable.timeAt(here, true);
+            if (time.isEmpty()) continue;               // arrival only: not a departure
+            int m = minutesOf(time);
+            if (m < 0) continue;
+            if (!inWindow(m, from, to)) continue;
+            keep.add(s);
+            mins.add(m);
+        }
+
+        Integer[] order = new Integer[keep.size()];
+        for (int i = 0; i < order.length; i++) order[i] = i;
+        java.util.Arrays.sort(order, (a, b) -> Integer.compare(mins.get(a), mins.get(b)));
+
+        final java.util.ArrayList<Timetable.Service> shownServices = new java.util.ArrayList<>();
+        final java.util.ArrayList<Integer> shownTimes = new java.util.ArrayList<>();
+        for (Integer i : order) { shownServices.add(keep.get(i)); shownTimes.add(mins.get(i)); }
+
+        android.widget.ListView list = new android.widget.ListView(this);
+        list.setDivider(null);
+        list.setAdapter(new android.widget.BaseAdapter() {
+            @Override public int getCount() { return shownServices.size(); }
+            @Override public Object getItem(int i) { return shownServices.get(i); }
+            @Override public long getItemId(int i) { return i; }
+            @Override public android.view.View getView(int i, android.view.View cv, android.view.ViewGroup parent) {
+                float dp = getResources().getDisplayMetrics().density;
+                android.widget.LinearLayout row = new android.widget.LinearLayout(MainActivity.this);
+                row.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+                row.setPadding((int) (16 * dp), (int) (12 * dp), (int) (16 * dp), (int) (12 * dp));
+                row.setBackgroundColor(i % 2 == 0 ? 0xFF1A1E22 : 0xFF14171A);
+
+                android.widget.TextView time = new android.widget.TextView(MainActivity.this);
+                time.setText(formatTime(String.valueOf(shownTimes.get(i))));
+                time.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 20f);
+                time.setTextColor(0xFFEDEFF2);
+                time.setTypeface(android.graphics.Typeface.MONOSPACE);
+                time.setWidth((int) (76 * dp));
+                row.addView(time);
+
+                android.widget.LinearLayout col = new android.widget.LinearLayout(MainActivity.this);
+                col.setOrientation(android.widget.LinearLayout.VERTICAL);
+                Timetable.Service s = shownServices.get(i);
+                android.widget.TextView dest = new android.widget.TextView(MainActivity.this);
+                dest.setText(nm(names, s.destination));
+                dest.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 16f);
+                dest.setTextColor(0xFFEDEFF2);
+                col.addView(dest);
+
+                android.widget.TextView sub = new android.widget.TextView(MainActivity.this);
+                sub.setText(s.headcode + "   " + s.operator);
+                sub.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f);
+                sub.setTextColor(0xFF9AA1A8);
+                col.addView(sub);
+                row.addView(col, new android.widget.LinearLayout.LayoutParams(
+                        0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+                return row;
+            }
+        });
+
+        final android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(this)
+                .setTitle((name == null ? tiploc : name))
+                .setView(list)
+                .setPositiveButton(wide ? "Standard times" : "\u00b11 hour",
+                        (d, w) -> showBoard(tiploc, name, !wide))
+                .setNeutralButton("Change location", (d, w) -> showLocationPicker(wide))
+                .setNegativeButton("Close", null)
+                .create();
+        list.setOnItemClickListener((parent, view, p, id) -> {
+            dlg.dismiss();
+            showService(shownServices.get(p), names, tiploc);
+        });
+        dlg.show();
+        if (shownServices.isEmpty()) {
+            showMessage("No departures in the next hour.");
+        }
+    }
+
+    private static int nowMinutes() {
+        java.util.Calendar c = java.util.Calendar.getInstance();
+        return c.get(java.util.Calendar.HOUR_OF_DAY) * 60 + c.get(java.util.Calendar.MINUTE);
+    }
+
+    /** "0605H" -> 365. Trailing letters mark half minutes and are ignored here. */
+    private static int minutesOf(String t) {
+        if (t == null) return -1;
+        String d = t.replaceAll("[^0-9]", "");
+        if (d.length() < 3) return -1;
+        if (d.length() == 3) d = "0" + d;
+        try {
+            int h = Integer.parseInt(d.substring(0, 2));
+            int m = Integer.parseInt(d.substring(2, 4));
+            return h * 60 + m;
+        } catch (Exception e) {
+            return -1;
+        }
+    }
+
+    /** Window comparison that survives the wrap past midnight. */
+    private static boolean inWindow(int m, int from, int to) {
+        int f = ((from % 1440) + 1440) % 1440;
+        int tt = ((to % 1440) + 1440) % 1440;
+        int mm = ((m % 1440) + 1440) % 1440;
+        if (f <= tt) return mm >= f && mm <= tt;
+        return mm >= f || mm <= tt;                        // window crosses midnight
+    }
+
+    /**
+     * Live trains: listen to Network Rail's movement feed for a short window, then let the
+     * user search what is running and pick one.
+     *
+     * The feed is a firehose - a few thousand movements a minute - so this collects for a
+     * fixed window rather than trying to hold it open while the dialog is used.
+     */
+    // ------------------------------------------------------------ departures
+
 
     /**
      * Departure board: pick a location, see what leaves from it, and later drive one of
