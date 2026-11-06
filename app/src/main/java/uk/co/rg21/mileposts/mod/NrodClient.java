@@ -1,0 +1,180 @@
+package uk.co.rg21.mileposts.mod;
+
+import java.io.BufferedInputStream;
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+import javax.net.ssl.SSLSocket;
+import javax.net.ssl.SSLSocketFactory;
+
+/**
+ * Minimal STOMP 1.1 client for Network Rail's public data feed.
+ *
+ * <p>Connects over TLS, logs in with the portal credentials, subscribes to one topic and
+ * hands every MESSAGE body to a listener on its own thread. Only the parts of STOMP the
+ * feed needs are implemented: CONNECT, SUBSCRIBE, a heartbeat newline, and DISCONNECT.
+ * Anything unexpected is reported through {@link Listener#onError(String)} rather than
+ * thrown, because a dropped feed during a journey should never take the app with it.
+ */
+public final class NrodClient {
+
+    public static final String DEFAULT_HOST = "publicdatafeeds.networkrail.co.uk";
+    public static final int DEFAULT_PORT = 61618;
+    public static final String TOPIC_MOVEMENTS = "/topic/TRAIN_MVT_ALL_TOC";
+    public static final String TOPIC_VSTP = "/topic/VSTP_ALL";
+
+    public interface Listener {
+        void onStatus(String message);
+        void onMessage(String destination, String body);
+        void onError(String message);
+    }
+
+    private SSLSocket socket;
+    private volatile boolean running;
+    private Thread reader;
+    private Thread pinger;
+    private final Listener listener;
+
+    public NrodClient(Listener listener) {
+        this.listener = listener;
+    }
+
+    public boolean isRunning() {
+        return running;
+    }
+
+    /** Connect and subscribe. Returns immediately; status arrives through the listener. */
+    public void connect(final String host, final int port, final String user,
+                        final String pass, final String topic) {
+        if (running) return;
+        running = true;
+        Thread t = new Thread(() -> {
+            try {
+                listener.onStatus("Connecting to " + host + ":" + port + "…");
+                socket = (SSLSocket) SSLSocketFactory.getDefault()
+                        .createSocket(host, port);
+                socket.setSoTimeout(0);
+                socket.startHandshake();
+                listener.onStatus("Connected, signing in…");
+
+                StringBuilder connect = new StringBuilder();
+                connect.append("CONNECT\n");
+                connect.append("accept-version:1.1\n");
+                connect.append("host:").append(host).append("\n");
+                connect.append("login:").append(user).append("\n");
+                connect.append("passcode:").append(pass).append("\n");
+                connect.append("heart-beat:30000,30000\n");
+                connect.append("\n\u0000");
+                write(connect.toString());
+
+                StringBuilder sub = new StringBuilder();
+                sub.append("SUBSCRIBE\n");
+                sub.append("id:").append(topic.hashCode()).append("\n");
+                sub.append("destination:").append(topic).append("\n");
+                sub.append("\n\u0000");
+                write(sub.toString());
+                listener.onStatus("Subscribed to " + topic);
+
+                startPinger();
+                readLoop();
+            } catch (Exception e) {
+                if (running) listener.onError("Feed error: " + e.getMessage());
+            } finally {
+                running = false;
+                closeQuietly();
+            }
+        }, "nrod-connect");
+        t.setDaemon(true);
+        t.start();
+        reader = t;
+    }
+
+    private void startPinger() {
+        Thread p = new Thread(() -> {
+            try {
+                while (running) {
+                    Thread.sleep(20000L);
+                    if (!running) break;
+                    write("\n");
+                }
+            } catch (InterruptedException ignored) {
+            } catch (Exception ignored) {
+            }
+        }, "nrod-heartbeat");
+        p.setDaemon(true);
+        p.start();
+        pinger = p;
+    }
+
+    private void readLoop() throws IOException {
+        InputStream in = new BufferedInputStream(socket.getInputStream());
+        StringBuilder frame = new StringBuilder();
+        int b;
+        while (running) {
+            b = in.read();
+            if (b < 0) break;
+            char c = (char) b;
+            if (c == '\u0000') {
+                handleFrame(frame.toString());
+                frame.setLength(0);
+            } else {
+                frame.append(c);
+                if (frame.length() > 4_000_000) frame.setLength(0);   // runaway guard
+            }
+        }
+        if (running) listener.onError("Feed closed by the server");
+    }
+
+    private void handleFrame(String raw) {
+        if (raw == null || raw.trim().isEmpty()) return;
+        String[] parts = raw.split("\n\n", 2);
+        String head = parts[0];
+        String body = parts.length > 1 ? parts[1] : "";
+        if (head.startsWith("ERROR")) {
+            listener.onError("Feed error: " + body.trim() + " " + head.replace('\n', ' '));
+            return;
+        }
+        if (!head.startsWith("MESSAGE")) return;
+        Map<String, String> headers = new LinkedHashMap<>();
+        String[] lines = head.split("\n");
+        for (int i = 1; i < lines.length; i++) {
+            int c = lines[i].indexOf(':');
+            if (c > 0) headers.put(lines[i].substring(0, c), lines[i].substring(c + 1));
+        }
+        String dest = headers.get("destination");
+        listener.onMessage(dest == null ? "" : dest, body);
+    }
+
+    private synchronized void write(String s) throws IOException {
+        if (socket == null) throw new IOException("not connected");
+        OutputStream out = socket.getOutputStream();
+        out.write(s.getBytes(StandardCharsets.UTF_8));
+        out.flush();
+    }
+
+    public void close() {
+        running = false;
+        try {
+            if (socket != null && !socket.isClosed()) write("DISCONNECT\n\n\u0000");
+        } catch (Exception ignored) {
+        }
+        closeQuietly();
+        if (reader != null) reader.interrupt();
+        if (pinger != null) pinger.interrupt();
+        listener.onStatus("Disconnected");
+    }
+
+    private void closeQuietly() {
+        try {
+            if (socket != null) socket.close();
+        } catch (Exception ignored) {
+        }
+        socket = null;
+    }
+}

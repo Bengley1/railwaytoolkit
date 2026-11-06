@@ -98,6 +98,93 @@ public class SettingsActivity extends Activity {
         wptDist.setOnCheckedChangeListener((v, c) -> prefs.edit().putBoolean("wptdist", c).apply());
         root.addView(wptDist);
 
+        // ---- Network Rail open data -------------------------------------------------
+        TextView nrLabel = new TextView(this);
+        nrLabel.setText("Network Rail open data");
+        nrLabel.setTextSize(18f);
+        nrLabel.setPadding(0, 48, 0, 8);
+        root.addView(nrLabel);
+
+        TextView nrHelp = new TextView(this);
+        nrHelp.setText("Sign-in used at publicdatafeeds.networkrail.co.uk. "
+                + "Needed for live train positions and timings.");
+        nrHelp.setTextSize(13f);
+        root.addView(nrHelp);
+
+        final android.widget.EditText nrUser = new android.widget.EditText(this);
+        nrUser.setHint("Username (your portal email)");
+        nrUser.setSingleLine(true);
+        nrUser.setText(prefs.getString("nrodUser", ""));
+        nrUser.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            public void afterTextChanged(android.text.Editable s) {
+                prefs.edit().putString("nrodUser", s.toString().trim()).apply();
+            }
+        });
+        root.addView(nrUser);
+
+        final android.widget.EditText nrPass = new android.widget.EditText(this);
+        nrPass.setHint("Password");
+        nrPass.setSingleLine(true);
+        nrPass.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        nrPass.setText(prefs.getString("nrodPass", ""));
+        nrPass.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            public void afterTextChanged(android.text.Editable s) {
+                prefs.edit().putString("nrodPass", s.toString()).apply();
+            }
+        });
+        root.addView(nrPass);
+
+        final TextView nrStatus = new TextView(this);
+        nrStatus.setTextSize(13f);
+        nrStatus.setPadding(0, 8, 0, 0);
+        root.addView(nrStatus);
+
+        Button nrTest = new Button(this);
+        nrTest.setText("Test connection");
+        nrTest.setOnClickListener(v -> {
+            String u = prefs.getString("nrodUser", "").trim();
+            String p = prefs.getString("nrodPass", "");
+            if (u.isEmpty() || p.isEmpty()) {
+                nrStatus.setText("Enter the username and password first.");
+                return;
+            }
+            nrStatus.setText("Connecting…");
+            final NrodClient[] holder = new NrodClient[1];
+            final int[] count = {0};
+            holder[0] = new NrodClient(new NrodClient.Listener() {
+                public void onStatus(String m) {
+                    runOnUiThread(() -> nrStatus.setText(m));
+                }
+                public void onMessage(String dest, String body) {
+                    count[0]++;
+                    if (count[0] == 1) {
+                        runOnUiThread(() -> nrStatus.setText(
+                                "Receiving data (" + body.length() + " bytes in the first message)"));
+                    }
+                }
+                public void onError(String m) {
+                    runOnUiThread(() -> nrStatus.setText(m));
+                }
+            });
+            holder[0].connect(NrodClient.DEFAULT_HOST, NrodClient.DEFAULT_PORT, u, p,
+                    NrodClient.TOPIC_MOVEMENTS);
+            // the test only needs to prove the sign-in and subscription work
+            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+                if (holder[0] != null && holder[0].isRunning()) {
+                    holder[0].close();
+                    nrStatus.setText(count[0] > 0
+                            ? "Connected. Messages received: " + count[0]
+                            : "Connected, but no movements arrived in 20 seconds.");
+                }
+            }, 20000L);
+        });
+        root.addView(nrTest);
+
         Button done = new Button(this);
         done.setText("Done");
         done.setOnClickListener(v -> finish());

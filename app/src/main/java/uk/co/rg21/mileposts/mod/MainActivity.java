@@ -1217,6 +1217,23 @@ public class MainActivity extends Activity implements LocationListener {
     /** Last "next station" the badge showed, so a change can be logged once. */
     private String lastNextBadge;
 
+    /** Network Rail live feed, while the "Live trains" dialog is open. */
+    private NrodClient nrod;
+    /** Trains seen on the feed: key -> record. */
+    private final java.util.LinkedHashMap<String, LiveTrain> liveTrains =
+            new java.util.LinkedHashMap<>();
+
+    /** One train's latest report, and its recent movements. */
+    private static final class LiveTrain {
+        String key = "";
+        String headcode = "";
+        String toc = "";
+        String lastLocation = "";
+        String status = "";
+        long lastSeenMs;
+        final java.util.ArrayList<String[]> moves = new java.util.ArrayList<>();  // {loc, time, status}
+    }
+
     /** Feature the user has asked to move, waiting for the tap that places it. */
     private RailFeatures.Feature pendingMove;
 
@@ -1421,6 +1438,174 @@ public class MainActivity extends Activity implements LocationListener {
         if (lineView != null) lineView.invalidate();
         if (pos != null && pos.valid) updateHeader();
         android.widget.Toast.makeText(this, "Moved", android.widget.Toast.LENGTH_SHORT).show();
+    }
+
+    /**
+     * Live trains: listen to Network Rail's movement feed for a short window, then let the
+     * user search what is running and pick one.
+     *
+     * The feed is a firehose - a few thousand movements a minute - so this collects for a
+     * fixed window rather than trying to hold it open while the dialog is used.
+     */
+    private void showLiveTrains() {
+        final String user = prefs.getString("nrodUser", "").trim();
+        final String pass = prefs.getString("nrodPass", "");
+        if (user.isEmpty() || pass.isEmpty()) {
+            showMessage("Add your Network Rail username and password in Settings first.");
+            return;
+        }
+        liveTrains.clear();
+
+        final android.app.ProgressDialog progress = new android.app.ProgressDialog(this);
+        progress.setMessage("Listening for trains\u2026");
+        progress.setCancelable(true);
+        progress.show();
+
+        nrod = new NrodClient(new NrodClient.Listener() {
+            @Override public void onStatus(String m) {
+                runOnUiThread(() -> progress.setMessage(m));
+            }
+            @Override public void onMessage(String dest, String body) {
+                ingestMovements(body);
+            }
+            @Override public void onError(String m) {
+                runOnUiThread(() -> progress.setMessage(m));
+            }
+        });
+        nrod.connect(NrodClient.DEFAULT_HOST, NrodClient.DEFAULT_PORT, user, pass,
+                NrodClient.TOPIC_MOVEMENTS);
+
+        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
+            if (nrod != null) {
+                nrod.close();
+                nrod = null;
+            }
+            progress.dismiss();
+            showTrainPicker();
+        }, 12000L);
+    }
+
+    /** Parse one TRAIN_MVT message: a JSON array of {header, body} records. */
+    private void ingestMovements(String body) {
+        if (body == null || body.length() < 2) return;
+        try {
+            org.json.JSONArray arr = new org.json.JSONArray(body);
+            for (int i = 0; i < arr.length(); i++) {
+                org.json.JSONObject rec = arr.optJSONObject(i);
+                if (rec == null) continue;
+                org.json.JSONObject b = rec.optJSONObject("body");
+                if (b == null) continue;
+                String headcode = b.optString("train_id", "").trim();
+                if (headcode.isEmpty()) continue;
+                String service = b.optString("train_service_code", "");
+                String key = headcode + "|" + service;
+                LiveTrain lt = liveTrains.get(key);
+                if (lt == null) {
+                    lt = new LiveTrain();
+                    lt.key = key;
+                    lt.headcode = headcode;
+                    lt.toc = b.optString("toc_id", "");
+                    liveTrains.put(key, lt);
+                }
+                String loc = b.optString("loc_stanox", "");
+                String status = b.optString("variation_status", "");
+                long ts = b.optLong("actual_timestamp", b.optLong("planned_timestamp", 0L));
+                lt.lastLocation = loc;
+                lt.status = status;
+                lt.lastSeenMs = ts;
+                if (lt.moves.size() < 40) {
+                    lt.moves.add(new String[]{loc, timeOf(ts), status});
+                }
+            }
+        } catch (Exception ignored) {
+            // a truncated or unexpected record is not worth losing the window over
+        }
+    }
+
+    private static String timeOf(long ms) {
+        if (ms <= 0L) return "";
+        java.util.Calendar c = java.util.Calendar.getInstance();
+        c.setTimeInMillis(ms);
+        return String.format(java.util.Locale.UK, "%02d:%02d",
+                c.get(java.util.Calendar.HOUR_OF_DAY), c.get(java.util.Calendar.MINUTE));
+    }
+
+    /** Searchable list of the trains heard on the feed. */
+    private void showTrainPicker() {
+        if (liveTrains.isEmpty()) {
+            showMessage("No train movements arrived. Check the connection in Settings.");
+            return;
+        }
+        final java.util.ArrayList<LiveTrain> all = new java.util.ArrayList<>(liveTrains.values());
+        all.sort((a, b) -> Long.compare(b.lastSeenMs, a.lastSeenMs));
+
+        final android.widget.EditText filter = new android.widget.EditText(this);
+        filter.setHint("Headcode, TOC or location");
+        final android.widget.ListView list = new android.widget.ListView(this);
+        final java.util.ArrayList<LiveTrain> shown = new java.util.ArrayList<>();
+        final android.widget.ArrayAdapter<String> adapter = new android.widget.ArrayAdapter<>(
+                this, android.R.layout.simple_list_item_1, new java.util.ArrayList<String>());
+        list.setAdapter(adapter);
+
+        Runnable refresh = () -> {
+            String q = filter.getText().toString().trim().toLowerCase(java.util.Locale.UK);
+            shown.clear();
+            adapter.clear();
+            for (LiveTrain lt : all) {
+                String row = lt.headcode + "   " + lt.toc + "   " + lt.lastLocation
+                        + (lt.status.isEmpty() ? "" : "   " + lt.status);
+                if (!q.isEmpty() && !row.toLowerCase(java.util.Locale.UK).contains(q)) continue;
+                shown.add(lt);
+                adapter.add(row);
+                if (shown.size() >= 60) break;
+            }
+            adapter.notifyDataSetChanged();
+        };
+        filter.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            public void afterTextChanged(android.text.Editable s) { refresh.run(); }
+        });
+        refresh.run();
+
+        android.widget.LinearLayout box = new android.widget.LinearLayout(this);
+        box.setOrientation(android.widget.LinearLayout.VERTICAL);
+        box.addView(filter);
+        box.addView(list, new android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT, 900));
+
+        final android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(this)
+                .setTitle("Live trains (" + all.size() + ")")
+                .setView(box)
+                .setNegativeButton("Close", null)
+                .create();
+        list.setOnItemClickListener((p, v, pos, id) -> {
+            if (pos < 0 || pos >= shown.size()) return;
+            dlg.dismiss();
+            showTrainDetail(shown.get(pos));
+        });
+        dlg.show();
+    }
+
+    /** What one train has reported, newest last. */
+    private void showTrainDetail(LiveTrain lt) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("Headcode ").append(lt.headcode)
+                .append("   TOC ").append(lt.toc).append("\n\n");
+        if (lt.moves.isEmpty()) {
+            sb.append("No movements recorded.");
+        } else {
+            for (String[] m : lt.moves) {
+                sb.append(m[1]).append("   ").append(m[0]);
+                if (!m[2].isEmpty()) sb.append("   ").append(m[2]);
+                sb.append("\n");
+            }
+        }
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Train " + lt.headcode)
+                .setMessage(sb.toString())
+                .setPositiveButton("Close", null)
+                .show();
     }
 
     private void showLocationSheet(float x, float y) {
@@ -4988,6 +5173,7 @@ public class MainActivity extends Activity implements LocationListener {
         menu.add(0, 1, 1, mapMode ? "Line view" : "Map view");
         if (mapMode) menu.add(0, 10, 2, mapView != null && mapView.isHeadingUp()
                 ? "North up" : "Heading up");
+        menu.add(0, 13, 6, "Live trains\u2026");
         if (mapMode) menu.add(0, 12, 3, mapView != null && mapView.isSatellite()
                 ? "Satellite off" : "Satellite imagery");
         menu.add(0, 21, 5, "Fish Audio voice...");
@@ -5070,6 +5256,10 @@ public class MainActivity extends Activity implements LocationListener {
         }
         if (item.getItemId() == 13) {
             showTrainLengthDialog();
+            return true;
+        }
+        if (item.getItemId() == 13) {
+            showLiveTrains();
             return true;
         }
         if (item.getItemId() == 12) {
