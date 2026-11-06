@@ -1428,6 +1428,9 @@ public class MainActivity extends Activity implements LocationListener {
 
     private Timetable timetable;
 
+    /** Darwin's TIPLOC -> {CRS, name}, once loaded from the reference file. */
+    private java.util.LinkedHashMap<String, String[]> darwinRef;
+
     /** Live state per headcode, from the movement feed while a board is open. */
     private final java.util.HashMap<String, String> liveStatus = new java.util.HashMap<>();
     private final java.util.HashSet<String> liveCancelled = new java.util.HashSet<>();
@@ -1526,10 +1529,64 @@ public class MainActivity extends Activity implements LocationListener {
         return i > 0 ? n.substring(0, i) : n;
     }
 
+
+    /** Darwin reference data, loaded once; empty when it has not been fetched. */
+    private java.util.LinkedHashMap<String, String[]> darwinRef() {
+        if (darwinRef == null) {
+            darwinRef = new DarwinS3(getFilesDir()).loadCached();
+            android.util.Log.d("BoardDbg", "darwin reference entries=" + darwinRef.size());
+        }
+        return darwinRef;
+    }
+
+    /** Display name for a TIPLOC: Darwin first, timetable second, code last. */
+    private String nameOf(String tiploc,
+                          java.util.LinkedHashMap<String, String> fallback) {
+        String[] d = darwinRef().get(tiploc);
+        if (d != null && d[1] != null && !d[1].isEmpty()) return d[1];
+        String n = fallback == null ? null : fallback.get(tiploc);
+        return n == null || n.isEmpty() ? tiploc : n;
+    }
+
+    /** The three-letter station code in "Atherstone [ATH]", or null. */
+    private static String crsOf(String stationName) {
+        if (stationName == null) return null;
+        int a = stationName.indexOf('[');
+        int b = stationName.indexOf(']', a + 1);
+        if (a < 0 || b < 0 || b - a < 2) return null;
+        String c = stationName.substring(a + 1, b).trim();
+        return c.length() == 3 ? c.toUpperCase(java.util.Locale.UK) : null;
+    }
+
     /** TIPLOC whose description matches a station name. */
     private String tiplocForStation(String stationName) {
         String want = stationLabel(stationName).trim().toLowerCase(java.util.Locale.UK);
         if (want.isEmpty()) return null;
+
+        // A CRS code is exact: "Atherstone [ATH]" finds the TIPLOC whose CRS is ATH,
+        // whatever Darwin calls the place.
+        String crs = crsOf(stationName);
+        if (crs != null) {
+            for (java.util.Map.Entry<String, String[]> e : darwinRef().entrySet()) {
+                if (crs.equals(e.getValue()[0])) {
+                    android.util.Log.d("BoardDbg", "tiploc by CRS " + crs + " -> " + e.getKey()
+                            + " (" + e.getValue()[1] + ")");
+                    return e.getKey();
+                }
+            }
+        }
+        for (java.util.Map.Entry<String, String[]> e : darwinRef().entrySet()) {
+            String n = e.getValue()[1];
+            if (n != null && n.trim().toLowerCase(java.util.Locale.UK).equals(want)) {
+                return e.getKey();
+            }
+        }
+        for (java.util.Map.Entry<String, String[]> e : darwinRef().entrySet()) {
+            String n = e.getValue()[1];
+            if (n != null && n.trim().toLowerCase(java.util.Locale.UK).startsWith(want)) {
+                return e.getKey();
+            }
+        }
         java.util.LinkedHashMap<String, String> names = timetable.tiplocs();
         for (java.util.Map.Entry<String, String> e : names.entrySet()) {
             if (e.getValue().trim().toLowerCase(java.util.Locale.UK).equals(want)) return e.getKey();
@@ -1615,7 +1672,7 @@ public class MainActivity extends Activity implements LocationListener {
                 col.setOrientation(android.widget.LinearLayout.VERTICAL);
                 Timetable.Service s = rows.get(i);
                 android.widget.TextView dest = new android.widget.TextView(MainActivity.this);
-                String dn = names.get(s.destination);
+                String dn = nameOf(s.destination, names);
                 dest.setText(dn == null || dn.isEmpty() ? s.destination : dn);
                 dest.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 16f);
                 dest.setTextColor(0xFFEDEFF2);
@@ -1669,7 +1726,7 @@ public class MainActivity extends Activity implements LocationListener {
         for (Timetable.Call c : s.calls) {
             String tm = Timetable.timeAt(c, true);
             if (tm.isEmpty()) tm = Timetable.timeAt(c, false);
-            String nm = names.get(c.tiploc);
+            String nm = nameOf(c.tiploc, names);
             if (nm == null || nm.isEmpty()) nm = c.tiploc;
             sb.append(formatHHMM(minutesOf(tm))).append("  ");
             if (c.pass) sb.append("(").append(nm).append(")");
@@ -1760,7 +1817,7 @@ public class MainActivity extends Activity implements LocationListener {
                 .create();
         list.setOnItemClickListener((p, v, pos2, id) -> {
             dlg.dismiss();
-            showBoard(shown.get(pos2), names.get(shown.get(pos2)), false);
+            showBoard(shown.get(pos2), nameOf(shown.get(pos2), names), false);
         });
         dlg.show();
     }
