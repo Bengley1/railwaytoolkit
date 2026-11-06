@@ -1466,10 +1466,21 @@ public class MainActivity extends Activity implements LocationListener {
             String error = null;
             int kept = 0;
             try {
-                kept = timetable.download(u, p, (msg, pct) -> runOnUiThread(() -> {
-                    pd.setMessage(msg);
-                    pd.setProgress(pct);
-                }));
+                String dk = prefs.getString("darwinKey", "").trim();
+                String ds = prefs.getString("darwinSecret", "");
+                if (!dk.isEmpty() && !ds.isEmpty()) {
+                    // Darwin's timetable is the current state of the plan, so a service
+                    // appears once rather than as several CIF records.
+                    runOnUiThread(() -> pd.setMessage("Downloading Darwin timetable…"));
+                    java.io.File out = new java.io.File(getFilesDir(),
+                            "timetable-" + Timetable.today() + ".txt");
+                    kept = new DarwinS3(getFilesDir()).downloadTimetable(dk, ds, out);
+                } else {
+                    kept = timetable.download(u, p, (msg, pct) -> runOnUiThread(() -> {
+                        pd.setMessage(msg);
+                        pd.setProgress(pct);
+                    }));
+                }
             } catch (Exception e) {
                 error = e.getClass().getSimpleName()
                         + (e.getMessage() == null ? "" : ": " + e.getMessage());
