@@ -183,7 +183,7 @@ public final class DarwinS3 {
             } else if (ev == XmlPullParser.END_TAG && "Journey".equalsIgnoreCase(p.getName())) {
                 if (calls != null && calls.size() >= 2 && !uid.isEmpty()) {
                     StringBuilder sb = new StringBuilder(200);
-                    sb.append(uid).append('|').append(headcode).append('|').append(toc)
+                    sb.append("D:").append(uid).append('|').append(headcode).append('|').append(toc)
                       .append('|').append(calls.get(0)[0]).append('|')
                       .append(calls.get(calls.size() - 1)[0]);
                     for (String[] c : calls) {

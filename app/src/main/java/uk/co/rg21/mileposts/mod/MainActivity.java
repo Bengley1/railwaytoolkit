@@ -1769,16 +1769,26 @@ public class MainActivity extends Activity implements LocationListener {
                 already = new java.util.ArrayList<>();
                 seen.put(s.headcode, already);
             }
-            boolean dup = false;
-            for (Integer mm : already) {
-                if (Math.abs(mm - m) <= 3) { dup = true; break; }
+            int clash = -1;
+            for (Integer idx : already) {
+                if (Math.abs(mins.get(idx) - m) <= 3) { clash = idx; break; }
             }
-            if (dup) {
-                android.util.Log.d("BoardDbg", "duplicate dropped " + s.headcode + " " + m
-                        + " uid=" + s.uid + " dest=" + s.destination);
+            if (clash >= 0) {
+                // Same train from both feeds. Darwin knows the operator, the public times
+                // and which points are passes, so it wins; the working timetable copy is
+                // only useful when Darwin has nothing for that train.
+                if ("C".equals(shown.get(clash).source) && "D".equals(s.source)) {
+                    android.util.Log.d("BoardDbg", "preferring Darwin for " + s.headcode
+                            + " " + m + " over uid=" + shown.get(clash).uid);
+                    shown.set(clash, s);
+                    mins.set(clash, m);
+                } else {
+                    android.util.Log.d("BoardDbg", "duplicate dropped " + s.headcode + " " + m
+                            + " uid=" + s.uid + " src=" + s.source);
+                }
                 continue;
             }
-            already.add(m);
+            already.add(shown.size());
             shown.add(s);
             mins.add(m);
         }

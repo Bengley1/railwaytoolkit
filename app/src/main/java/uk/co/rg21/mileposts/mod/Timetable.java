@@ -58,6 +58,8 @@ public final class Timetable {
     /** One schedule. */
     public static final class Service {
         public String uid = "";
+        /** "C" for the working timetable extract, "D" for Darwin's current plan. */
+        public String source = "C";
         public String headcode = "";
         public String operator = "";
         public String origin = "";
@@ -261,7 +263,7 @@ public final class Timetable {
             if (calls.size() < 2) return null;
 
             StringBuilder sb = new StringBuilder(256);
-            sb.append(uid).append('|')
+            sb.append("C:").append(uid).append('|')
               .append(headcode).append('|')
               .append(op).append('|')
               .append(calls.get(0).tiploc).append('|')
@@ -397,7 +399,13 @@ public final class Timetable {
             String[] parts = line.split("\\|");
             if (parts.length < 6) return null;
             Service s = new Service();
-            s.uid = parts[0];
+            String[] src = parts[0].split(":", 2);
+            if (src.length == 2) {
+                s.source = src[0];
+                s.uid = src[1];
+            } else {
+                s.uid = parts[0];
+            }
             s.headcode = parts[1];
             s.operator = parts[2];
             s.origin = parts[3];
