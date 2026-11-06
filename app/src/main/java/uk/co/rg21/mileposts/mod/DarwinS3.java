@@ -86,7 +86,7 @@ public final class DarwinS3 {
      * @return number of entries written
      */
     public int refresh(String accessKey, String secretKey) throws Exception {
-        String xml = list(accessKey, secretKey);
+        String xml = listPrefix(accessKey, secretKey, PREFIX);
         String key = newestRef(xml);
         if (key == null) throw new IOException("no reference file listed under " + PREFIX);
         Log.d(TAG, "newest reference file: " + key);
@@ -123,12 +123,28 @@ public final class DarwinS3 {
         if (body.length > 2 && (body[0] & 0xff) == 0x1f && (body[1] & 0xff) == 0x8b) {
             body = gunzip(body);
         }
+        android.util.Log.d(TAG, "xml head=" + new String(body, 0,
+                Math.min(900, body.length), StandardCharsets.UTF_8).replace('\n', ' '));
         int n = parseTimetable(body, out);
         Log.d(TAG, "journeys written: " + n);
         return n;
     }
 
-    /** Scan the timetable XML, one Journey at a time, writing the board's index format. */
+    /**
+     * Scan the timetable XML, one Journey at a time, writing the board's index format.
+     *
+     * The real shape, confirmed from the file rather than assumed:
+     *
+     *   <Journey uid="C03610" trainId="0B00" toc="GW" ssd="2026-11-06">
+     *     <OR tpl="GLSTHAL" ptd="06:25" wtd="06:25"/>
+     *     <IP tpl="..." pta=".." ptd=".."/>      intermediate call
+     *     <PP tpl="..."/>                        passing point
+     *     <DT tpl="CCARY" pta="07:02" wta="07:02"/>
+     *   </Journey>
+     *
+     * Times are hh:mm strings, not the CIF's hhmm, which the board's formatter already
+     * copes with since it strips non-digits.
+     */
     private int parseTimetable(byte[] xml, File out) throws Exception {
         XmlPullParser p = XmlPullParserFactory.newInstance().newPullParser();
         p.setInput(new ByteArrayInputStream(xml), "UTF-8");
@@ -137,36 +153,37 @@ public final class DarwinS3 {
         FileOutputStream fos = new FileOutputStream(out);
         String uid = "", headcode = "", toc = "";
         ArrayList<String[]> calls = null;
-        String origin = "", destination = "";
 
         int ev;
         while ((ev = p.next()) != XmlPullParser.END_DOCUMENT) {
             if (ev == XmlPullParser.START_TAG) {
-                String tag = p.getName() == null ? "" : p.getName();
-                if (tag.equalsIgnoreCase("Journey")) {
-                    uid = nz(attr(p, "trainUid", "uid"));
-                    headcode = nz(attr(p, "headcode"));
+                String tag = p.getName() == null ? "" : p.getName().toUpperCase(java.util.Locale.UK);
+                if (tag.equals("JOURNEY")) {
+                    uid = nz(attr(p, "uid", "trainUid"));
+                    headcode = nz(attr(p, "trainId", "headcode"));
                     toc = nz(attr(p, "toc"));
                     calls = new ArrayList<>();
-                    origin = destination = "";
-                } else if (calls != null && tag.equalsIgnoreCase("JourneyLocation")) {
-                    String tpl = nz(attr(p, "tpl", "tiploc", "code"));
+                } else if (calls != null
+                        && (tag.equals("OR") || tag.equals("IP")
+                            || tag.equals("DT") || tag.equals("PP"))) {
+                    String tpl = nz(attr(p, "tpl"));
                     if (tpl.isEmpty()) continue;
-                    String pta = nz(attr(p, "pta", "publicArrival"));
-                    String ptd = nz(attr(p, "ptd", "publicDeparture"));
-                    String wta = nz(attr(p, "wta", "arrive", "arrival"));
-                    String wtd = nz(attr(p, "wtd", "depart", "departure"));
-                    boolean pass = "PASS".equalsIgnoreCase(nz(attr(p, "type"))) || ptd.isEmpty();
-                    if (origin.isEmpty()) origin = tpl;
-                    destination = tpl;
-                    calls.add(new String[]{tpl, wta.isEmpty() ? pta : wta,
-                            wtd.isEmpty() ? ptd : wtd, pta, ptd, pass ? "1" : "0"});
+                    String pta = clock(attr(p, "pta"));
+                    String ptd = clock(attr(p, "ptd"));
+                    String wta = clock(attr(p, "wta"));
+                    String wtd = clock(attr(p, "wtd"));
+                    boolean pass = tag.equals("PP");
+                    calls.add(new String[]{tpl,
+                            wta.isEmpty() ? pta : wta,
+                            wtd.isEmpty() ? ptd : wtd,
+                            pta, ptd, pass ? "1" : "0"});
                 }
             } else if (ev == XmlPullParser.END_TAG && "Journey".equalsIgnoreCase(p.getName())) {
                 if (calls != null && calls.size() >= 2 && !uid.isEmpty()) {
                     StringBuilder sb = new StringBuilder(200);
                     sb.append(uid).append('|').append(headcode).append('|').append(toc)
-                      .append('|').append(origin).append('|').append(destination);
+                      .append('|').append(calls.get(0)[0]).append('|')
+                      .append(calls.get(calls.size() - 1)[0]);
                     for (String[] c : calls) {
                         sb.append('|').append(c[0]).append(',').append(c[1]).append(',')
                           .append(c[2]).append(',').append(c[3]).append(',')
@@ -184,13 +201,62 @@ public final class DarwinS3 {
         return written;
     }
 
+    /** "06:25" -> "0625", leaving anything unexpected alone. */
+    private static String clock(String s) {
+        if (s == null) return "";
+        String v = s.trim();
+        return v.replace(":", "");
+    }
+
     private static String nz(String s) {
         return s == null || "null".equalsIgnoreCase(s) ? "" : s.trim();
     }
 
+    /** List every key under a prefix, following continuation tokens. */
     private String listPrefix(String ak, String sk, String prefix) throws Exception {
-        String query = "list-type=2&prefix=" + URLEncoder.encode(prefix, "UTF-8");
-        return new String(request(ak, sk, "GET", "/" + BUCKET, query), StandardCharsets.UTF_8);
+        StringBuilder all = new StringBuilder();
+        String token = null;
+        int pages = 0;
+        do {
+            String query = "list-type=2&prefix=" + URLEncoder.encode(prefix, "UTF-8");
+            if (token != null) query += "&continuation-token=" + URLEncoder.encode(token, "UTF-8");
+            String page = new String(request(ak, sk, "GET", "/" + BUCKET, query),
+                    StandardCharsets.UTF_8);
+            all.append(page);
+            token = between(page, "<NextContinuationToken>", "</NextContinuationToken>");
+            pages++;
+        } while (token != null && pages < 40);
+        String xml = all.toString();
+        android.util.Log.d(TAG, "listed pages=" + pages + " keys="
+                + count(xml, "<Key>") + " sample=" + firstKeys(xml, 3));
+        return xml;
+    }
+
+    private static String between(String s, String a, String b) {
+        int i = s.indexOf(a);
+        if (i < 0) return null;
+        int j = s.indexOf(b, i + a.length());
+        return j < 0 ? null : s.substring(i + a.length(), j);
+    }
+
+    private static int count(String s, String what) {
+        int n = 0, i = 0;
+        while ((i = s.indexOf(what, i)) >= 0) { n++; i += what.length(); }
+        return n;
+    }
+
+    private static String firstKeys(String xml, int howMany) {
+        StringBuilder sb = new StringBuilder();
+        int i = 0;
+        for (int k = 0; k < howMany; k++) {
+            int a = xml.indexOf("<Key>", i);
+            if (a < 0) break;
+            int b = xml.indexOf("</Key>", a);
+            if (b < 0) break;
+            sb.append(xml, a + 5, b).append(' ');
+            i = b + 6;
+        }
+        return sb.toString();
     }
 
     private static String newest(String listXml, String suffix) {
@@ -203,7 +269,9 @@ public final class DarwinS3 {
             if (b < 0) break;
             String key = listXml.substring(a + 5, b);
             i = b + 6;
-            if (!key.endsWith(suffix) || key.contains("_ref_")) continue;
+            if (key.contains("_ref_")) continue;
+            boolean looksTimetable = key.endsWith(suffix) || key.endsWith(".xml.gz");
+            if (!looksTimetable) continue;
             if (best == null || key.compareTo(best) > 0) best = key;
         }
         return best;

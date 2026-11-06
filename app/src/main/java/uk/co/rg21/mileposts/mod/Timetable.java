@@ -76,6 +76,11 @@ public final class Timetable {
         this.dir = filesDir;
     }
 
+    /** The file the board reads its index from, for writers other than download(). */
+    public File indexFile() {
+        return cacheFile();
+    }
+
     private File cacheFile() {
         return new File(dir, "timetable-v3-" + today() + ".txt");
     }

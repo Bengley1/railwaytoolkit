@@ -1444,6 +1444,22 @@ public class MainActivity extends Activity implements LocationListener {
      * second implementation to drift out of use. If the timetable is not on the device it
      * is fetched first, with progress, and the board opens when it is ready.
      */
+    /** Throw away the cached timetable and fetch it again, from Darwin when keys are set. */
+    private void refreshTimetable() {
+        int removed = 0;
+        java.io.File[] files = getFilesDir().listFiles();
+        if (files != null) {
+            for (java.io.File f : files) {
+                String n = f.getName();
+                if (n.startsWith("timetable-") || n.startsWith("tiplocs-")) {
+                    if (f.delete()) removed++;
+                }
+            }
+        }
+        android.util.Log.d("BoardDbg", "refreshed: removed " + removed + " cached files");
+        showDepartures();
+    }
+
     private void showDepartures() {
         if (timetable == null) timetable = new Timetable(getFilesDir());
         if (timetable.haveToday()) {
@@ -1472,8 +1488,7 @@ public class MainActivity extends Activity implements LocationListener {
                     // Darwin's timetable is the current state of the plan, so a service
                     // appears once rather than as several CIF records.
                     runOnUiThread(() -> pd.setMessage("Downloading Darwin timetable…"));
-                    java.io.File out = new java.io.File(getFilesDir(),
-                            "timetable-" + Timetable.today() + ".txt");
+                    java.io.File out = timetable.indexFile();   // same file the board reads
                     kept = new DarwinS3(getFilesDir()).downloadTimetable(dk, ds, out);
                 } else {
                     kept = timetable.download(u, p, (msg, pct) -> runOnUiThread(() -> {
@@ -5535,6 +5550,7 @@ public class MainActivity extends Activity implements LocationListener {
         if (RouteHolder.route != null) menu.add(0, 5, 4, "Stop route");
         menu.add(0, 9, 5, simRunning ? "Stop simulation" : "Simulate run...");
         menu.add(0, 13, 6, "Train Length");
+        menu.add(0, 17, 6, "Refresh timetable");
         menu.add(0, 16, 6, "Departures\u2026");
         menu.add(0, 3, 3, "Re-centre");
         menu.add(0, 2, 4, "Settings");
@@ -5627,6 +5643,10 @@ public class MainActivity extends Activity implements LocationListener {
         }
         if (item.getItemId() == 6) {
             showSearch();
+            return true;
+        }
+        if (item.getItemId() == 17) {
+            refreshTimetable();
             return true;
         }
         if (item.getItemId() == 16) {
