@@ -1,0 +1,348 @@
+package uk.co.rg21.mileposts.mod;
+
+import android.content.ContentValues;
+import android.content.Context;
+import android.net.Uri;
+import android.os.Environment;
+import android.provider.MediaStore;
+import android.util.Log;
+
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.Locale;
+import java.util.TimeZone;
+
+/**
+ * Records a journey as GPX.
+ *
+ * <p>Three kinds of information go into one file:
+ *
+ * <ul>
+ *   <li><b>The track</b> - a point per fix with speed, so the whole run can be replayed and
+ *       coloured by speed in tools that read the extension.</li>
+ *   <li><b>Waypoints</b> - every station and junction passed, with the time, and for
+ *       stations the arrival and departure where the train stopped. Crossings and tunnels
+ *       are deliberately excluded: they are not what the recording is for.</li>
+ *   <li><b>Stops</b> - anywhere the train came to a stand, however briefly, with its
+ *       arrival and departure times.</li>
+ * </ul>
+ *
+ * <p>Speed is written twice over: in the standard {@code <speed>} element that Garmin and
+ * most converters understand, and in a plain {@code <rg21:speedMph>} extension so it is
+ * readable even where the namespace is ignored.
+ */
+public final class GpxRecorder {
+
+    private static final String TAG = "GpxDbg";
+    private static final float STOPPED_MPS = 1.5f;
+
+    /** A point on the track. */
+    private static final class Fix {
+        double lat, lon;
+        long timeMs;
+        float speedMps;
+        Fix(double lat, double lon, long timeMs, float speedMps) {
+            this.lat = lat; this.lon = lon; this.timeMs = timeMs; this.speedMps = speedMps;
+        }
+    }
+
+    /** A named place passed, or a stop made. */
+    private static final class Mark {
+        String kind;          // "station" | "junction" | "stop"
+        String name;
+        double lat, lon;
+        long arriveMs;
+        long departMs;
+        Mark(String kind, String name, double lat, double lon, long at) {
+            this.kind = kind; this.name = name; this.lat = lat; this.lon = lon;
+            this.arriveMs = at; this.departMs = at;
+        }
+    }
+
+    private final ArrayList<Fix> fixes = new ArrayList<>();
+    private final ArrayList<Mark> marks = new ArrayList<>();
+    private final ArrayList<String> log = new ArrayList<>();
+
+    private boolean recording;
+    private boolean paused;
+    private long startMs;
+    private long endMs;
+    private long pauseStartedMs;
+
+    private Mark currentStop;
+    private long stillSinceMs;
+
+    public boolean isRecording() {
+        return recording;
+    }
+
+    public boolean isPaused() {
+        return paused;
+    }
+
+    public int pointCount() {
+        return fixes.size();
+    }
+
+    public long startMs() {
+        return startMs;
+    }
+
+    public String headcode = "";
+    public String loco1 = "";
+    public String loco2 = "";
+
+    // ------------------------------------------------------------------ control
+
+    public void start() {
+        fixes.clear();
+        marks.clear();
+        log.clear();
+        recording = true;
+        paused = false;
+        startMs = System.currentTimeMillis();
+        endMs = 0L;
+        currentStop = null;
+        stillSinceMs = 0L;
+        Log.d(TAG, "recording started");
+    }
+
+    public void pause() {
+        if (!recording || paused) return;
+        paused = true;
+        pauseStartedMs = System.currentTimeMillis();
+        closeStop(pauseStartedMs);
+        Log.d(TAG, "paused at " + fixes.size() + " points");
+    }
+
+    public void resume() {
+        if (!recording || !paused) return;
+        paused = false;
+        Log.d(TAG, "resumed");
+    }
+
+    public void stop() {
+        if (!recording) return;
+        recording = false;
+        paused = false;
+        endMs = System.currentTimeMillis();
+        closeStop(endMs);
+        Log.d(TAG, "stopped: " + fixes.size() + " points, " + marks.size() + " marks");
+    }
+
+    // ------------------------------------------------------------------ input
+
+    /** One position, already converted to lat/lon. Ignored while paused. */
+    public void addFix(double lat, double lon, long timeMs, float speedMps) {
+        if (!recording || paused) return;
+        // A fix per metre would bloat the file without adding shape; per couple of metres
+        // keeps a full run to a sensible size while preserving detail at junctions.
+        if (!fixes.isEmpty()) {
+            Fix last = fixes.get(fixes.size() - 1);
+            double d = Math.hypot((lat - last.lat) * 111320,
+                    (lon - last.lon) * 111320 * Math.cos(Math.toRadians(lat)));
+            if (d < 2.0 && timeMs - last.timeMs < 3000L) return;
+        }
+        fixes.add(new Fix(lat, lon, timeMs, speedMps));
+        trackStop(lat, lon, timeMs, speedMps);
+    }
+
+    /** Where the train came to a stand and moved off again. */
+    private void trackStop(double lat, double lon, long timeMs, float speedMps) {
+        if (speedMps <= STOPPED_MPS) {
+            if (currentStop == null) {
+                if (stillSinceMs == 0L) stillSinceMs = timeMs;
+                // three seconds of stillness is a stop, not a pause in the data
+                if (timeMs - stillSinceMs > 3000L) {
+                    currentStop = new Mark("stop", "Stop", lat, lon, stillSinceMs);
+                    marks.add(currentStop);
+                }
+            } else {
+                currentStop.departMs = timeMs;
+            }
+        } else {
+            if (currentStop != null) {
+                currentStop.departMs = timeMs;
+                currentStop = null;
+            }
+            stillSinceMs = 0L;
+        }
+    }
+
+    /** A station or junction passed. Stations get arriving/departing times if we stop. */
+    public void notePlace(String kind, String name, double lat, double lon, long timeMs) {
+        if (!recording || paused) return;
+        for (int i = marks.size() - 1; i >= 0; i--) {
+            Mark m = marks.get(i);
+            if (m.kind.equals(kind) && m.name.equals(name)) {
+                if (timeMs - m.arriveMs < 6L * 60L * 1000L) return;   // same visit
+                break;
+            }
+        }
+        Mark m = new Mark(kind, name, lat, lon, timeMs);
+        m.departMs = timeMs;
+        marks.add(m);
+        log.add(kind + " " + name + " at " + iso(timeMs));
+    }
+
+    // ------------------------------------------------------------------ output
+
+    /** Stamp a stop's departure onto the station mark it happened at, if there is one. */
+    private void closeStop(long timeMs) {
+        if (currentStop != null) {
+            currentStop.departMs = timeMs;
+            currentStop = null;
+        }
+        stillSinceMs = 0L;
+    }
+
+    public String buildGpx(String name) {
+        StringBuilder sb = new StringBuilder(64 * 1024);
+        sb.append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+        sb.append("<gpx version=\"1.1\" creator=\"Railway Toolkit\"\n");
+        sb.append("     xmlns=\"http://www.topografix.com/GPX/1/1\"\n");
+        sb.append("     xmlns:rg21=\"https://rg21.co.uk/gpx/1\"\n");
+        sb.append("     xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"\n");
+        sb.append("     xsi:schemaLocation=\"http://www.topografix.com/GPX/1/1 ")
+          .append("http://www.topografix.com/GPX/1/1/gpx.xsd\">\n");
+
+        sb.append("  <metadata>\n");
+        sb.append("    <name>").append(esc(name)).append("</name>\n");
+        sb.append("    <time>").append(iso(startMs)).append("</time>\n");
+        sb.append("    <desc>").append(esc(description())).append("</desc>\n");
+        sb.append("    <extensions>\n");
+        sb.append("      <rg21:headcode>").append(esc(headcode)).append("</rg21:headcode>\n");
+        sb.append("      <rg21:loco1>").append(esc(loco1)).append("</rg21:loco1>\n");
+        sb.append("      <rg21:loco2>").append(esc(loco2)).append("</rg21:loco2>\n");
+        sb.append("      <rg21:started>").append(local(startMs)).append("</rg21:started>\n");
+        sb.append("      <rg21:ended>").append(local(endMs == 0L ? startMs : endMs))
+          .append("</rg21:ended>\n");
+        sb.append("    </extensions>\n");
+        sb.append("  </metadata>\n");
+
+        // waypoints: stations, junctions, stops
+        for (Mark m : marks) {
+            sb.append("  <wpt lat=\"").append(coord(m.lat)).append("\" lon=\"")
+              .append(coord(m.lon)).append("\">\n");
+            String label = m.kind.equals("stop")
+                    ? "Stop" : (m.kind.equals("station") ? m.name : m.name);
+            sb.append("    <name>").append(esc(label)).append("</name>\n");
+            sb.append("    <desc>").append(esc(markDescription(m))).append("</desc>\n");
+            if (m.kind.equals("station") && m.departMs > m.arriveMs + 3000L) {
+                sb.append("    <time>").append(iso(m.arriveMs)).append("</time>\n");
+            } else {
+                sb.append("    <time>").append(iso(m.arriveMs)).append("</time>\n");
+            }
+            sb.append("    <sym>").append(symbolFor(m.kind)).append("</sym>\n");
+            sb.append("    <extensions>\n");
+            sb.append("      <rg21:kind>").append(m.kind).append("</rg21:kind>\n");
+            sb.append("      <rg21:arrive>").append(local(m.arriveMs)).append("</rg21:arrive>\n");
+            if (m.departMs > m.arriveMs) {
+                sb.append("      <rg21:depart>").append(local(m.departMs)).append("</rg21:depart>\n");
+            }
+            sb.append("    </extensions>\n");
+            sb.append("  </wpt>\n");
+        }
+
+        sb.append("  <trk>\n    <name>").append(esc(name)).append("</name>\n    <trkseg>\n");
+        for (Fix f : fixes) {
+            sb.append("      <trkpt lat=\"").append(coord(f.lat)).append("\" lon=\"")
+              .append(coord(f.lon)).append("\">\n");
+            sb.append("        <time>").append(iso(f.timeMs)).append("</time>\n");
+            sb.append("        <extensions>\n");
+            sb.append("          <speed>").append(num(f.speedMps)).append("</speed>\n");
+            sb.append("          <rg21:speedMph>").append(num(f.speedMps * 2.2369363f))
+              .append("</rg21:speedMph>\n");
+            sb.append("        </extensions>\n");
+            sb.append("      </trkpt>\n");
+        }
+        sb.append("    </trkseg>\n  </trk>\n");
+        sb.append("</gpx>\n");
+        return sb.toString();
+    }
+
+    private String markDescription(Mark m) {
+        StringBuilder sb = new StringBuilder();
+        sb.append(m.kind.equals("stop") ? "Stopped" : m.name);
+        sb.append(" — ");
+        if (m.departMs > m.arriveMs + 3000L) {
+            sb.append("arrived ").append(local(m.arriveMs))
+              .append(", departed ").append(local(m.departMs));
+        } else {
+            sb.append("passed ").append(local(m.arriveMs));
+        }
+        return sb.toString();
+    }
+
+    private String description() {
+        StringBuilder sb = new StringBuilder();
+        if (!headcode.isEmpty()) sb.append("Headcode ").append(headcode).append(". ");
+        if (!loco1.isEmpty() || !loco2.isEmpty()) {
+            sb.append("Locomotives ");
+            sb.append(loco1);
+            if (!loco2.isEmpty()) sb.append(", ").append(loco2);
+            sb.append(". ");
+        }
+        sb.append("Recorded ").append(local(startMs));
+        if (endMs > 0L) sb.append(" to ").append(local(endMs));
+        sb.append(". ").append(fixes.size()).append(" points.");
+        return sb.toString();
+    }
+
+    private static String symbolFor(String kind) {
+        if ("station".equals(kind)) return "Railway Station";
+        if ("junction".equals(kind)) return "Junction";
+        return "Flag, Blue";
+    }
+
+    /** Save into the phone's Downloads folder and return the Uri for sharing. */
+    public Uri saveToDownloads(Context ctx, String fileName) throws Exception {
+        String gpx = buildGpx(fileName.replace(".gpx", ""));
+        ContentValues v = new ContentValues();
+        v.put(MediaStore.MediaColumns.DISPLAY_NAME, fileName);
+        v.put(MediaStore.MediaColumns.MIME_TYPE, "application/gpx+xml");
+        v.put(MediaStore.MediaColumns.RELATIVE_PATH,
+                Environment.DIRECTORY_DOWNLOADS + "/Railway Toolkit");
+        Uri uri = ctx.getContentResolver()
+                .insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+        if (uri == null) throw new Exception("could not create file in Downloads");
+        try (OutputStream out = ctx.getContentResolver().openOutputStream(uri)) {
+            if (out == null) throw new Exception("could not open " + uri);
+            out.write(gpx.getBytes(StandardCharsets.UTF_8));
+        }
+        Log.d(TAG, "saved " + uri + " (" + gpx.length() + " bytes)");
+        return uri;
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    private static String esc(String s) {
+        if (s == null) return "";
+        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+                .replace("\"", "&quot;");
+    }
+
+    private static String coord(double d) {
+        return String.format(Locale.UK, "%.7f", d);
+    }
+
+    private static String num(float f) {
+        return String.format(Locale.UK, "%.2f", f);
+    }
+
+    /** ISO 8601 in UTC, which is what GPX requires. */
+    static String iso(long ms) {
+        SimpleDateFormat f = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.UK);
+        f.setTimeZone(TimeZone.getTimeZone("UTC"));
+        return f.format(new Date(ms));
+    }
+
+    /** Local time as the user asked for it: dd/MM/yyyy HH:mm. */
+    static String local(long ms) {
+        SimpleDateFormat f = new SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.UK);
+        return f.format(new Date(ms));
+    }
+}

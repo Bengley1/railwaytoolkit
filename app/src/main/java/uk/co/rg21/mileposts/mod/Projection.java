@@ -32,6 +32,47 @@ public final class Projection {
         return null;
     }
 
+    /**
+     * Grid back to lat/lon, by solving the forward projection numerically.
+     *
+     * Writing an analytic inverse for every supported projection would mean a second set
+     * of formulae to get wrong, so this inverts what we already trust: Newton steps on the
+     * forward transform, seeded from a linear guess. It converges in a handful of
+     * iterations for every projection the app draws, and returns null if it does not.
+     *
+     * @return {lon, lat} or null
+     */
+    public static double[] toLatLon(String projection, double x, double y) {
+        if (projection == null) return null;
+        double lon = -2.0, lat = 53.0;            // GB-ish seed; refined below
+        for (int i = 0; i < 40; i++) {
+            double[] g = toGrid(projection, lon, lat);
+            if (g == null) return null;
+            double ex = g[0] - x, ey = g[1] - y;
+            if (Math.abs(ex) < 0.05 && Math.abs(ey) < 0.05) break;
+
+            double h = 1e-5;                      // degrees, for a numeric Jacobian
+            double[] gx = toGrid(projection, lon + h, lat);
+            double[] gy = toGrid(projection, lon, lat + h);
+            if (gx == null || gy == null) return null;
+            double j11 = (gx[0] - g[0]) / h, j21 = (gx[1] - g[1]) / h;
+            double j12 = (gy[0] - g[0]) / h, j22 = (gy[1] - g[1]) / h;
+            double det = j11 * j22 - j12 * j21;
+            if (Math.abs(det) < 1e-9) return null;
+            double dLon = (ex * j22 - ey * j12) / det;
+            double dLat = (j11 * ey - j21 * ex) / det;
+            // damp the step so a bad seed cannot throw us across the country
+            dLon = Math.max(-1.0, Math.min(1.0, dLon));
+            dLat = Math.max(-1.0, Math.min(1.0, dLat));
+            lon -= dLon;
+            lat -= dLat;
+        }
+        double[] check = toGrid(projection, lon, lat);
+        if (check == null) return null;
+        if (Math.hypot(check[0] - x, check[1] - y) > 5.0) return null;
+        return new double[]{lon, lat};
+    }
+
     public static boolean supported(String projection) {
         return toGrid(projection, -1.5, 52.5) != null;
     }

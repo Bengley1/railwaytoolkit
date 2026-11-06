@@ -15,6 +15,7 @@ import android.view.MenuItem;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 
 public class MainActivity extends Activity implements LocationListener {
@@ -642,6 +643,7 @@ public class MainActivity extends Activity implements LocationListener {
                 Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         promptLp.topMargin = sp * 10;
         root.addView(linePrompt, promptLp);
+        addGpxButtons(root);        // record, pause and stop, without opening the menu
 
 
         searchBox.addTextChangedListener(new android.text.TextWatcher() {
@@ -1219,6 +1221,13 @@ public class MainActivity extends Activity implements LocationListener {
     /** ELR the badge hold was picked on. */
     private String badgeLine;
     /** Set when the direction of travel has just flipped, so the bearing can snap. */
+    /** GPX recording, and the buttons that drive it without opening a menu. */
+    private GpxRecorder gpx = new GpxRecorder();
+    private android.widget.Button gpxBtn;
+    private android.widget.Button gpxPauseBtn;
+    private android.widget.Button gpxStopBtn;
+    private final java.util.HashSet<String> gpxPlacesSeen = new java.util.HashSet<>();
+
     private boolean directionChanged;
     /** Previous ground-track bearing, used to tell a reversal from an ELR hand-over. */
     private float lastTravelBearing = Float.NaN;
@@ -3247,8 +3256,230 @@ public class MainActivity extends Activity implements LocationListener {
         armedTunnel = tunnelAheadOnLine();
     }
 
+
+    // ---------------------------------------------------------------- GPX logging
+
+    /** Feed one position into the recorder, converting the grid to lat/lon first. */
+    private void recordGpxPoint(float x, float y) {
+        if (gpx == null || !gpx.isRecording() || gpx.isPaused() || data == null) return;
+        double[] ll = Projection.toLatLon(data.projection, x, y);
+        if (ll == null) return;
+        long now = System.currentTimeMillis();
+        gpx.addFix(ll[1], ll[0], now, effectiveSpeedMps());
+        notePlacesNear(x, y, ll[1], ll[0], now);
+    }
+
+    /**
+     * Stations and junctions passed, with the time.
+     *
+     * Only groups G01 (stations) and G02 (junctions) are considered: the request was
+     * specifically to leave level crossings and tunnels out, and they are what the other
+     * groups hold. A place is noted once per visit, so a train sitting at a platform does
+     * not produce a mark per fix.
+     */
+    private void notePlacesNear(float x, float y, double lat, double lon, long now) {
+        for (RailData.Wpt w : data.wpts) {
+            boolean station = "G01".equals(w.group);
+            boolean junction = "G02".equals(w.group);
+            if (!station && !junction) continue;
+            if (Math.hypot(w.x - x, w.y - y) > 70f) continue;
+
+            String key = w.group + "|" + w.name;
+            if (gpxPlacesSeen.contains(key)) continue;
+            gpxPlacesSeen.add(key);
+
+            double[] wll = Projection.toLatLon(data.projection, w.x, w.y);
+            if (wll == null) continue;
+            gpx.notePlace(station ? "station" : "junction", stationLabel(w.name),
+                    wll[1], wll[0], now);
+        }
+    }
+
+    /** The three controls, floating, so recording never needs the menu. */
+    private void addGpxButtons(FrameLayout root) {
+        float dp = getResources().getDisplayMetrics().density;
+
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.VERTICAL);
+        bar.setGravity(Gravity.CENTER_HORIZONTAL);
+
+        int size = (int) (52 * dp);
+        gpxBtn = gpxButton("\u25CF");
+        gpxPauseBtn = gpxButton("\u23F8");
+        gpxStopBtn = gpxButton("\u25A0");
+
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(size, size);
+        lp.bottomMargin = (int) (10 * dp);
+        bar.addView(gpxBtn, lp);
+        bar.addView(gpxPauseBtn, new LinearLayout.LayoutParams(size, size));
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(size, size);
+        slp.topMargin = (int) (10 * dp);
+        bar.addView(gpxStopBtn, slp);
+        gpxPauseBtn.setVisibility(View.GONE);
+        gpxStopBtn.setVisibility(View.GONE);
+
+        // bottom right, clear of the train-length chip and within thumb reach
+        FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(-2, -2,
+                Gravity.RIGHT | Gravity.BOTTOM);
+        blp.rightMargin = (int) (16 * dp);
+        blp.bottomMargin = (int) (150 * dp);
+        root.addView(bar, blp);
+
+        gpxBtn.setOnClickListener(v -> startGpx());
+        gpxPauseBtn.setOnClickListener(v -> toggleGpxPause());
+        gpxStopBtn.setOnClickListener(v -> stopGpx());
+        paintGpx(gpxBtn, 0xCCB3261E);          // idle: red disc
+    }
+
+    /** A round button; the glyph is the label, so there is no drawable to inflate. */
+    private android.widget.Button gpxButton(String label) {
+        android.widget.Button b = new android.widget.Button(this);
+        b.setText(label);
+        b.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 20f);
+        b.setTextColor(0xFFEDEFF2);
+        b.setAllCaps(false);
+        b.setPadding(0, 0, 0, 0);
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
+        b.setMinHeight(0);
+        b.setMinimumHeight(0);
+        return b;
+    }
+
+    private void paintGpx(android.widget.Button b, int colour) {
+        if (b == null) return;
+        float dp = getResources().getDisplayMetrics().density;
+        android.graphics.drawable.GradientDrawable g =
+                new android.graphics.drawable.GradientDrawable();
+        g.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        g.setColor(colour);
+        g.setStroke((int) (2 * dp), 0x66FFFFFF);
+        b.setBackground(g);
+    }
+
+    private void startGpx() {
+        gpx = new GpxRecorder();
+        gpxPlacesSeen.clear();
+        gpx.start();
+        paintGpx(gpxBtn, 0xCC2E7D32);          // recording: green
+        paintGpx(gpxPauseBtn, 0xCC546E7A);
+        paintGpx(gpxStopBtn, 0xCC30343A);
+        gpxPauseBtn.setVisibility(View.VISIBLE);
+        gpxPauseBtn.setText("\u23F8");
+        gpxStopBtn.setVisibility(View.VISIBLE);
+        android.widget.Toast.makeText(this, "Recording started",
+                android.widget.Toast.LENGTH_SHORT).show();
+    }
+
+    private void toggleGpxPause() {
+        if (!gpx.isRecording()) return;
+        if (gpx.isPaused()) {
+            gpx.resume();
+            gpxPauseBtn.setText("\u23F8");
+            paintGpx(gpxBtn, 0xCC2E7D32);
+            paintGpx(gpxPauseBtn, 0xCC546E7A);
+            android.widget.Toast.makeText(this, "Recording resumed",
+                    android.widget.Toast.LENGTH_SHORT).show();
+        } else {
+            gpx.pause();
+            gpxPauseBtn.setText("\u25B6");
+            paintGpx(gpxBtn, 0xCC546E7A);
+            paintGpx(gpxPauseBtn, 0xCCB26A00);
+            android.widget.Toast.makeText(this, "Recording paused",
+                    android.widget.Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    /** Stop, ask who the train was, then write the file and offer to share it. */
+    private void stopGpx() {
+        if (!gpx.isRecording()) return;
+        gpx.stop();
+
+        float dp = getResources().getDisplayMetrics().density;
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding((int) (16 * dp), (int) (8 * dp), (int) (16 * dp), 0);
+
+        android.widget.TextView intro = new android.widget.TextView(this);
+        intro.setText(gpx.pointCount() + " points recorded. Headcode and traction, please.");
+        intro.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f);
+        intro.setTextColor(0xFF9AA1A8);
+        box.addView(intro);
+
+        final android.widget.EditText head = gpxField(box, "Headcode, e.g. 1Q47");
+        final android.widget.EditText l1 = gpxField(box, "Locomotive or unit 1, e.g. 43303");
+        final android.widget.EditText l2 = gpxField(box, "Locomotive or unit 2 (optional)");
+
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Save recording")
+                .setView(box)
+                .setPositiveButton("Save", (d, w) -> finishGpx(
+                        head.getText().toString().trim(),
+                        l1.getText().toString().trim(),
+                        l2.getText().toString().trim()))
+                .setNegativeButton("Discard", (d, w) -> {
+                    gpx = new GpxRecorder();
+                    resetGpxButtons();
+                })
+                .setCancelable(false)
+                .show();
+    }
+
+    private android.widget.EditText gpxField(LinearLayout box, String hint) {
+        android.widget.EditText e = new android.widget.EditText(this);
+        e.setHint(hint);
+        e.setSingleLine(true);
+        box.addView(e);
+        return e;
+    }
+
+    private void finishGpx(String headcode, String loco1, String loco2) {
+        gpx.headcode = headcode;
+        gpx.loco1 = loco1;
+        gpx.loco2 = loco2;
+
+        String stamp = new java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.UK)
+                .format(new java.util.Date(gpx.startMs()));
+        String name = (headcode.isEmpty() ? "recording" : headcode) + "-" + stamp + ".gpx";
+        try {
+            android.net.Uri uri = gpx.saveToDownloads(this, name);
+            resetGpxButtons();
+            gpx = new GpxRecorder();
+            shareOrDone(uri, name);
+        } catch (Exception e) {
+            showMessage("Could not save the recording: " + e.getMessage());
+            resetGpxButtons();
+        }
+    }
+
+    private void shareOrDone(android.net.Uri uri, String name) {
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Saved")
+                .setMessage(name + "\n\nDownloads/Railway Toolkit\n\n"
+                        + "Share it to Google Drive, or open it in Google Earth.")
+                .setPositiveButton("Share", (d, w) -> {
+                    android.content.Intent i = new android.content.Intent(
+                            android.content.Intent.ACTION_SEND);
+                    i.setType("application/gpx+xml");
+                    i.putExtra(android.content.Intent.EXTRA_STREAM, uri);
+                    i.putExtra(android.content.Intent.EXTRA_SUBJECT, name);
+                    i.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    startActivity(android.content.Intent.createChooser(i, "Share recording"));
+                })
+                .setNegativeButton("Done", null)
+                .show();
+    }
+
+    private void resetGpxButtons() {
+        if (gpxBtn == null) return;
+        paintGpx(gpxBtn, 0xCCB3261E);
+        gpxPauseBtn.setVisibility(View.GONE);
+        gpxStopBtn.setVisibility(View.GONE);
+    }
+
     /** Single place where a position (in dataset grid coordinates) updates the UI. */
     private void applyPosition(float x, float y) {
+        recordGpxPoint(x, y);
         RouteHolder.hasPos = true;
         RouteHolder.simX = x;
         RouteHolder.simY = y;
