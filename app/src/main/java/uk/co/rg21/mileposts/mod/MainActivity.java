@@ -1428,6 +1428,10 @@ public class MainActivity extends Activity implements LocationListener {
 
     private Timetable timetable;
 
+    /** Window edges in minutes relative to now; the +/- buttons move them. */
+    private int boardStartMin = -10;
+    private int boardEndMin = 60;
+
     /** Darwin's TIPLOC -> {CRS, name}, once loaded from the reference file. */
     private java.util.LinkedHashMap<String, String[]> darwinRef;
 
@@ -1461,6 +1465,8 @@ public class MainActivity extends Activity implements LocationListener {
     }
 
     private void showDepartures() {
+        boardStartMin = -10;
+        boardEndMin = 60;
         if (timetable == null) timetable = new Timetable(getFilesDir());
         if (timetable.haveToday()) {
             openBoardForNearest();
@@ -1642,8 +1648,8 @@ public class MainActivity extends Activity implements LocationListener {
         final java.util.LinkedHashMap<String, String> names = timetable.tiplocs();
         java.util.ArrayList<Timetable.Service> services = timetable.at(tiploc);
         int now = nowMinutes();
-        int from = now - 10;
-        int to = now + (wide ? 60 : 60);
+        int from = now + boardStartMin;
+        int to = now + boardEndMin;
 
         final java.util.ArrayList<Timetable.Service> shown = new java.util.ArrayList<>();
         final java.util.HashMap<String, java.util.ArrayList<Integer>> seenMinutes =
@@ -1748,11 +1754,44 @@ public class MainActivity extends Activity implements LocationListener {
 
         startLiveOverlay(list);
 
+        float dp2 = getResources().getDisplayMetrics().density;
+        android.widget.LinearLayout box = new android.widget.LinearLayout(this);
+        box.setOrientation(android.widget.LinearLayout.VERTICAL);
+        box.setPadding((int) (8 * dp2), (int) (8 * dp2), (int) (8 * dp2), (int) (8 * dp2));
+
+        android.widget.TextView range = new android.widget.TextView(this);
+        range.setText(formatHHMM(from) + "  \u2013  " + formatHHMM(to)
+                + "   (" + rows.size() + ")");
+        range.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f);
+        range.setTextColor(0xFF9AA1A8);
+        range.setPadding((int) (12 * dp2), 0, 0, (int) (4 * dp2));
+        box.addView(range);
+
+        // minus removes an hour from the top of the list
+        android.widget.Button minus = new android.widget.Button(this);
+        minus.setText("\u2212  1 hour");
+        minus.setOnClickListener(v -> {
+            boardStartMin += 60;
+            if (boardStartMin > boardEndMin - 30) boardStartMin = boardEndMin - 30;
+            showBoard(tiploc, name, wide);
+        });
+        box.addView(minus);
+
+        box.addView(list, new android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT, 1100));
+
+        // plus adds an hour to the bottom, as many times as it is pressed
+        android.widget.Button plus = new android.widget.Button(this);
+        plus.setText("+  1 hour");
+        plus.setOnClickListener(v -> {
+            boardEndMin += 60;
+            showBoard(tiploc, name, wide);
+        });
+        box.addView(plus);
+
         final android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(this)
                 .setTitle(name == null || name.isEmpty() ? tiploc : name)
-                .setView(list)
-                .setPositiveButton(wide ? "Standard times" : "\u00b11 hour",
-                        (d, w) -> showBoard(tiploc, name, !wide))
+                .setView(box)
                 .setNeutralButton("Change station", (d, w) -> showBoardPicker())
                 .setNegativeButton("Close", null)
                 .create();
@@ -1792,12 +1831,18 @@ public class MainActivity extends Activity implements LocationListener {
     private void showBoardPicker() {
         // Darwin's reference table, not the CIF side table: the Darwin timetable does not
         // write the latter, so the picker had nothing to list.
+        // Darwin's reference table names most places, but the working timetable carries
+        // locations it does not - yards, depots, signal boxes, Derby R.T.C. - so the list
+        // is the union of the reference data and every location in the index.
         final java.util.LinkedHashMap<String, String> names = new java.util.LinkedHashMap<>();
         for (java.util.Map.Entry<String, String[]> e : darwinRef().entrySet()) {
             String n = e.getValue()[1];
             names.put(e.getKey(), n == null || n.isEmpty() ? e.getKey() : n);
         }
-        if (names.isEmpty()) names.putAll(timetable.tiplocs());
+        names.putAll(timetable.tiplocs());
+        for (String code : timetable.locations()) {
+            if (!names.containsKey(code)) names.put(code, code);
+        }
         android.util.Log.d("BoardDbg", "picker entries=" + names.size());
         final java.util.ArrayList<String> codes = new java.util.ArrayList<>(names.keySet());
         codes.sort((a, b) -> {
