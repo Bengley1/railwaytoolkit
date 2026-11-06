@@ -43,7 +43,10 @@ import javax.crypto.spec.SecretKeySpec;
 public final class DarwinS3 {
 
     private static final String TAG = "DarwinS3";
-    private static final String HOST = "darwin.xmltimetable.s3.eu-west-1.amazonaws.com";
+    // Path-style endpoint: the wildcard certificate is *.s3.eu-west-1.amazonaws.com, which
+    // covers only one label, so "bucket.s3..." fails hostname verification. s3...
+    // with the bucket in the path is covered.
+    private static final String HOST = "s3.eu-west-1.amazonaws.com";
     private static final String REGION = "eu-west-1";
     private static final String BUCKET = "darwin.xmltimetable";
     private static final String PREFIX = "PPTimetable/";
