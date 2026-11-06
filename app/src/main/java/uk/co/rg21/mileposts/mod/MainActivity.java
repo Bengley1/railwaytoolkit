@@ -1786,7 +1786,7 @@ public class MainActivity extends Activity implements LocationListener {
             showLocationPicker();
             return;
         }
-        showBoard(tiploc, label);
+        showBoard(tiploc, label, false);
     }
 
     /** Search every TIPLOC the timetable knows, station or not. */
@@ -1839,75 +1839,7 @@ public class MainActivity extends Activity implements LocationListener {
         list.setOnItemClickListener((parent, view, pos, id) -> {
             if (pos < 0 || pos >= shown.size()) return;
             dlg.dismiss();
-            showBoard(shown.get(pos), names.get(shown.get(pos)));
-        });
-        dlg.show();
-    }
-
-    /** Departures from one location, soonest first, each one selectable. */
-    private void showBoard(String tiploc, String name) {
-        final java.util.LinkedHashMap<String, String> names = timetable.tiplocs();
-        java.util.ArrayList<Timetable.Service> services = timetable.at(tiploc);
-        final java.util.ArrayList<String[]> rows = new java.util.ArrayList<>();
-        final java.util.ArrayList<Timetable.Service> keep = new java.util.ArrayList<>();
-
-        android.util.Log.d("BoardDbg", tiploc + " services=" + services.size());
-        int logged = 0;
-        for (Timetable.Service s : services) {
-            Timetable.Call here = null;
-            for (Timetable.Call c : s.calls) {
-                if (c.tiploc.equalsIgnoreCase(tiploc)) { here = c; break; }
-            }
-            if (logged < 6) {
-                logged++;
-                android.util.Log.d("BoardDbg", "  " + s.headcode + " pass=" + (here != null && here.pass)
-                        + " arr=" + (here == null ? "?" : here.arrive)
-                        + " dep=" + (here == null ? "?" : here.depart)
-                        + " parr=" + (here == null ? "?" : here.publicArrive)
-                        + " pdep=" + (here == null ? "?" : here.publicDepart));
-            }
-            if (here == null || here.pass) continue;
-            String time = Timetable.timeAt(here, true);
-            // a call with no departure is the train terminating here: that is an arrival,
-            // and this board is departures only
-            if (time.isEmpty()) continue;
-            String dest = names.containsKey(s.destination) ? names.get(s.destination)
-                    : s.destination;
-            rows.add(new String[]{(time.isEmpty() ? "--:--" : formatTime(time)),
-                    s.headcode, dest});
-            keep.add(s);
-        }
-
-        Integer[] order = new Integer[rows.size()];
-        for (int i = 0; i < order.length; i++) order[i] = i;
-        java.util.Arrays.sort(order, (a, b) -> rows.get(a)[0].compareTo(rows.get(b)[0]));
-
-        if (rows.isEmpty()) {
-            showMessage("No timetabled departures from " + (name == null ? tiploc : name) + ".");
-            return;
-        }
-
-        final java.util.ArrayList<Integer> shownIdx = new java.util.ArrayList<>();
-        final java.util.ArrayList<String> labels = new java.util.ArrayList<>();
-        for (int i = 0; i < order.length; i++) {
-            String[] r = rows.get(order[i]);
-            labels.add(r[0] + "   " + r[1] + "   \u2192  " + r[2]);
-            shownIdx.add(order[i]);
-        }
-
-        final android.widget.ArrayAdapter<String> ad = new android.widget.ArrayAdapter<>(
-                this, android.R.layout.simple_list_item_1, labels);
-        final android.widget.ListView list = new android.widget.ListView(this);
-        list.setAdapter(ad);
-
-        final android.app.AlertDialog dlg = new android.app.AlertDialog.Builder(this)
-                .setTitle((name == null ? tiploc : name) + " \u2013 departures")
-                .setView(list)
-                .setNegativeButton("Close", null)
-                .create();
-        list.setOnItemClickListener((p, v, pos, id) -> {
-            dlg.dismiss();
-            showService(keep.get(shownIdx.get(pos)), names, tiploc);
+            showBoard(shown.get(pos), names.get(shown.get(pos)), false);
         });
         dlg.show();
     }
