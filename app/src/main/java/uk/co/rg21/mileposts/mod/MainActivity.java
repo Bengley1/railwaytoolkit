@@ -1619,14 +1619,15 @@ public class MainActivity extends Activity implements LocationListener {
                 .create();
         list.setOnItemClickListener((p, v, pos, id) -> {
             dlg.dismiss();
-            showService(keep.get(shownIdx.get(pos)), names);
+            showService(keep.get(shownIdx.get(pos)), names, tiploc);
         });
         dlg.show();
     }
 
     /** The full booked schedule of one service. */
     private void showService(Timetable.Service s,
-                             java.util.LinkedHashMap<String, String> names) {
+                             java.util.LinkedHashMap<String, String> names,
+                             String fromTiploc) {
         StringBuilder sb = new StringBuilder();
         sb.append(s.headcode).append("  ").append(s.operator).append("\n");
         sb.append(nm(names, s.origin)).append(" \u2192 ").append(nm(names, s.destination))
@@ -1641,7 +1642,7 @@ public class MainActivity extends Activity implements LocationListener {
         new android.app.AlertDialog.Builder(this)
                 .setTitle("Service " + s.headcode)
                 .setMessage(sb.toString())
-                .setPositiveButton("Work train", (d, w) -> workTrain(s, names))
+                .setPositiveButton("Work train", (d, w) -> workTrain(s, names, fromTiploc))
                 .setNegativeButton("Close", null)
                 .show();
     }
@@ -1657,14 +1658,23 @@ public class MainActivity extends Activity implements LocationListener {
      * silently dropped.
      */
     private void workTrain(Timetable.Service s,
-                           java.util.LinkedHashMap<String, String> names) {
+                           java.util.LinkedHashMap<String, String> names,
+                           String fromTiploc) {
         if (data == null) {
             showMessage("The map is still loading.");
             return;
         }
         java.util.ArrayList<RailData.Wpt> places = new java.util.ArrayList<>();
         int missed = 0;
+        // Only the part of the journey from the board location onwards belongs on the
+        // route. Taking every call from the train's origin made a London Euston to Crewe
+        // service route south to Euston first and then back north.
+        boolean started = false;
         for (Timetable.Call c : s.calls) {
+            if (!started) {
+                if (c.tiploc.equalsIgnoreCase(fromTiploc)) started = true;
+                continue;
+            }
             if (c.pass) continue;
             float[] xy = null;   // no coordinates in the timetable index
             String desc = names.get(c.tiploc);
