@@ -79,7 +79,7 @@ public final class NrodClient {
                     // A handshake has no deadline of its own: without this a server that
                     // answers in plaintext on this port leaves it waiting for ever, which
                     // is exactly what the log showed - TCP open in 38 ms, then silence.
-                    tls.setSoTimeout(12000);
+                    tls.setSoTimeout(2000);
                     tls.startHandshake();
                     tls.setSoTimeout(0);
                     android.util.Log.d("NrodDbg", "TLS ok after "

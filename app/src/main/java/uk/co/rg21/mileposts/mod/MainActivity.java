@@ -1789,8 +1789,18 @@ public class MainActivity extends Activity implements LocationListener {
             nrod = null;
         }
         nrod = new NrodClient(new NrodClient.Listener() {
-            @Override public void onStatus(String m) {
-                android.util.Log.d("LiveDbg", m);
+            @Override public void onStatus(String msg) {
+                android.util.Log.d("LiveDbg", msg);
+                if (msg.startsWith("Signed in")) {
+                    // collect for twenty seconds from the moment the subscription exists,
+                    // not from the moment connect() was called
+                    new android.os.Handler(getMainLooper()).postDelayed(() -> {
+                        if (nrod != null) { nrod.close(); nrod = null; }
+                        android.util.Log.d("LiveDbg", "snapshot done statuses="
+                                + liveStatus.size() + " cancelled=" + liveCancelled.size());
+                        runOnUiThread(() -> { });
+                    }, 20000L);
+                }
             }
             @Override public void onMessage(String dest, String body) {
                 if (ingestLive(body)) {
@@ -1808,15 +1818,7 @@ public class MainActivity extends Activity implements LocationListener {
         nrod.connect(NrodClient.DEFAULT_HOST, NrodClient.DEFAULT_PORT, u, p,
                 NrodClient.TOPIC_MOVEMENTS);
 
-        // a board only needs a snapshot; stop listening rather than hold the feed open
-        new android.os.Handler(getMainLooper()).postDelayed(() -> {
-            if (nrod != null) {
-                nrod.close();
-                nrod = null;
-            }
-            android.util.Log.d("LiveDbg", "snapshot done statuses=" + liveStatus.size()
-                    + " cancelled=" + liveCancelled.size());
-        }, 20000L);
+
     }
 
     /** @return true when something changed that the board should redraw for. */
