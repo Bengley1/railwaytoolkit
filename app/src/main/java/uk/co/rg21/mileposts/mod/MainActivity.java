@@ -3402,22 +3402,36 @@ public class MainActivity extends Activity implements LocationListener {
         gpx.stop();
 
         float dp = getResources().getDisplayMetrics().density;
+
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding((int) (16 * dp), (int) (8 * dp), (int) (16 * dp), 0);
+        box.setPadding((int) (20 * dp), (int) (16 * dp), (int) (20 * dp), (int) (4 * dp));
 
-        android.widget.TextView intro = new android.widget.TextView(this);
-        intro.setText(gpx.pointCount() + " points recorded. Headcode and traction, please.");
-        intro.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f);
-        intro.setTextColor(0xFF9AA1A8);
-        box.addView(intro);
+        android.widget.TextView title = new android.widget.TextView(this);
+        title.setText("Finish recording");
+        title.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 22f);
+        title.setTextColor(0xFFEDEFF2);
+        box.addView(title);
 
-        final android.widget.EditText head = gpxField(box, "Headcode, e.g. 1Q47");
-        final android.widget.EditText l1 = gpxField(box, "Locomotive or unit 1, e.g. 43303");
-        final android.widget.EditText l2 = gpxField(box, "Locomotive or unit 2 (optional)");
+        android.widget.TextView sub = new android.widget.TextView(this);
+        sub.setText(gpx.pointCount() + " points  \u00b7  " + GpxRecorder.local(gpx.startMs()));
+        sub.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f);
+        sub.setTextColor(0xFF9AA1A8);
+        sub.setPadding(0, (int) (2 * dp), 0, (int) (14 * dp));
+        box.addView(sub);
+
+        final android.widget.EditText head = gpxField(box, "Headcode", "1Q47");
+        final android.widget.EditText l1 = gpxField(box, "Traction", "43303");
+        final android.widget.EditText l2 = gpxField(box, "Second locomotive", "optional");
+
+        android.widget.TextView note = new android.widget.TextView(this);
+        note.setText("Saved to Downloads/Railway Toolkit, ready to share to Drive or Earth.");
+        note.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f);
+        note.setTextColor(0xFF7C848B);
+        note.setPadding(0, (int) (6 * dp), 0, (int) (4 * dp));
+        box.addView(note);
 
         new android.app.AlertDialog.Builder(this)
-                .setTitle("Save recording")
                 .setView(box)
                 .setPositiveButton("Save", (d, w) -> finishGpx(
                         head.getText().toString().trim(),
@@ -3431,21 +3445,45 @@ public class MainActivity extends Activity implements LocationListener {
                 .show();
     }
 
-    private android.widget.EditText gpxField(LinearLayout box, String hint) {
+    /** A labelled field on a rounded dark background. */
+    private android.widget.EditText gpxField(LinearLayout box, String label, String hint) {
+        float dp = getResources().getDisplayMetrics().density;
+
+        android.widget.TextView l = new android.widget.TextView(this);
+        l.setText(label);
+        l.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f);
+        l.setTextColor(0xFF9AA1A8);
+        l.setPadding(0, (int) (10 * dp), 0, (int) (4 * dp));
+        box.addView(l);
+
         android.widget.EditText e = new android.widget.EditText(this);
         e.setHint(hint);
+        e.setHintTextColor(0xFF7C848B);      // clearly an example, not a filled value
+        e.setTextColor(0xFFEDEFF2);
         e.setSingleLine(true);
+        e.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 17f);
+        e.setPadding((int) (14 * dp), (int) (10 * dp), (int) (14 * dp), (int) (10 * dp));
+
+        android.graphics.drawable.GradientDrawable g =
+                new android.graphics.drawable.GradientDrawable();
+        g.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
+        g.setCornerRadius(10 * dp);
+        g.setColor(0xFF1A1E22);
+        g.setStroke((int) dp, 0x33FFFFFF);
+        e.setBackground(g);
         box.addView(e);
         return e;
     }
+
 
     /**
      * "[YYYY/MM/DD] [start time] - [Start] to [End] - [Headcode] - [Loco1] + [Loco2]",
      * with the characters a file name cannot hold replaced by dashes.
      */
     private String gpxFileName() {
+        // 20261106 2005 - no punctuation in the stamp, so nothing needs replacing
         java.text.SimpleDateFormat df =
-                new java.text.SimpleDateFormat("yyyy/MM/dd HH:mm", java.util.Locale.UK);
+                new java.text.SimpleDateFormat("yyyyMMdd HHmm", java.util.Locale.UK);
         String when = df.format(new java.util.Date(gpx.startMs()));
 
         String from = gpx.startPlace == null || gpx.startPlace.isEmpty()
