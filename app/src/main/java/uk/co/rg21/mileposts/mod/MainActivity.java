@@ -1850,25 +1850,89 @@ public class MainActivity extends Activity implements LocationListener {
     }
 
     /** The full booked schedule of one service. */
-    private void showService(Timetable.Service s,
+    /**
+     * The full booked schedule of one service.
+     *
+     * Drawn rather than printed: a header carrying the headcode, operator and the
+     * origin to destination line, then a scrollable list where each call has its time in
+     * the same monospace column as the board, its name, and calling points separated from
+     * passing points by weight and colour rather than parentheses.
+     */
+    private void showService(final Timetable.Service s,
                              java.util.LinkedHashMap<String, String> names) {
-        StringBuilder sb = new StringBuilder();
-        sb.append(s.headcode);
-        if (!s.operator.isEmpty()) sb.append("   ").append(s.operator);
-        sb.append("\n\n");
-        for (Timetable.Call c : s.calls) {
-            String tm = Timetable.timeAt(c, true);
-            if (tm.isEmpty()) tm = Timetable.timeAt(c, false);
-            String nm = nameOf(c.tiploc, names);
-            if (nm == null || nm.isEmpty()) nm = c.tiploc;
-            sb.append(formatHHMM(minutesOf(tm))).append("  ");
-            if (c.pass) sb.append("(").append(nm).append(")");
-            else sb.append(nm);
-            sb.append("\n");
-        }
+        float dp = getResources().getDisplayMetrics().density;
+
+        android.widget.LinearLayout box = new android.widget.LinearLayout(this);
+        box.setOrientation(android.widget.LinearLayout.VERTICAL);
+        box.setPadding((int) (8 * dp), (int) (12 * dp), (int) (8 * dp), 0);
+
+        android.widget.LinearLayout header = new android.widget.LinearLayout(this);
+        header.setOrientation(android.widget.LinearLayout.VERTICAL);
+        header.setPadding((int) (12 * dp), 0, (int) (12 * dp), (int) (10 * dp));
+
+        android.widget.TextView head = new android.widget.TextView(this);
+        head.setText(s.headcode + (s.operator.isEmpty() ? "" : "   " + s.operator));
+        head.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 20f);
+        head.setTextColor(0xFFEDEFF2);
+        header.addView(head);
+
+        android.widget.TextView route = new android.widget.TextView(this);
+        String orig = s.calls.isEmpty() ? "" : nameOf(s.calls.get(0).tiploc, names);
+        String dest = s.calls.isEmpty() ? ""
+                : nameOf(s.calls.get(s.calls.size() - 1).tiploc, names);
+        route.setText(orig + "  \u2192  " + dest);
+        route.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14f);
+        route.setTextColor(0xFF9AA1A8);
+        route.setPadding(0, (int) (2 * dp), 0, 0);
+        header.addView(route);
+        box.addView(header);
+
+        final java.util.ArrayList<Timetable.Call> calls = new java.util.ArrayList<>(s.calls);
+        android.widget.ListView list = new android.widget.ListView(this);
+        list.setDivider(null);
+        list.setAdapter(new android.widget.BaseAdapter() {
+            @Override public int getCount() { return calls.size(); }
+            @Override public Object getItem(int i) { return calls.get(i); }
+            @Override public long getItemId(int i) { return i; }
+            @Override public android.view.View getView(int i, android.view.View cv,
+                                                        android.view.ViewGroup parent) {
+                float d = getResources().getDisplayMetrics().density;
+                Timetable.Call c = calls.get(i);
+                String tm = Timetable.timeAt(c, true);
+                if (tm.isEmpty()) tm = Timetable.timeAt(c, false);
+
+                android.widget.LinearLayout row = new android.widget.LinearLayout(MainActivity.this);
+                row.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+                row.setPadding((int) (16 * d), (int) (10 * d),
+                        (int) (16 * d), (int) (10 * d));
+                row.setBackgroundColor(i % 2 == 0 ? 0xFF1A1E22 : 0xFF14171A);
+
+                android.widget.TextView time = new android.widget.TextView(MainActivity.this);
+                // a passing point has no time of its own; an empty column reads better
+                // than a row of dashes
+                time.setText(c.pass ? "" : formatHHMM(minutesOf(tm)));
+                time.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 17f);
+                time.setTypeface(android.graphics.Typeface.MONOSPACE);
+                time.setTextColor(c.pass ? 0xFF6E767D : 0xFFEDEFF2);
+                time.setWidth((int) (72 * d));
+                row.addView(time);
+
+                android.widget.TextView name = new android.widget.TextView(MainActivity.this);
+                name.setText(nameOf(c.tiploc, boardNames));
+                name.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, c.pass ? 13f : 15f);
+                name.setTextColor(c.pass ? 0xFF7C848B : 0xFFEDEFF2);
+                if (c.pass) name.setTypeface(null, android.graphics.Typeface.ITALIC);
+                row.addView(name, new android.widget.LinearLayout.LayoutParams(
+                        0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+                return row;
+            }
+        });
+        box.addView(list, new android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT, 1150));
+
         new android.app.AlertDialog.Builder(this)
                 .setTitle("Service " + s.headcode)
-                .setMessage(sb.toString())
+                .setView(box)
                 .setPositiveButton("Close", null)
                 .show();
     }
