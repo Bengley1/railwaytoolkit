@@ -13,6 +13,17 @@ public final class Locator {
 
     private static final float MATCH_LIMIT_M = 1000f;
 
+    /**
+     * How much further a candidate may be and still win by being "inside" its line.
+     *
+     * A point a few metres past the end of one ELR is also a few metres from the next
+     * line, which is where the railway actually continues. Picking purely by distance
+     * chooses the line just left behind - at Wilmslow South Junction that was STY, whose
+     * track ends at the junction, so the chainage clamped to its zero point and the
+     * mileage readout went negative instead of showing CMP1's ~176 miles.
+     */
+    private static final float INTERIOR_MARGIN_M = 25f;
+
     public static Pos locate(RailData d, double lon, double lat) {
         Pos pos = new Pos();
         if (d == null || d.parts.isEmpty()) return pos;
@@ -32,7 +43,11 @@ public final class Locator {
         Pos pos = new Pos();
         if (d == null || d.parts.isEmpty()) return pos;
         pos.inBounds = true;
-        float best = MATCH_LIMIT_M;
+
+        Pos overall = new Pos();
+        float overallDist = MATCH_LIMIT_M;
+        Pos interior = new Pos();
+        float interiorDist = MATCH_LIMIT_M;
 
         for (RailData.Part p : d.parts) {
             if (p.pts.size() < 2 || p.length <= 0f) continue;
@@ -47,25 +62,51 @@ public final class Locator {
                 float seg = (float) Math.hypot(dx, dy);
                 if (seg <= 0.01f) continue;
 
-                float t = ((x - a.x) * dx + (y - a.y) * dy) / (seg * seg);
+                float rawT = ((x - a.x) * dx + (y - a.y) * dy) / (seg * seg);
+                float t = rawT;
                 if (t < 0f) t = 0f; else if (t > 1f) t = 1f;
                 float px = a.x + t * dx, py = a.y + t * dy;
                 float dist = (float) Math.hypot(x - px, y - py);
+                float chain = p.start + (cum + t * seg) / p.length * (p.end - p.start);
+                float brg = (float) Math.toDegrees(Math.atan2(dx, dy));
 
-                if (dist < best) {
-                    best = dist;
-                    pos.line = p.line;
-                    pos.offset = dist;
-                    pos.x = px;
-                    pos.y = py;
-                    pos.unit = p.unit;
-                    pos.dist = p.start + (cum + t * seg) / p.length * (p.end - p.start);
-                    pos.bearing = (float) Math.toDegrees(Math.atan2(dx, dy));
+                if (dist < overallDist) {
+                    overallDist = dist;
+                    overall.line = p.line;
+                    overall.offset = dist;
+                    overall.x = px;
+                    overall.y = py;
+                    overall.unit = p.unit;
+                    overall.dist = chain;
+                    overall.bearing = brg;
+                }
+                // rawT inside 0..1 means the point lies alongside this segment rather than
+                // off the end of the part
+                if (rawT >= 0f && rawT <= 1f && dist < interiorDist) {
+                    interiorDist = dist;
+                    interior.line = p.line;
+                    interior.offset = dist;
+                    interior.x = px;
+                    interior.y = py;
+                    interior.unit = p.unit;
+                    interior.dist = chain;
+                    interior.bearing = brg;
                 }
                 cum += seg;
             }
         }
-        pos.valid = best < MATCH_LIMIT_M;
+
+        boolean useInterior = interiorDist < MATCH_LIMIT_M
+                && interiorDist <= overallDist + INTERIOR_MARGIN_M;
+        Pos chosen = useInterior ? interior : overall;
+        pos.line = chosen.line;
+        pos.offset = chosen.offset;
+        pos.x = chosen.x;
+        pos.y = chosen.y;
+        pos.unit = chosen.unit;
+        pos.dist = chosen.dist;
+        pos.bearing = chosen.bearing;
+        pos.valid = (useInterior ? interiorDist : overallDist) < MATCH_LIMIT_M;
         return pos;
     }
 
