@@ -42,22 +42,24 @@ public final class GpxRecorder {
     private static final long WINDOW_MS = 5000L;
 
     /** A point on the track. */
-    private static final class Fix {
-        double lat, lon;
-        long timeMs;
-        float speedMps;
+    public static final class Fix {
+        public double lat, lon;
+        public long timeMs;
+        public float speedMps;
         Fix(double lat, double lon, long timeMs, float speedMps) {
             this.lat = lat; this.lon = lon; this.timeMs = timeMs; this.speedMps = speedMps;
         }
     }
 
     /** A named place passed, or a stop made. */
-    private static final class Mark {
-        String kind;          // "station" | "junction" | "stop"
-        String name;
-        double lat, lon;
-        long arriveMs;
-        long departMs;
+    public static final class Mark {
+        public String kind;          // "station" | "junction" | "stop"
+        public String name;
+        public double lat, lon;
+        public long arriveMs;
+        public long departMs;
+        /** True when the train actually stood at this place rather than passing through. */
+        public boolean stopped;
         Mark(String kind, String name, double lat, double lon, long at) {
             this.kind = kind; this.name = name; this.lat = lat; this.lon = lon;
             this.arriveMs = at; this.departMs = at;
@@ -83,6 +85,11 @@ public final class GpxRecorder {
 
     public boolean isPaused() {
         return paused;
+    }
+
+    /** Read-only view of the track, for the CSV. */
+    public java.util.List<Fix> fixesView() {
+        return fixes;
     }
 
     public int pointCount() {
@@ -209,7 +216,7 @@ public final class GpxRecorder {
         }
     }
 
-    /** A station or junction passed. Stations get arriving/departing times if we stop. */
+    /** A station or junction passed or called at. */
     public void notePlace(String kind, String name, double lat, double lon, long timeMs) {
         if (!recording || paused) return;
         for (int i = marks.size() - 1; i >= 0; i--) {
@@ -223,6 +230,49 @@ public final class GpxRecorder {
         m.departMs = timeMs;
         marks.add(m);
         log.add(kind + " " + name + " at " + iso(timeMs));
+    }
+
+    /**
+     * The train came to a stand at a place we have already noted.
+     *
+     * A station is not "passed" merely because the train went by it: if it stopped, the
+     * mark needs an arrival and a departure, which is what a driver reading the file back
+     * wants to see. This is the PIS rule applied to the recording - the same "is the train
+     * actually at a stand here" question, answered from speed rather than from coincidence.
+     */
+    public void stoppedAt(String kind, String name, long timeMs) {
+        for (int i = marks.size() - 1; i >= 0; i--) {
+            Mark m = marks.get(i);
+            if (!m.kind.equals(kind) || !m.name.equals(name)) continue;
+            if (timeMs - m.arriveMs > 6L * 60L * 1000L) break;      // an earlier visit
+            if (!m.stopped) {
+                m.stopped = true;
+                m.arriveMs = timeMs;                                // arrival is the stop
+                m.departMs = timeMs;
+                log.add(kind + " " + name + " stopped at " + iso(timeMs));
+            }
+            return;
+        }
+    }
+
+    /** The train moved off from a place it had stopped at. */
+    public void departedFrom(String kind, String name, long timeMs) {
+        for (int i = marks.size() - 1; i >= 0; i--) {
+            Mark m = marks.get(i);
+            if (!m.kind.equals(kind) || !m.name.equals(name)) continue;
+            if (timeMs - m.arriveMs > 6L * 60L * 1000L) break;
+            if (m.stopped) m.departMs = timeMs;
+            return;
+        }
+    }
+
+    /** Read-only view of the marks, for the CSV and for the caller's bookkeeping. */
+    public java.util.List<Mark> marksView() {
+        return marks;
+    }
+
+    public boolean isEmpty() {
+        return fixes.isEmpty();
     }
 
     // ------------------------------------------------------------------ output
@@ -264,8 +314,7 @@ public final class GpxRecorder {
         for (Mark m : marks) {
             sb.append("  <wpt lat=\"").append(coord(m.lat)).append("\" lon=\"")
               .append(coord(m.lon)).append("\">\n");
-            String label = m.kind.equals("stop")
-                    ? "Stop" : (m.kind.equals("station") ? m.name : m.name);
+            String label = m.kind.equals("stop") ? "Stop" : m.name;
             sb.append("    <name>").append(esc(label)).append("</name>\n");
             sb.append("    <desc>").append(esc(markDescription(m))).append("</desc>\n");
             if (m.kind.equals("station") && m.departMs > m.arriveMs + 3000L) {
@@ -304,8 +353,9 @@ public final class GpxRecorder {
     private String markDescription(Mark m) {
         StringBuilder sb = new StringBuilder();
         sb.append(m.kind.equals("stop") ? "Stopped" : m.name);
-        sb.append(" — ");
-        if (m.departMs > m.arriveMs + 3000L) {
+        sb.append(m.stopped ? " — called" : " — passed");
+        sb.append(", ");
+        if (m.stopped || m.departMs > m.arriveMs + 3000L) {
             sb.append("arrived ").append(local(m.arriveMs))
               .append(", departed ").append(local(m.departMs));
         } else {
