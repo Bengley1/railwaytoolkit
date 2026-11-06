@@ -187,6 +187,23 @@ final class FixSmoother {
         float decay = dt == 0L ? 1f : (float) Math.exp(-dt / CORRECTION_TAU_MS);
         float shown = (moving() ? dist + rate * elapsed : dist) + corr;
 
+        // Prediction runs forward in chainage, so standing near the zero point of a line
+        // it will happily run off the end of the numbers: the marker stayed at the line's
+        // start (pointAt clamps it) but the mileage readout said -0.31 miles. Keep the
+        // predicted chainage inside the line it belongs to.
+        if (data != null && line != null) {
+            float lo = Float.MAX_VALUE, hi = -Float.MAX_VALUE;
+            for (RailData.Part p : data.parts) {
+                if (!line.equals(p.line) || p.length <= 0f) continue;
+                lo = Math.min(lo, Math.min(p.start, p.end));
+                hi = Math.max(hi, Math.max(p.start, p.end));
+            }
+            if (lo <= hi) {
+                if (shown < lo) shown = lo;
+                else if (shown > hi) shown = hi;
+            }
+        }
+
         // constrain the predicted point to the track
         if (data != null && line != null && Locator.pointAt(data, line, shown, xy)) {
             out.x = xy[0];
