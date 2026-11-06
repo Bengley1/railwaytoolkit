@@ -3836,7 +3836,7 @@ public class MainActivity extends Activity implements LocationListener {
             String nm = speechName(holdStation.name);
             boolean spoken = isDestinationStation(holdStation)
                     ? announce("We are now approaching " + nm
-                            + " which is our final stop. Thank you for travelling with us.")
+                            + ", which is, our final stop. Thank you for travelling with us.")
                     : announce("We are now approaching " + nm + ".");
             if (spoken) pisApproachedStop = holdStation.name;   // otherwise retried
         }
@@ -3874,15 +3874,15 @@ public class MainActivity extends Activity implements LocationListener {
                     String nm = speechName(atStationWpt.name);
                     String text;
                     if (isDestinationStation(atStationWpt)) {
-                        text = "This is " + nm
+                        text = "This is, " + nm
                                 + ", our final stop. Thank you for travelling with us.";
                     } else {
                         RailData.Wpt onward = (next != null && metresAhead > 60f)
                                 ? next : nextStationWptBeyond(60f);
-                        StringBuilder sb = new StringBuilder("This is ").append(nm)
-                                .append(". This is the service to ").append(dest).append(".");
+                        StringBuilder sb = new StringBuilder("This is, ").append(nm)
+                                .append(". This is, the service, to, ").append(dest).append(".");
                         if (onward != null && !sameSpot(onward, atStationWpt)) {
-                            sb.append(" The next station is ")
+                            sb.append(" The next station is, ")
                                     .append(speechName(onward.name)).append(".");
                         }
                         text = sb.toString();
@@ -3933,15 +3933,15 @@ public class MainActivity extends Activity implements LocationListener {
 
         String text = null;
         if (destChanged) {
-            text = "The destination of this train has changed. This train is now a service to "
-                    + dest + ".";
+            text = "The destination of this train has changed. "
+                    + "This train is now a service, to, " + dest + ".";
         } else if (!added.isEmpty() || !removed.isEmpty()) {
             if (routeChanged) {
                 StringBuilder sb = new StringBuilder("This train has been diverted");
                 if (!removed.isEmpty()) {
-                    sb.append(" and will no longer call at ").append(spokenList(removed));
+                    sb.append(", and, will no longer call at, ").append(spokenList(removed));
                 }
-                sb.append(". This train will now call at ")
+                sb.append(". This train will now call at, ")
                         .append(spokenList(new java.util.ArrayList<>(ahead.keySet())))
                         .append(".");
                 text = sb.toString();
@@ -3949,17 +3949,17 @@ public class MainActivity extends Activity implements LocationListener {
                 StringBuilder sb = new StringBuilder(
                         "The stopping pattern of this train has changed.");
                 if (!added.isEmpty()) {
-                    sb.append(" This train will now call additionally at ")
+                    sb.append(" This train will now call additionally, at, ")
                             .append(spokenList(added)).append(".");
                 }
                 if (!removed.isEmpty()) {
-                    sb.append(" This train will no longer call at ")
+                    sb.append(" This train will no longer call at, ")
                             .append(spokenList(removed)).append(".");
                 }
                 // then the pattern as it now stands, rather than leaving the listener to
                 // assemble it from what changed
                 if (!ahead.isEmpty()) {
-                    sb.append(" This train will now call at ")
+                    sb.append(" This train will now call at, ")
                             .append(spokenList(new java.util.ArrayList<>(ahead.keySet())))
                             .append(".");
                 }
@@ -4005,11 +4005,11 @@ public class MainActivity extends Activity implements LocationListener {
             if (n.isEmpty() || calls.contains(n)) continue;
             calls.add(n);
         }
-        StringBuilder sb = new StringBuilder("Welcome aboard this service to ")
+        StringBuilder sb = new StringBuilder("Welcome aboard this service, to, ")
                 .append(dest).append(".");
         if (!calls.isEmpty()) {
-            sb.append(" We will be calling at ").append(spokenList(calls)).append(".");
-            sb.append(" The next station is ").append(calls.get(0)).append(".");
+            sb.append(" We will be calling, at, ").append(spokenList(calls)).append(".");
+            sb.append(" The next station is, ").append(calls.get(0)).append(".");
         }
         return sb.toString();
     }
@@ -4020,33 +4020,6 @@ public class MainActivity extends Activity implements LocationListener {
      * Commas either side of the "and", so the two most important names in the call - the
      * last stop before the terminus and the terminus itself - are separated clearly.
      */
-    /**
-     * Put a breath either side of the connecting words in an announcement.
-     *
-     * A speech engine only pauses at punctuation, so "service to Crewe" ran together as
-     * one word-group and the destination - the part that matters - was hurried. The same
-     * applies to "and", "from", "via" and "towards" in the longer calls.
-     *
-     * Only whole words are touched, commas already present are not doubled, and a comma
-     * pushed hard against a full stop is dropped, so the text stays speakable.
-     */
-    private static String speakPaced(String text) {
-        if (text == null || text.isEmpty()) return text;
-        String out = text;
-        for (String w : new String[]{"to", "and", "from", "via", "towards", "at"}) {
-            out = out.replaceAll("(?i)\\s+" + w + "\\s+", ", " + w + ", ");
-        }
-        // "is" takes the breath after it only: "this, is, Crewe" would sound wrong, but
-        // "this is, Crewe" is how the real announcements land
-        out = out.replaceAll("(?i)\\s+is\\s+", " is, ");
-        out = out.replaceAll(",\\s*,", ",");      // ,, from two rules meeting
-        out = out.replaceAll("\\s+,", ",");       // space before a comma
-        out = out.replaceAll(",\\s{2,}", ", ");    // double space after one
-        out = out.replaceAll(",\\s*\\.", ".");   // ,. at the end of a sentence
-        out = out.replaceAll("\\s{2,}", " ");
-        return out;
-    }
-
     private static String spokenList(java.util.List<String> items) {
         int n = items.size();
         if (n == 1) return items.get(0);
@@ -4130,7 +4103,6 @@ public class MainActivity extends Activity implements LocationListener {
     }
 
     private boolean announce(String text) {
-        text = speakPaced(text);
         android.util.Log.d("PisDbg", "say: " + text);
         if (text == null || text.isEmpty()) return false;
         if (fish != null && fish.isConfigured() && fish.say(text)) return true;
