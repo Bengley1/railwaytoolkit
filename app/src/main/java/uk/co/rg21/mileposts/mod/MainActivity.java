@@ -1222,6 +1222,10 @@ public class MainActivity extends Activity implements LocationListener {
     private boolean directionChanged;
     /** Previous ground-track bearing, used to tell a reversal from an ELR hand-over. */
     private float lastTravelBearing = Float.NaN;
+    /** Position when travelBearing was last updated, so a jump is not mistaken for travel. */
+    private float lastTravelX = Float.NaN, lastTravelY = Float.NaN;
+    /** Line the last fix was matched to, to notice a change of source. */
+    private String lineJustMatched = "";
 
     /** Last "next station" the badge showed, so a change can be logged once. */
     private String lastNextBadge;
@@ -3290,7 +3294,11 @@ public class MainActivity extends Activity implements LocationListener {
         }
         lastPosX = x;
         lastPosY = y;
-        if (!Float.isNaN(travelBearing)) lastTravelBearing = travelBearing;
+        if (!Float.isNaN(travelBearing)) {
+            lastTravelBearing = travelBearing;
+            lastTravelX = x;
+            lastTravelY = y;
+        }
 
         // direction of travel comes straight from the chainage: it cannot be
         // confused by a stale or noisy heading the way a bearing comparison can
@@ -3314,17 +3322,37 @@ public class MainActivity extends Activity implements LocationListener {
         // with it the whole map by 180 degrees. Freeze the heading while stopped:
         // nothing useful can be learned from a GPS fix that is not moving. The one
         // exception is the very first fix, which has to orient the map somehow.
+        // The map follows the direction the train is TRAVELLING, not the direction of the
+        // line it happens to be matched to. Where two lines run close together the match
+        // can flip to the neighbour, and its bearing drags the whole map round even though
+        // nothing has turned - which is what happens alongside junctions and sidings.
+        float targetBearing = pos.bearing;
+        if (!stopped && !Float.isNaN(travelBearing)
+                && Math.hypot(x - lastTravelX, y - lastTravelY) > 12f) {
+            targetBearing = travelBearing;
+        }
+        // A change of line is a change of source, not a change of direction: hold the
+        // heading for this fix rather than slewing towards a different digitisation.
+        boolean lineChanged = !lineJustMatched.equals(pos.line);
+        if (lineChanged) {
+            android.util.Log.d("HeadingDbg", "line " + lineJustMatched + " -> " + pos.line
+                    + ", holding heading");
+            lineJustMatched = pos.line == null ? "" : pos.line;
+        }
+
         boolean initBearing = Float.isNaN(smoothBearing);
         if (!stopped || initBearing) {
             if (initBearing) {
-                smoothBearing = pos.bearing;
+                smoothBearing = targetBearing;
+            } else if (lineChanged) {
+                // nothing to do this tick
             } else {
                 if (directionChanged) {
                     // a reversal (or the first movement of a run) is not a curve
-                    smoothBearing = pos.bearing;
+                    smoothBearing = targetBearing;
                     directionChanged = false;
                 }
-                float delta = ((pos.bearing - smoothBearing + 540f) % 360f) - 180f;
+                float delta = ((targetBearing - smoothBearing + 540f) % 360f) - 180f;
                 // A big jump in the line's own bearing is usually the dataset handing
                 // over from one ELR to the next, where the new line is digitised at a
                 // different angle - not the train turning. Only a genuine reversal, seen
@@ -3336,7 +3364,7 @@ public class MainActivity extends Activity implements LocationListener {
                 }
                 if (realReversal) {
                     android.util.Log.d("HeadingDbg", "reversal detected, snapping bearing");
-                    smoothBearing = pos.bearing;
+                    smoothBearing = targetBearing;
                 } else {
                     long dtMs = lastBearingMs == 0L ? 1000L
                             : Math.max(1L, Math.min(2000L, now - lastBearingMs));
