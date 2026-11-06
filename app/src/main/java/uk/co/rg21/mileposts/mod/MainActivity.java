@@ -1711,8 +1711,15 @@ public class MainActivity extends Activity implements LocationListener {
         android.widget.Button minus = new android.widget.Button(this);
         minus.setText("\u2212  1 hour");
         minus.setOnClickListener(v -> {
-            boardStartMin += 60;
-            if (boardStartMin > boardEndMin - 30) boardStartMin = boardEndMin - 30;
+            // Take an hour back off the window: first the hours that + added, then the
+            // ten minutes of history before now. Moving the start forward instead made the
+            // button look like it was adding time, and did nothing at the default window.
+            if (boardEndMin > 60) {
+                boardEndMin -= 60;
+            } else if (boardStartMin < -10) {
+                boardStartMin += 60;
+                if (boardStartMin > -10) boardStartMin = -10;
+            }
             refreshBoard();
         });
         box.addView(minus);
