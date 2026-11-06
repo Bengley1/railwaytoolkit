@@ -93,7 +93,13 @@ public final class Timetable {
 
     /** True when today's timetable is already on the device. */
     public boolean haveToday() {
-        return cacheFile().exists() && cacheFile().length() > 1000;
+        // The index is not enough: the names table must be there too, or non-public
+        // locations have no name to show. Treating them as one artefact stops the pair
+        // drifting apart - which is how the picker ended up listing bare codes.
+        File idx = cacheFile();
+        File names = tiplocFile();
+        return idx.exists() && idx.length() > 1000
+                && names.exists() && names.length() > 1000;
     }
 
     /** Days-run mask bit for today, CIF style: Monday first, seven characters. */
@@ -299,6 +305,8 @@ public final class Timetable {
     public java.util.LinkedHashMap<String, String> tiplocs() {
         java.util.LinkedHashMap<String, String> out = new java.util.LinkedHashMap<>();
         File f = tiplocFile();
+        android.util.Log.d(TAG, "tiplocs file " + f.getName() + " exists=" + f.exists()
+                + " size=" + f.length());
         if (!f.exists()) return out;
         try (BufferedReader r = new BufferedReader(
                 new InputStreamReader(new FileInputStream(f), StandardCharsets.UTF_8))) {

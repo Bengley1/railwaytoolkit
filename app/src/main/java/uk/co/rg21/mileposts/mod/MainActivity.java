@@ -1950,9 +1950,20 @@ public class MainActivity extends Activity implements LocationListener {
             names.put(e.getKey(), n == null || n.isEmpty() ? e.getKey() : n);
         }
         names.putAll(timetable.tiplocs());
+        int unnamed = 0;
         for (String code : timetable.locations()) {
-            if (!names.containsKey(code)) names.put(code, code);
+            if (!names.containsKey(code)) { names.put(code, code); unnamed++; }
         }
+        int darwinNames = 0, codeOnly = 0;
+        for (java.util.Map.Entry<String, String> e : names.entrySet()) {
+            if (e.getValue() == null || e.getValue().isEmpty()
+                    || e.getValue().equals(e.getKey())) codeOnly++;
+            else darwinNames++;
+        }
+        android.util.Log.d("BoardDbg", "picker total=" + names.size()
+                + " named=" + darwinNames + " codeOnly=" + codeOnly
+                + " addedFromIndex=" + unnamed
+                + " cifTable=" + timetable.tiplocs().size());
         android.util.Log.d("BoardDbg", "picker entries=" + names.size());
         final java.util.ArrayList<String> codes = new java.util.ArrayList<>(names.keySet());
         codes.sort((a, b) -> {

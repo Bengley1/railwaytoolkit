@@ -52,6 +52,7 @@ public final class DarwinS3 {
     private static final String PREFIX = "PPTimetable/";
 
     private final File dir;
+    private int refLogged;
 
     public DarwinS3(File filesDir) {
         this.dir = filesDir;
@@ -290,6 +291,15 @@ public final class DarwinS3 {
             if (ev != XmlPullParser.START_TAG) continue;
             String tpl = attr(p, "tpl", "tiploc", "code", "tpl_code");
             if (tpl == null || tpl.isEmpty()) continue;
+            if (refLogged < 4) {
+                refLogged++;
+                StringBuilder sb = new StringBuilder();
+                for (int i = 0; i < p.getAttributeCount(); i++) {
+                    sb.append(p.getAttributeName(i)).append('=').append(p.getAttributeValue(i))
+                      .append("  ");
+                }
+                android.util.Log.d(TAG, "ref sample <" + p.getName() + "> " + sb);
+            }
             String crs = attr(p, "crs", "crsCode", "crs_code");
             String name = attr(p, "n", "name", "tpl_name", "description", "locname");
             if (name == null || name.isEmpty()) continue;
