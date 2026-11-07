@@ -106,10 +106,8 @@ public class StatsActivity extends Activity {
             return;
         }
         summary.setText(String.format(Locale.UK,
-                "%d recordings from %s · %,d points · read %s",
-                t.files, scan.source, (long) t.points,
-                new java.text.SimpleDateFormat("HH:mm", Locale.UK)
-                        .format(new java.util.Date())));
+                "%d recordings from %s · %,d points · %d read, %d remembered",
+                t.files, scan.source, (long) t.points, scan.parsed, scan.cached));
 
         card("Distance", String.format(Locale.UK, "%,.0f miles", t.km * 0.621371),
                 String.format(Locale.UK, "%,.0f km · average %,.1f miles a recording",

@@ -12,6 +12,7 @@ import android.util.Xml;
 
 import org.xmlpull.v1.XmlPullParser;
 
+import java.io.File;
 import java.io.InputStream;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -57,6 +58,8 @@ public final class GpxLibrary {
         public final List<String> stationVisits = new ArrayList<>();
         public final List<String> junctionVisits = new ArrayList<>();
         public String file;
+        /** Size and modification time: together they say whether the file changed. */
+        public long size, modified;
 
         public double hours() {
             return (endMs - startMs) / 3600000.0;
@@ -100,7 +103,18 @@ public final class GpxLibrary {
         public String note = "";
         public int folders;
         public int listed;
+        public int cached, parsed;
         public final List<String> unreadable = new ArrayList<>();
+    }
+
+    private static java.util.Map<String, Recording> cache = new java.util.HashMap<>();
+
+    /** The cached summary of a file, when its size and modification time still match. */
+    private static Recording cached(String file, long size, long modified) {
+        Recording r = cache.get(Cache.key(file, size, modified));
+        if (r == null) return null;
+        cache.remove(Cache.key(file, size, modified));   // claimed, so not stale
+        return r;
     }
 
     private static java.util.Set<String> stationNames;
@@ -140,6 +154,7 @@ public final class GpxLibrary {
     public static Scan scan(Context ctx, SharedPreferences prefs) {
         appCtx = ctx.getApplicationContext();
         Scan s = new Scan();
+        cache = Cache.load(ctx);
         String folder = prefs.getString("gpxFolderUri", "");
         String label = prefs.getString("gpxFolderName", "");
         if (folder != null && !folder.isEmpty()) {
@@ -164,8 +179,15 @@ public final class GpxLibrary {
             s.note = "No .gpx files in " + s.source + " (" + s.folders
                     + " folder" + (s.folders == 1 ? "" : "s") + " searched).";
         }
-        Log.d(TAG, "scan " + s.source + ": " + s.recordings.size() + " files, "
-                + s.folders + " folders, note=" + s.note);
+        if (!s.unreadable.isEmpty()) {
+            // do not keep a summary of a file that could not be read this time
+            java.util.Set<String> bad = new java.util.HashSet<>(s.unreadable);
+            s.recordings.removeIf(r -> bad.contains(r.file));
+        }
+        Cache.save(ctx, s.recordings);
+        Log.d(TAG, "scan " + s.source + ": " + s.recordings.size() + " files ("
+                + s.cached + " cached, " + s.parsed + " read), " + s.folders
+                + " folders, note=" + s.note);
         return s;
     }
 
@@ -197,7 +219,9 @@ public final class GpxLibrary {
         try (Cursor c = cr.query(children, new String[]{
                 DocumentsContract.Document.COLUMN_DOCUMENT_ID,
                 DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-                DocumentsContract.Document.COLUMN_MIME_TYPE}, null, null, null)) {
+                DocumentsContract.Document.COLUMN_MIME_TYPE,
+                DocumentsContract.Document.COLUMN_SIZE,
+                DocumentsContract.Document.COLUMN_LAST_MODIFIED}, null, null, null)) {
             if (c == null) {
                 if (s.note.isEmpty()) {
                     s.note = "The provider returned nothing for " + s.source
@@ -210,6 +234,8 @@ public final class GpxLibrary {
                 String id = c.getString(0);
                 String name = c.getString(1);
                 String mime = c.getString(2);
+                long size = c.isNull(3) ? 0 : c.getLong(3);
+                long modified = c.isNull(4) ? 0 : c.getLong(4);
                 if (name == null) continue;
                 if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
                     if (depth < 2 && subfolders.size() < 20 && s.folders < 40) {
@@ -219,10 +245,19 @@ public final class GpxLibrary {
                 }
                 if (!name.toLowerCase(Locale.UK).endsWith(".gpx")) continue;
                 s.listed++;
+                Recording hit = cached(name, size, modified);
+                if (hit != null) {
+                    s.cached++;
+                    s.recordings.add(hit);
+                    continue;
+                }
                 Uri doc = DocumentsContract.buildDocumentUriUsingTree(tree, id);
                 Recording r = parse(cr, doc, name);
                 if (r != null) {
                     r.file = name;
+                    r.size = size;
+                    r.modified = modified;
+                    s.parsed++;
                     s.recordings.add(r);
                 } else if (s.unreadable.size() < 5) {
                     s.unreadable.add(name);
@@ -237,7 +272,8 @@ public final class GpxLibrary {
 
     private static void readDownloads(Context ctx, Scan s) {
         ContentResolver cr = ctx.getContentResolver();
-        String[] projection = {MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME};
+        String[] projection = {MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME,
+                MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.DATE_MODIFIED};
         String where = MediaStore.MediaColumns.RELATIVE_PATH + " LIKE ? AND "
                 + MediaStore.MediaColumns.DISPLAY_NAME + " LIKE ?";
         String[] args = {"Download/Railway Toolkit%", "%.gpx"};
@@ -516,6 +552,137 @@ public final class GpxLibrary {
         while (m.find()) found.add(m.group(1));
         if (found.isEmpty()) return 0L;
         return localTime(found.get(depart && found.size() > 1 ? 1 : 0));
+    }
+
+    // ------------------------------------------------------------------ cache
+
+    /**
+     * What each recording came to, kept between runs.
+     *
+     * <p>A GPX is a megabyte of text and there are hundreds of them, so reading them all to
+     * add one new recording is wasteful. The summary of each file is stored against its size
+     * and modification time; on the next run only the files whose stamp has changed, and the
+     * files that were not there before, are read.
+     */
+    static final class Cache {
+        static final String FILE = "stats_cache.txt";
+
+        static java.util.Map<String, Recording> load(Context ctx) {
+            java.util.Map<String, Recording> out = new java.util.HashMap<>();
+            File f = new File(ctx.getFilesDir(), FILE);
+            if (!f.exists()) return out;
+            try (java.io.BufferedReader r = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(new java.io.FileInputStream(f), "UTF-8"))) {
+                String line;
+                while ((line = r.readLine()) != null) {
+                    Recording rec = parseLine(line);
+                    if (rec != null) out.put(key(rec.file, rec.size, rec.modified), rec);
+                }
+            } catch (Exception e) {
+                Log.d(TAG, "cache unreadable: " + e.getMessage());
+            }
+            return out;
+        }
+
+        static void save(Context ctx, java.util.Collection<Recording> recordings) {
+            StringBuilder sb = new StringBuilder();
+            for (Recording r : recordings) sb.append(line(r)).append('\n');
+            try (java.io.Writer w = new java.io.OutputStreamWriter(
+                    new java.io.FileOutputStream(new File(ctx.getFilesDir(), FILE)), "UTF-8")) {
+                w.write(sb.toString());
+            } catch (Exception e) {
+                Log.d(TAG, "cache not saved: " + e.getMessage());
+            }
+        }
+
+        static String key(String file, long size, long modified) {
+            return file + "|" + size + "|" + modified;
+        }
+
+        private static String tab(String s) {
+            return s == null ? "" : s.replace('\t', ' ').replace('\n', ' ');
+        }
+
+        private static String line(Recording r) {
+            StringBuilder sb = new StringBuilder();
+            sb.append(tab(r.file)).append('\t').append(r.size).append('\t')
+              .append(r.modified).append('\t').append(tab(r.name)).append('\t')
+              .append(tab(r.headcode)).append('\t').append(tab(r.loco1)).append('\t')
+              .append(tab(r.loco2)).append('\t').append(r.startMs).append('\t')
+              .append(r.endMs).append('\t').append(r.points).append('\t')
+              .append(String.format(java.util.Locale.UK, "%.4f", r.km)).append('\t')
+              .append(String.format(java.util.Locale.UK, "%.4f", r.maxSustainedMps)).append('\t')
+              .append(String.format(java.util.Locale.UK, "%.4f", r.maxPeakMps)).append('\t')
+              .append(String.format(java.util.Locale.UK, "%.1f", r.movingSeconds)).append('\t')
+              .append(r.stops).append('\t').append(r.longestStopSeconds).append('\t')
+              .append(tab(r.longestStopName)).append('\t')
+              .append(counts(r.stationVisits)).append('\t')
+              .append(counts(r.junctionVisits));
+            return sb.toString();
+        }
+
+        private static String counts(java.util.List<String> visits) {
+            java.util.Map<String, Integer> m = new java.util.LinkedHashMap<>();
+            for (String v : visits) {
+                Integer n = m.get(v);
+                m.put(v, n == null ? 1 : n + 1);
+            }
+            StringBuilder sb = new StringBuilder();
+            for (java.util.Map.Entry<String, Integer> e : m.entrySet()) {
+                if (sb.length() > 0) sb.append(';');
+                sb.append(e.getKey().replace(';', ',')).append('=').append(e.getValue());
+            }
+            return sb.toString();
+        }
+
+        private static void expand(String text, java.util.List<String> out) {
+            if (text == null || text.isEmpty()) return;
+            for (String part : text.split(";")) {
+                if (part.isEmpty()) continue;
+                int eq = part.lastIndexOf('=');
+                if (eq <= 0) continue;
+                int n;
+                try {
+                    n = Integer.parseInt(part.substring(eq + 1));
+                } catch (NumberFormatException e) {
+                    continue;
+                }
+                String name = part.substring(0, eq);
+                for (int i = 0; i < n; i++) out.add(name);
+            }
+        }
+
+        private static Recording parseLine(String line) {
+            String[] f = line.split("\t", -1);
+            if (f.length < 18) return null;
+            try {
+                Recording r = new Recording();
+                r.file = f[0];
+                r.size = Long.parseLong(f[1]);
+                r.modified = Long.parseLong(f[2]);
+                r.name = f[3];
+                r.headcode = f[4];
+                r.loco1 = f[5];
+                r.loco2 = f[6];
+                r.startMs = Long.parseLong(f[7]);
+                r.endMs = Long.parseLong(f[8]);
+                r.points = Integer.parseInt(f[9]);
+                r.km = Double.parseDouble(f[10]);
+                r.maxSustainedMps = Double.parseDouble(f[11]);
+                r.maxPeakMps = Double.parseDouble(f[12]);
+                r.movingSeconds = Double.parseDouble(f[13]);
+                r.stops = Integer.parseInt(f[14]);
+                r.longestStopSeconds = Long.parseLong(f[15]);
+                r.longestStopName = f[16];
+                expand(f[17], r.stationVisits);
+                expand(f[18], r.junctionVisits);
+                for (String s : r.stationVisits) r.stations.add(s);
+                for (String j : r.junctionVisits) r.junctions.add(j);
+                return r;
+            } catch (Exception e) {
+                return null;
+            }
+        }
     }
 
     static double metres(double lat1, double lon1, double lat2, double lon2) {
