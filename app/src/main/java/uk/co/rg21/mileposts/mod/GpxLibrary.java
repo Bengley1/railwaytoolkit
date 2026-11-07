@@ -263,8 +263,9 @@ public final class GpxLibrary {
             Recording r = new Recording();
             r.name = name;
             String lastClosed = "";
-            double lastLat = Double.NaN, lastLon = Double.NaN;
-            long lastMs = 0L;
+            final java.util.ArrayList<Double> lats = new java.util.ArrayList<>();
+            final java.util.ArrayList<Double> lons = new java.util.ArrayList<>();
+            final java.util.ArrayList<Long> whens = new java.util.ArrayList<>();
             long stopStart = 0L;
             boolean inStop = false;
             int trkptCount = 0;
@@ -293,20 +294,15 @@ public final class GpxLibrary {
                             if (firstWhen == 0) firstWhen = when;
                             lastWhen = when;
                         }
+                        // Only the positions are taken from the file. Speeds written by
+                        // other recorders have proved unreliable - one recording claims
+                        // 139 mph across ground the track covers at 118 - so speed is
+                        // measured here from the track itself, over a window, with jumps
+                        // rejected.
                         if (!Double.isNaN(lat) && !Double.isNaN(lon)) {
-                            if (!Double.isNaN(lastLat)) {
-                                double m = metres(lastLat, lastLon, lat, lon);
-                                r.km += m / 1000.0;
-                                if (when > lastMs && when - lastMs < 120000L) {
-                                    double dt = (when - lastMs) / 1000.0;
-                                    if (speed < 0) speed = m / dt;
-                                    if (dt > 0 && m / dt > 1.5) r.movingSeconds += dt;
-                                }
-                            }
-                            lastLat = lat;
-                            lastLon = lon;
-                            lastMs = when;
-                            if (speed > r.maxMps && speed < 90) r.maxMps = speed;
+                            lats.add(lat);
+                            lons.add(lon);
+                            whens.add(when);
                         }
                     } else if ("wpt".equals(tag)) {
                         // a waypoint: name, description and our own kind
@@ -375,6 +371,7 @@ public final class GpxLibrary {
                 }
                 event = p.next();
             }
+            measure(r, lats, lons, whens);
             r.points = trkptCount;
             // Recordings saved before the metadata carried started/ended still count: the
             // track knows when it began and ended.
@@ -392,6 +389,60 @@ public final class GpxLibrary {
             Log.d(TAG, "parse failed for " + name + ": " + e.getMessage());
             return null;
         }
+    }
+
+    /**
+     * Distance, moving time and top speed, measured from the track.
+     *
+     * <p>Speed is taken over a five second window, which averages out the metre or two of
+     * positional noise each fix carries, and a step of more than 400 m in one go is treated
+     * as a bad fix rather than as a train doing 500 mph. The stored &lt;speed&gt; elements
+     * are ignored on purpose: they cannot be trusted across recorders.
+     */
+    private static void measure(Recording r, java.util.List<Double> lats,
+                                java.util.List<Double> lons, java.util.List<Long> whens) {
+        int n = lats.size();
+        if (n < 2) return;
+
+        double km = 0;
+        double moving = 0;
+        double max = 0;
+
+        double[] step = new double[n];      // metres from the previous fix
+        double[] gap = new double[n];       // seconds from the previous fix
+        for (int i = 1; i < n; i++) {
+            double d = metres(lats.get(i - 1), lons.get(i - 1), lats.get(i), lons.get(i));
+            double dt = (whens.get(i) - whens.get(i - 1)) / 1000.0;
+            if (dt <= 0 || dt > 300) { step[i] = 0; gap[i] = 0; continue; }
+            // A step is only a train movement if both the distance and the implied speed
+            // are possible: one 200 m step in a second inside a five second window was
+            // enough to read 161 mph.
+            if (d > 250 || d / dt > 90) { step[i] = 0; gap[i] = 0; continue; }
+            step[i] = d;
+            gap[i] = dt;
+            km += d / 1000.0;
+            if (d / dt > 1.5) moving += dt;
+        }
+        r.km += km;
+        r.movingSeconds += moving;
+
+        for (int i = 0; i < n; i++) {
+            double d = 0, dt = 0;
+            for (int k = i; k > 0 && dt < 5.0; k--) {
+                if (gap[k] <= 0) break;
+                d += step[k];
+                dt += gap[k];
+            }
+            for (int k = i + 1; k < n && dt < 5.0; k++) {
+                if (gap[k] <= 0) break;
+                d += step[k];
+                dt += gap[k];
+            }
+            if (dt < 1.0) continue;
+            double v = d / dt;
+            if (v > max) max = v;
+        }
+        r.maxMps = Math.min(max, 90.0);
     }
 
     private static double num(String s) {

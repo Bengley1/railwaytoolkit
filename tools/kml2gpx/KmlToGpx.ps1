@@ -294,7 +294,14 @@ namespace KmlConverter
                 double dt = (fixes[hi].When - fixes[lo].When).TotalSeconds;
                 double d = 0;
                 for (int k = lo; k < hi; k++)
-                    d += Proj.Metres(fixes[k].Lat, fixes[k].Lon, fixes[k + 1].Lat, fixes[k + 1].Lon);
+                {
+                    double seg = Proj.Metres(fixes[k].Lat, fixes[k].Lon,
+                                             fixes[k + 1].Lat, fixes[k + 1].Lon);
+                    double sdt = (fixes[k + 1].When - fixes[k].When).TotalSeconds;
+                    // a fix that jumps is not a train doing 400 mph
+                    if (seg > 250 || (sdt > 0 && seg / sdt > 90)) continue;
+                    d += seg;
+                }
                 fixes[i].Speed = dt > 0 ? Math.Min(d / dt, 90.0) : 0.0;
             }
 
