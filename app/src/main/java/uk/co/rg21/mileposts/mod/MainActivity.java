@@ -3099,9 +3099,12 @@ public class MainActivity extends Activity implements LocationListener {
         new Thread(() -> {
             try {
                 final RailData d = RailData.load(MainActivity.this, file);
+                final java.util.ArrayList<JunctionIndex.Junction> j =
+                        JunctionIndex.load(MainActivity.this, d);
                 runOnUiThread(() -> {
                     data = d;
                     GpxSession.get().setData(d);
+                    GpxSession.get().setJunctions(j);
                     RouteHolder.data = d;
                     lineView.setData(d);
                     mapView.setData(d);
@@ -3545,6 +3548,13 @@ public class MainActivity extends Activity implements LocationListener {
 
     /** Single place where a position (in dataset grid coordinates) updates the UI. */
     private void applyPosition(float x, float y) {
+        // A simulated run has no GPS fixes for the service to hear, so the screen feeds
+        // the recording itself in that case. With real fixes the service does it, and
+        // feeding both would double every point.
+        if (simRunning && GpxSession.active()) {
+            GpxSession.get().update(x, y, effectiveSpeedMps(), pos,
+                    System.currentTimeMillis());
+        }
         RouteHolder.hasPos = true;
         RouteHolder.simX = x;
         RouteHolder.simY = y;

@@ -24,8 +24,16 @@ public final class GpxSession {
 
     private static final String TAG = "GpxDbg";
     private static final float STOPPED_MPS = 1.5f;
-    /** How close a fix must be to a station or junction to count as being at it. */
-    private static final float PLACE_RADIUS_M = 90f;
+    /** A station counts as being at it within this distance - the same "bubble" the PIS uses. */
+    private static final float STATION_BUBBLE_M = 200f;
+    /** Junctions sit on the track, so they need a much tighter radius than a station. */
+    private static final float JUNCTION_RADIUS_M = 150f;
+    /** Speed at which the train has properly left, as opposed to someone walking. */
+    private static final float MOVED_OFF_MPS = 3.0f;
+    /** Displacement from where a stop began that means it was not a stop at all. */
+    private static final float WALK_LIMIT_M = 45f;
+    /** Revisiting a place within this window is the same visit, not a new one. */
+    private static final long REVISIT_MS = 10L * 60L * 1000L;
 
     /** One ELR, from where we joined it to where we left. */
     public static final class Segment {
@@ -53,6 +61,7 @@ public final class GpxSession {
     public final GpxRecorder recorder = new GpxRecorder();
 
     private RailData data;
+    private java.util.List<JunctionIndex.Junction> junctions;
     private final ArrayList<Segment> segments = new ArrayList<>();
     private Segment lastSegment;
     private final LinkedHashSet<String> places = new LinkedHashSet<>();
@@ -61,12 +70,20 @@ public final class GpxSession {
     private String stoppedKind, stoppedName;
     private long stoppedSince;
     private boolean inStop;
+    private boolean walking;
+    private float stopAnchorX, stopAnchorY;
+    private long stoppedMarkTime;
+    private final java.util.HashMap<String, Long> lastVisit = new java.util.HashMap<>();
 
     public float firstX = Float.NaN, firstY = Float.NaN;
     public float lastX = Float.NaN, lastY = Float.NaN;
 
     public void setData(RailData d) {
         data = d;
+    }
+
+    public void setJunctions(java.util.List<JunctionIndex.Junction> j) {
+        junctions = j;
     }
 
     public void start() {
@@ -76,7 +93,9 @@ public final class GpxSession {
         places.clear();
         stoppedKind = stoppedName = null;
         inStop = false;
+        walking = false;
         stoppedSince = 0L;
+        lastVisit.clear();
         firstX = firstY = lastX = lastY = Float.NaN;
         Log.d(TAG, "session started");
     }
@@ -122,55 +141,124 @@ public final class GpxSession {
 
     // ------------------------------------------------------------------ places
 
+    /**
+     * Stations and junctions, and whether the train stopped at them.
+     *
+     * A station is a place the train calls at; a junction is a place it passes over. Both
+     * get a timestamp, and both may be visited more than once on a trip, so a revisit more
+     * than ten minutes after the last one is recorded as a new visit rather than folded
+     * into the old.
+     *
+     * A stop is only a stop if the train stayed put: walking to the other end of the cab
+     * moves the fix tens of metres at walking pace, which is why the displacement from
+     * where the stop began is what decides, not speed alone.
+     */
     private void trackPlace(float x, float y, long timeMs, float speedMps) {
         if (data == null) return;
-        boolean stopped = speedMps <= STOPPED_MPS;
 
-        if (stopped) {
-            if (stoppedSince == 0L) stoppedSince = timeMs;
-        } else {
-            stoppedSince = 0L;
-        }
-
-        RailData.Wpt nearest = null;
-        float bestD = PLACE_RADIUS_M;
-        boolean nearestIsStation = false;
+        RailData.Wpt station = null;
+        float stationD = STATION_BUBBLE_M;
         for (RailData.Wpt w : data.wpts) {
-            boolean station = "G01".equals(w.group);
-            boolean junction = "G02".equals(w.group);
-            if (!station && !junction) continue;         // no crossings, no tunnels
+            if (!"G01".equals(w.group)) continue;
             float d = (float) Math.hypot(w.x - x, w.y - y);
-            if (d < bestD) {
-                bestD = d;
-                nearest = w;
-                nearestIsStation = station;
+            if (d < stationD) { stationD = d; station = w; }
+        }
+        JunctionIndex.Junction junction = null;
+        float junctionD = JUNCTION_RADIUS_M;
+        if (junctions != null) {
+            for (JunctionIndex.Junction j : junctions) {
+                float d = (float) Math.hypot(j.x - x, j.y - y);
+                if (d < junctionD) { junctionD = d; junction = j; }
             }
         }
 
-        if (nearest != null) {
-            String kind = nearestIsStation ? "station" : "junction";
-            String name = clean(nearest.name);
-            String key = kind + "|" + name;
-            if (places.add(key)) {
-                double[] ll = Projection.toLatLon(data.projection, nearest.x, nearest.y);
-                if (ll != null) recorder.notePlace(kind, name, ll[1], ll[0], timeMs);
-            }
-            // standing at a station is a call, not a pass; three seconds of stillness is
-            // the same threshold the PIS uses before it announces arrival
-            if (stopped && timeMs - stoppedSince > 3000L) {
-                if (!inStop || !name.equals(stoppedName)) {
-                    closeStop(timeMs);
-                    inStop = true;
-                    stoppedKind = kind;
-                    stoppedName = name;
-                    recorder.stoppedAt(kind, name, stoppedSince);
+        if (junction != null) {
+            maybeNote("junction", junction.name, junction.x, junction.y, timeMs);
+        }
+        if (station != null) {
+            maybeNote("station", clean(station.name), station.x, station.y, timeMs);
+        }
+
+        // Where are we standing, for the stop logic? A station bubble is a place; a
+        // junction is a point on the track and not somewhere a train waits to reverse.
+        String hereKind = station != null ? "station" : null;
+        String hereName = station != null ? clean(station.name) : null;
+
+        boolean slow = speedMps <= STOPPED_MPS;
+        boolean gone = speedMps >= MOVED_OFF_MPS;
+
+        if (slow && !inStop) {
+            inStop = true;
+            walking = false;
+            stoppedSince = timeMs;
+            stopAnchorX = x;
+            stopAnchorY = y;
+            stoppedKind = hereKind;
+            stoppedName = hereName;
+            stoppedMarkTime = timeMs;
+        } else if (inStop) {
+            float moved = (float) Math.hypot(x - stopAnchorX, y - stopAnchorY);
+            if (moved > WALK_LIMIT_M) {
+                // the fix has wandered - someone walking about the train, not a stop
+                if (!walking) {
+                    android.util.Log.d(TAG, "not a stop: moved " + Math.round(moved)
+                            + " m while slow");
                 }
+                walking = true;
+            }
+            if (gone || moved > STATION_BUBBLE_M * 2) {
+                long departed = timeMs;
+                boolean stood = timeMs - stoppedSince > 3000L;
+                if (!walking && stood) {
+                    if ("station".equals(stoppedKind) && stoppedName != null) {
+                        recorder.stoppedAt("station", stoppedName, stoppedSince);
+                        recorder.departedFrom("station", stoppedName, departed);
+                    } else {
+                        // a stop away from any station: its own marker, named for where
+                        // it happened so the file does not fill up with anonymous blobs
+                        String label = nearestPlaceName(stopAnchorX, stopAnchorY);
+                        int idx = recorder.addStop(label, stopAnchorX, stopAnchorY,
+                                stoppedSince, departed);
+                        if (idx < 0) {
+                            // already stopped here recently: move the departure instead
+                            recorder.departedFrom("stop", label, departed);
+                        }
+                    }
+                }
+                inStop = false;
+                walking = false;
             }
         }
+    }
 
-        if (!stopped && inStop) {
-            closeStop(timeMs);
+    /** Note a place, unless it is the same visit we already have. */
+    private void maybeNote(String kind, String name, float gx, float gy, long timeMs) {
+        String key = kind + "|" + name;
+        Long last = lastVisit.get(key);
+        if (last != null && timeMs - last < REVISIT_MS) return;
+        lastVisit.put(key, timeMs);
+        double[] ll = Projection.toLatLon(data.projection, gx, gy);
+        if (ll != null) recorder.notePlace(kind, name, ll[1], ll[0], timeMs);
+    }
+
+    /** Nearest named place to a stop, so the marker says something useful. */
+    private String nearestPlaceName(float x, float y) {
+        String best = "Stop";
+        float bestD = 600f;
+        if (junctions != null) {
+            for (JunctionIndex.Junction j : junctions) {
+                float d = (float) Math.hypot(j.x - x, j.y - y);
+                if (d < bestD) { bestD = d; best = j.name; }
+            }
         }
+        if (data != null) {
+            for (RailData.Wpt w : data.wpts) {
+                if (!"G01".equals(w.group)) continue;
+                float d = (float) Math.hypot(w.x - x, w.y - y);
+                if (d < bestD) { bestD = d; best = clean(w.name); }
+            }
+        }
+        return best.equals("Stop") ? "Stop" : "Near " + best;
     }
 
     private void closeStop(long timeMs) {
