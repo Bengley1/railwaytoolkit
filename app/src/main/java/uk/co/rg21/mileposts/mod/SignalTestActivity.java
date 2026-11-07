@@ -82,25 +82,37 @@ public class SignalTestActivity extends android.app.Activity implements SignalAu
         listenBtn.setOnClickListener(v -> toggleListening());
         root.addView(listenBtn, lp(pad, 0));
 
-        Button clip = new Button(this);
-        clip.setText("Save a 1.2 s sample now");
-        clip.setOnClickListener(v -> {
-            if (audio == null || !audio.isRunning()) {
-                status.setText("Start listening first");
-                return;
-            }
-            String name = audio.saveClip("manual");
-            addLog(System.currentTimeMillis(), "sample", 1f, 0, 0, 0, name);
-        });
-        root.addView(clip, lp(pad, 0));
+        // Press AFTER the sound: the microphone is always running, and this keeps the
+        // two seconds that have just gone - so the sample carries the sound itself.
+        text(root, "Hear a sound, then press which one it was:", 13f, 0xFF9AA1A8);
+
+        LinearLayout captures = new LinearLayout(this);
+        captures.setOrientation(LinearLayout.HORIZONTAL);
+        Button clearSample = new Button(this);
+        clearSample.setText("That was CLEAR");
+        clearSample.setOnClickListener(v -> capture(SignalAudio.CLEAR, "clear"));
+        Button warnSample = new Button(this);
+        warnSample.setText("That was WARNING");
+        warnSample.setOnClickListener(v -> capture(SignalAudio.WARNING, "warn"));
+        LinearLayout.LayoutParams half = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        captures.addView(clearSample, half);
+        captures.addView(warnSample, half);
+        root.addView(captures, lp(pad, 0));
+
+        Button other = new Button(this);
+        other.setText("That was something else");
+        other.setOnClickListener(v -> capture("Other", "other"));
+        root.addView(other, lp(pad, 0));
 
         text(root, "Detected", 15f, 0xFFEDEFF2);
         log = new LinearLayout(this);
         log.setOrientation(LinearLayout.VERTICAL);
         root.addView(log);
 
-        text(root, "Samples are kept in the app's files under signals/. The spoken\n"
-                 + "announcements are switched off while this screen listens.", 12f, 0xFF6B7178);
+        text(root, "Samples are kept in the app's files under signals/, named for what you\n"
+                 + "said they were. The spoken announcements are switched off while this\n"
+                 + "screen listens.", 12f, 0xFF6B7178);
 
         // PIS must not talk over the thing we are listening for
         getSharedPreferences("mileposts", MODE_PRIVATE).edit()
@@ -176,6 +188,17 @@ public class SignalTestActivity extends android.app.Activity implements SignalAu
                 && grant[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) {
             status.setText("Microphone allowed - press Start listening");
         }
+    }
+
+    /** Keep the last two seconds, labelled with what the user says it was. */
+    private void capture(String kind, String fileTag) {
+        if (audio == null || !audio.isRunning()) {
+            status.setText("Start listening first");
+            return;
+        }
+        String name = audio.saveClip(fileTag);
+        addLog(System.currentTimeMillis(), kind + " (by hand)", 1f, 0, 0, 0, name);
+        status.setText("Saved a " + kind + " sample");
     }
 
     // ------------------------------------------------------------------ callbacks

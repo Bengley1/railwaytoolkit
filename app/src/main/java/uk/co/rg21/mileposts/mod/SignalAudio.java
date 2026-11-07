@@ -40,7 +40,7 @@ public final class SignalAudio {
     public static final int SAMPLE_RATE = 16000;
     private static final int BLOCK = 512;                 // 32 ms
     private static final int RING_BLOCKS = 125;           // 4 s of history
-    private static final float PRE_SECONDS = 1.2f;
+    private static final float PRE_SECONDS = 2.0f;
     private static final float POST_SECONDS = 1.6f;
 
     /** Tone band for the AWS bell and horn. */
