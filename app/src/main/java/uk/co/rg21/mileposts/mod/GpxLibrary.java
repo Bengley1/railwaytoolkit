@@ -85,49 +85,115 @@ public final class GpxLibrary {
         public long totalSeconds;
     }
 
+    /** Where the scan looked, and what it found there - errors included. */
+    public static final class Scan {
+        public final List<Recording> recordings = new ArrayList<>();
+        public String source = "";
+        public String note = "";
+        public int folders;
+    }
+
     private GpxLibrary() {
     }
 
     // ------------------------------------------------------------------ finding
 
     /** Every GPX the app has written, wherever Settings sends them. */
-    public static List<Recording> load(Context ctx, SharedPreferences prefs) {
-        List<Recording> out = new ArrayList<>();
+    public static Scan scan(Context ctx, SharedPreferences prefs) {
+        Scan s = new Scan();
         String folder = prefs.getString("gpxFolderUri", "");
-        if (!folder.isEmpty()) {
+        String label = prefs.getString("gpxFolderName", "");
+        if (folder != null && !folder.isEmpty()) {
+            s.source = (label == null || label.isEmpty()) ? "chosen folder" : label;
             try {
-                readTree(ctx, Uri.parse(folder), out);
+                Uri tree = Uri.parse(folder);
+                if (!DocumentsContract.isTreeUri(tree)) {
+                    s.note = "The saved folder permission is no longer valid. "
+                            + "Choose the folder again in Settings.";
+                } else {
+                    readTree(ctx, tree, s, 0);
+                }
             } catch (Exception e) {
-                Log.d(TAG, "tree read failed: " + e.getMessage());
+                s.note = "Could not read that folder: " + e.getMessage();
+                Log.d(TAG, "tree read failed: " + e);
             }
         } else {
-            readDownloads(ctx, out);
+            s.source = "Downloads/Railway Toolkit";
+            readDownloads(ctx, s);
         }
-        return out;
+        if (s.recordings.isEmpty() && s.note.isEmpty()) {
+            s.note = "No .gpx files in " + s.source + " (" + s.folders
+                    + " folder" + (s.folders == 1 ? "" : "s") + " searched).";
+        }
+        Log.d(TAG, "scan " + s.source + ": " + s.recordings.size() + " files, "
+                + s.folders + " folders, note=" + s.note);
+        return s;
     }
 
-    private static void readTree(Context ctx, Uri tree, List<Recording> out) throws Exception {
+    /** Kept for callers that only want the list. */
+    public static List<Recording> load(Context ctx, SharedPreferences prefs) {
+        return scan(ctx, prefs).recordings;
+    }
+
+    /**
+     * Read a chosen folder, and one level beneath it.
+     *
+     * <p>Providers answer a query on the tree document's id with that folder's children, so
+     * that is what gets queried - not the tree URI itself, which some providers reject.
+     * Subfolders are followed one deep: a user who files recordings by month should not find
+     * the page empty.
+     */
+    private static void readTree(Context ctx, Uri tree, Scan s, int depth) throws Exception {
         ContentResolver cr = ctx.getContentResolver();
         String treeDoc = DocumentsContract.getTreeDocumentId(tree);
-        Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, treeDoc);
+        s.folders++;
+        readChildren(cr, tree, treeDoc, s, depth);
+    }
+
+    /** The children of one folder, and one level of folders inside it. */
+    private static void readChildren(ContentResolver cr, Uri tree, String docId,
+                                     Scan s, int depth) throws Exception {
+        Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId);
+        List<String> subfolders = new ArrayList<>();
         try (Cursor c = cr.query(children, new String[]{
                 DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-                DocumentsContract.Document.COLUMN_DISPLAY_NAME}, null, null, null)) {
-            if (c == null) return;
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE}, null, null, null)) {
+            if (c == null) {
+                if (s.note.isEmpty()) {
+                    s.note = "The provider returned nothing for " + s.source
+                            + "; the folder may need choosing again in Settings.";
+                }
+                return;
+            }
+            Log.d(TAG, "tree " + s.source + ": " + c.getCount() + " children in " + docId);
             while (c.moveToNext()) {
+                String id = c.getString(0);
                 String name = c.getString(1);
-                if (name == null || !name.toLowerCase(Locale.UK).endsWith(".gpx")) continue;
-                Uri doc = DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0));
+                String mime = c.getString(2);
+                if (name == null) continue;
+                if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
+                    if (depth < 1 && subfolders.size() < 20) subfolders.add(id);
+                    continue;
+                }
+                if (!name.toLowerCase(Locale.UK).endsWith(".gpx")) continue;
+                Uri doc = DocumentsContract.buildDocumentUriUsingTree(tree, id);
                 Recording r = parse(cr, doc, name);
                 if (r != null) {
                     r.file = name;
-                    out.add(r);
+                    s.recordings.add(r);
+                } else {
+                    Log.d(TAG, "could not read " + name);
                 }
             }
         }
+        for (String id : subfolders) {
+            s.folders++;
+            readChildren(cr, tree, id, s, depth + 1);
+        }
     }
 
-    private static void readDownloads(Context ctx, List<Recording> out) {
+    private static void readDownloads(Context ctx, Scan s) {
         ContentResolver cr = ctx.getContentResolver();
         String[] projection = {MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME};
         String where = MediaStore.MediaColumns.RELATIVE_PATH + " LIKE ? AND "
@@ -144,7 +210,7 @@ public final class GpxLibrary {
                 Recording r = parse(cr, uri, name);
                 if (r != null) {
                     r.file = name;
-                    out.add(r);
+                    s.recordings.add(r);
                 }
             }
         } catch (Exception e) {

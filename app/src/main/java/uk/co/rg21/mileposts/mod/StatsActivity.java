@@ -77,12 +77,12 @@ public class StatsActivity extends Activity {
         summary.setText("Reading recordings…");
         refresh.setEnabled(false);
         new Thread(() -> {
-            List<GpxLibrary.Recording> files;
+            GpxLibrary.Scan scan;
             GpxLibrary.Totals totals;
             try {
-                files = GpxLibrary.load(this,
+                scan = GpxLibrary.scan(this,
                         getSharedPreferences("mileposts", MODE_PRIVATE));
-                totals = GpxLibrary.total(files);
+                totals = GpxLibrary.total(scan.recordings);
             } catch (Exception e) {
                 ui.post(() -> {
                     summary.setText("Could not read the recordings: " + e.getMessage());
@@ -90,22 +90,24 @@ public class StatsActivity extends Activity {
                 });
                 return;
             }
-            ui.post(() -> show(files, totals));
+            ui.post(() -> show(scan, totals));
         }, "stats").start();
     }
 
-    private void show(List<GpxLibrary.Recording> files, GpxLibrary.Totals t) {
+    private void show(GpxLibrary.Scan scan, GpxLibrary.Totals t) {
         // drop everything below the refresh button, then redraw
         while (root.getChildCount() > 2) root.removeViewAt(2);
         refresh.setEnabled(true);
 
         if (t.files == 0) {
-            summary.setText("No recordings found. Save one, then refresh.");
+            summary.setText("Nothing to count in " + scan.source + ".\n\n"
+                    + (scan.note.isEmpty() ? "Save a recording, then refresh." : scan.note));
             return;
         }
         summary.setText(String.format(Locale.UK,
-                "%d recordings · %,d points · last read %s",
-                t.files, (long) t.points, new java.text.SimpleDateFormat("HH:mm", Locale.UK)
+                "%d recordings from %s · %,d points · read %s",
+                t.files, scan.source, (long) t.points,
+                new java.text.SimpleDateFormat("HH:mm", Locale.UK)
                         .format(new java.util.Date())));
 
         card("Distance", String.format(Locale.UK, "%,.0f miles", t.km * 0.621371),
