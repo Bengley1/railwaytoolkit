@@ -74,6 +74,9 @@ public class SettingsActivity extends Activity {
         done.setOnClickListener(v -> finish());
 
         setContentView(scroll);
+        // start at the top: a recreated screen kept the previous scroll offset and left
+        // the first card clipped under the title
+        scroll.post(() -> scroll.scrollTo(0, 0));
     }
 
     // ---------------------------------------------------------------- sections
@@ -148,7 +151,7 @@ public class SettingsActivity extends Activity {
         LinearLayout card = card(root, "Display", null);
 
         CheckBox chainage = new CheckBox(this);
-        chainage.setText("Mileage as chainage");
+        chainage.setText("Mileage in decimal");
         chainage.setChecked(prefs.getBoolean("decimalMiles", false));
         chainage.setOnCheckedChangeListener((v, c) ->
                 prefs.edit().putBoolean("decimalMiles", c).apply());
