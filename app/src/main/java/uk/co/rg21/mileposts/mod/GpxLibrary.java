@@ -539,7 +539,9 @@ public final class GpxLibrary {
         Set<String> uniqueJunctions = new HashSet<>();
 
         Date d = new Date();
-        SimpleDateFormat month = new SimpleDateFormat("MMM yy", Locale.UK);
+        // yyyy-MM sorts as a calendar; "Nov 26" sorts alphabetically, which put
+        // April before December and made the bars meaningless
+        SimpleDateFormat month = new SimpleDateFormat("yyyy-MM", Locale.UK);
 
         for (Recording r : list) {
             t.km += r.km;
