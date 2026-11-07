@@ -121,11 +121,8 @@ public class StatsActivity extends Activity {
 
         card("Fastest sustained (1 mile)", String.format(Locale.UK, "%,.1f mph", t.maxMph),
                 (t.maxMphName.isEmpty() ? "" : "on " + t.maxMphName)
-                        + "\nmeasured from the track, not from the file's speed values");
-
-        card("Peak (10 seconds)", String.format(Locale.UK, "%,.1f mph", t.maxPeakMph),
-                (t.maxPeakName.isEmpty() ? "" : "on " + t.maxPeakName)
-                        + "\nshorter windows read high: position scatter counts as movement");
+                        + "\nmeasured over a mile of track: shorter windows count position"
+                        + " scatter as speed, longer ones average the peak away");
 
         card("Average when moving", String.format(Locale.UK, "%,.1f mph", t.maxAvgMph),
                 t.farthestName.isEmpty() ? "" : "on " + t.farthestName);
