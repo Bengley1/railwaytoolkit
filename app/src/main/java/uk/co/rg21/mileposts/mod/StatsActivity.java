@@ -136,6 +136,7 @@ public class StatsActivity extends Activity {
                             : "\non " + t.longestStopRecording));
         }
 
+        locoDistanceCard(t);
         ranked("Locomotives", t.locoCounts, "recordings");
         ranked("Headcodes", t.headcodes, "recordings");
         ranked("Most travelled routes", t.routes, "recordings");
@@ -234,6 +235,25 @@ public class StatsActivity extends Activity {
         }
         root.addView(card, lp);
         return card;
+    }
+
+    /** Distance driven by each locomotive, split at the reversals in each recording. */
+    private void locoDistanceCard(GpxLibrary.Totals t) {
+        if (t.kmByLoco.isEmpty()) return;
+        LinearLayout card = card("Distance driven", "", "");
+        int i = 0;
+        for (java.util.Map.Entry<String, Double> e : t.kmByLoco.entrySet()) {
+            i++;
+            Integer runs = t.runsByLoco.get(e.getKey());
+            TextView row = new TextView(this);
+            row.setText(String.format(Locale.UK, "%d. %s \u2014 %,.0f miles  (%d recording%s)",
+                    i, e.getKey(), e.getValue() * 0.621371, runs == null ? 0 : runs,
+                    runs != null && runs == 1 ? "" : "s"));
+            row.setTextSize(13f);
+            row.setTextColor(i == 1 ? 0xFF4DD0E1 : 0xFFB9C0C7);
+            row.setPadding(0, 3, 0, 3);
+            card.addView(row);
+        }
     }
 
     private void ranked(String title, Map<String, Integer> values, String unit) {

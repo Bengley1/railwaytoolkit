@@ -55,6 +55,8 @@ public final class GpxLibrary {
         public int stops;
         public final Set<String> stations = new HashSet<>();
         public final Set<String> junctions = new HashSet<>();
+        /** Distance each listed locomotive drove: they change ends at a reversal. */
+        public final java.util.Map<String, Double> locoKm = new java.util.LinkedHashMap<>();
         public final List<String> stationVisits = new ArrayList<>();
         public final List<String> junctionVisits = new ArrayList<>();
         public String file;
@@ -85,6 +87,8 @@ public final class GpxLibrary {
         public final Map<String, Integer> stationVisits = new LinkedHashMap<>();
         public final Map<String, Integer> junctionVisits = new LinkedHashMap<>();
         public final Map<String, Integer> locoCounts = new LinkedHashMap<>();
+        public final Map<String, Double> kmByLoco = new LinkedHashMap<>();
+        public final Map<String, Integer> runsByLoco = new LinkedHashMap<>();
         public final Map<String, Integer> headcodes = new LinkedHashMap<>();
         public final Map<String, Double> kmByMonth = new java.util.TreeMap<>();
         public final Map<String, Integer> routes = new LinkedHashMap<>();
@@ -467,6 +471,89 @@ public final class GpxLibrary {
 
         r.maxPeakMps = Math.min(peakOver(step, gap, 10.0), 90.0);
         r.maxSustainedMps = Math.min(peakOverDistance(step, gap, 1609.0), 90.0);
+
+        shareBetweenLocos(r, lats, lons, whens, step, gap);
+    }
+
+    /**
+     * Split the distance between the locomotives listed for the recording.
+     *
+     * <p>The convention is that the first is driven out, and at each reversal - the train
+     * comes to a stand and then heads back the other way - the other one takes over, and so
+     * on alternately. A recording naming one locomotive therefore gives it the whole shift.
+     */
+    private static void shareBetweenLocos(Recording r, java.util.List<Double> lats,
+                                          java.util.List<Double> lons,
+                                          java.util.List<Long> whens,
+                                          double[] step, double[] gap) {
+        java.util.List<String> locos = new ArrayList<>();
+        if (r.loco1 != null && !r.loco1.isEmpty()) locos.add(r.loco1);
+        if (r.loco2 != null && !r.loco2.isEmpty()) locos.add(r.loco2);
+        if (locos.isEmpty()) return;
+
+        int n = lats.size();
+        double[] cum = new double[n];
+        for (int i = 1; i < n; i++) cum[i] = cum[i - 1] + step[i];
+
+        java.util.List<Integer> reversals = reversals(lats, lons, whens, step, gap);
+
+        double[] perLoco = new double[locos.size()];
+        int loco = 0;
+        int from = 0;
+        for (int rev : reversals) {
+            perLoco[loco] += cum[Math.min(rev, n - 1)] - cum[from];
+            from = rev;
+            loco = (loco + 1) % locos.size();
+        }
+        perLoco[loco] += cum[n - 1] - cum[Math.min(from, n - 1)];
+
+        for (int i = 0; i < locos.size(); i++) {
+            Double had = r.locoKm.get(locos.get(i));
+            r.locoKm.put(locos.get(i), (had == null ? 0 : had) + perLoco[i] / 1000.0);
+        }
+    }
+
+    /**
+     * Where the train turned round: a stand of some seconds, with the track leaving it in
+     * the opposite direction to the way it arrived.
+     */
+    private static java.util.List<Integer> reversals(java.util.List<Double> lats,
+                                                     java.util.List<Double> lons,
+                                                     java.util.List<Long> whens,
+                                                     double[] step, double[] gap) {
+        java.util.List<Integer> out = new ArrayList<>();
+        int n = lats.size();
+        int i = 1;
+        while (i < n) {
+            boolean slow = gap[i] > 0 && step[i] / gap[i] < 1.0;
+            if (!slow) { i++; continue; }
+
+            int j = i;
+            double standSeconds = 0;
+            while (j < n && gap[j] > 0 && step[j] / gap[j] < 1.5) {
+                standSeconds += gap[j];
+                j++;
+            }
+            if (standSeconds >= 15 && i >= 3 && j < n - 3) {
+                double before = bearing(lats, lons, Math.max(0, i - 8), i - 1);
+                double after = bearing(lats, lons, j, Math.min(n - 1, j + 8));
+                double turn = Math.abs(((after - before + 540) % 360) - 180);
+                if (turn > 120) out.add(j);
+            }
+            i = Math.max(i + 1, j);
+        }
+        return out;
+    }
+
+    /** Compass bearing of the track between two indices, in degrees. */
+    private static double bearing(java.util.List<Double> lats, java.util.List<Double> lons,
+                                  int from, int to) {
+        double lat1 = lats.get(from), lon1 = lons.get(from);
+        double lat2 = lats.get(to), lon2 = lons.get(to);
+        double dy = lat2 - lat1;
+        double dx = (lon2 - lon1) * Math.cos(Math.toRadians((lat1 + lat2) / 2));
+        double deg = Math.toDegrees(Math.atan2(dx, dy));
+        return (deg + 360) % 360;
     }
 
     /** Fastest average speed over a window of this many seconds. */
@@ -565,7 +652,7 @@ public final class GpxLibrary {
      * files that were not there before, are read.
      */
     static final class Cache {
-        static final String FILE = "stats_cache.txt";
+        static final String FILE = "stats_cache2.txt";
 
         static java.util.Map<String, Recording> load(Context ctx) {
             java.util.Map<String, Recording> out = new java.util.HashMap<>();
@@ -617,8 +704,31 @@ public final class GpxLibrary {
               .append(r.stops).append('\t').append(r.longestStopSeconds).append('\t')
               .append(tab(r.longestStopName)).append('\t')
               .append(counts(r.stationVisits)).append('\t')
-              .append(counts(r.junctionVisits));
+              .append(counts(r.junctionVisits)).append('\t')
+              .append(locoDistances(r.locoKm));
             return sb.toString();
+        }
+
+        private static String locoDistances(java.util.Map<String, Double> km) {
+            StringBuilder sb = new StringBuilder();
+            for (java.util.Map.Entry<String, Double> e : km.entrySet()) {
+                if (sb.length() > 0) sb.append(';');
+                sb.append(e.getKey().replace(';', ',')).append('=')
+                  .append(String.format(java.util.Locale.UK, "%.4f", e.getValue()));
+            }
+            return sb.toString();
+        }
+
+        private static void readLocoDistances(String text, java.util.Map<String, Double> out) {
+            if (text == null || text.isEmpty()) return;
+            for (String part : text.split(";")) {
+                int eq = part.lastIndexOf('=');
+                if (eq <= 0) continue;
+                try {
+                    out.put(part.substring(0, eq), Double.parseDouble(part.substring(eq + 1)));
+                } catch (NumberFormatException ignored) {
+                }
+            }
         }
 
         private static String counts(java.util.List<String> visits) {
@@ -676,6 +786,7 @@ public final class GpxLibrary {
                 r.longestStopName = f[16];
                 expand(f[17], r.stationVisits);
                 expand(f[18], r.junctionVisits);
+                if (f.length > 19) readLocoDistances(f[19], r.locoKm);
                 for (String s : r.stationVisits) r.stations.add(s);
                 for (String j : r.junctionVisits) r.junctions.add(j);
                 return r;
@@ -756,6 +867,12 @@ public final class GpxLibrary {
                 Integer n = junctions.get(j);
                 junctions.put(j, n == null ? 1 : n + 1);
             }
+            for (Map.Entry<String, Double> le : r.locoKm.entrySet()) {
+                Double had = t.kmByLoco.get(le.getKey());
+                t.kmByLoco.put(le.getKey(), (had == null ? 0 : had) + le.getValue());
+                Integer runs = t.runsByLoco.get(le.getKey());
+                t.runsByLoco.put(le.getKey(), runs == null ? 1 : runs + 1);
+            }
             if (!r.loco1.isEmpty()) {
                 Integer n = locos.get(r.loco1);
                 locos.put(r.loco1, n == null ? 1 : n + 1);
@@ -790,7 +907,22 @@ public final class GpxLibrary {
         t.locoCounts.putAll(sorted(locos, 8));
         t.headcodes.putAll(sorted(headcodes, 8));
         t.routes.putAll(sorted(routes, 5));
+        t.kmByLoco.putAll(byDistance(t.kmByLoco, 10));
         return t;
+    }
+
+    /** Furthest first. */
+    private static Map<String, Double> byDistance(Map<String, Double> in, int limit) {
+        List<Map.Entry<String, Double>> list = new ArrayList<>(in.entrySet());
+        list.sort((a, b) -> {
+            int c = b.getValue().compareTo(a.getValue());
+            return c != 0 ? c : a.getKey().compareTo(b.getKey());
+        });
+        Map<String, Double> out = new LinkedHashMap<>();
+        for (int i = 0; i < Math.min(limit, list.size()); i++) {
+            out.put(list.get(i).getKey(), list.get(i).getValue());
+        }
+        return out;
     }
 
     /** Most frequent first, but only the ones worth showing. */
