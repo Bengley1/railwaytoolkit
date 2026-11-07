@@ -74,8 +74,8 @@ public class SignalTestActivity extends android.app.Activity implements SignalAu
 
         levelView = text(root, "level --   tone --   pitch --", 13f, 0xFF9AA1A8);
 
-        clearBar = meter(root, "AWS Clear", 0xFF4DD0E1);
-        warningBar = meter(root, "AWS Warning", 0xFFFFB74D);
+        clearBar = meter(root, "Level now (10 dB triggers)", 0xFF4DD0E1);
+        warningBar = meter(root, "Highest since start", 0xFFFFB74D);
 
         listenBtn = new Button(this);
         listenBtn.setText("Start listening");
@@ -84,6 +84,8 @@ public class SignalTestActivity extends android.app.Activity implements SignalAu
 
         // Press AFTER the sound: the microphone is always running, and this keeps the
         // two seconds that have just gone - so the sample carries the sound itself.
+        text(root, "The detector listens for a burst of 2.5-8 kHz energy standing 10 dB\n"
+                 + "above the cab's noise - measured from your own recordings.", 12f, 0xFF9AA1A8);
         text(root, "Hear a sound, then press which one it was:", 13f, 0xFF9AA1A8);
 
         LinearLayout captures = new LinearLayout(this);
@@ -213,13 +215,17 @@ public class SignalTestActivity extends android.app.Activity implements SignalAu
     // ------------------------------------------------------------------ callbacks
 
     @Override
-    public void onLevel(float levelDb, float tonality, float peakHz) {
+    public void onLevel(float floorDb, float marginDb, float lowDb, float midDb, float hiDb) {
         ui.post(() -> {
-            levelView.setText(String.format("level %.0f dB   tone %.2f   pitch %.0f Hz\n%s",
-                    levelDb, tonality, peakHz,
+            // margin is the number that matters: how far the high band has risen above the
+            // cab's own noise. 10 dB is the trigger.
+            levelView.setText(String.format(
+                    "floor %.0f dB   margin %.0f dB   low %.0f  mid %.0f  high %.0f\n%s",
+                    floorDb, marginDb, lowDb, midDb, hiDb,
                     audio == null ? "" : audio.samples.line()));
-            warningBar.setProgress((int) (tonality * 100));
-            clearBar.setProgress((int) (tonality * 100));
+            int pct = Math.max(0, Math.min(100, (int) (marginDb * 100 / 25)));
+            clearBar.setProgress(pct);
+            warningBar.setProgress(pct);
         });
     }
 
@@ -229,7 +235,7 @@ public class SignalTestActivity extends android.app.Activity implements SignalAu
             stampPlace(e);
             events.add(e);
             addLog(e.timeMs, e.kind == null ? "unsure" : e.kind, e.confidence,
-                    e.durationMs, e.meanHz, e.peakDb, e.clip);
+                    e.durationMs, e.marginDb, e.midDb, e.clip);
             if (e.kind == null) askWhatItWas(e);
         });
     }
@@ -251,8 +257,9 @@ public class SignalTestActivity extends android.app.Activity implements SignalAu
     private void askWhatItWas(SignalAudio.Event e) {
         new AlertDialog.Builder(this)
                 .setTitle("What was that?")
-                .setMessage(String.format("Heard %d ms at %.0f Hz, confidence %.0f%%.",
-                        e.durationMs, e.meanHz, e.confidence * 100))
+                .setMessage(String.format("Heard %d ms, %.0f dB above the noise,"
+                                + " confidence %.0f%%.",
+                        e.durationMs, e.marginDb, e.confidence * 100))
                 .setPositiveButton(SignalAudio.CLEAR, (d, w) -> judged(e, SignalAudio.CLEAR))
                 .setNeutralButton(SignalAudio.WARNING, (d, w) -> judged(e, SignalAudio.WARNING))
                 .setNegativeButton("Ignore", (d, w) -> judged(e, "Ignored"))
@@ -261,8 +268,8 @@ public class SignalTestActivity extends android.app.Activity implements SignalAu
 
     private void judged(SignalAudio.Event e, String kind) {
         e.kind = kind;
-        addLog(e.timeMs, kind + " (by hand)", e.confidence, e.durationMs, e.meanHz,
-                e.peakDb, e.clip);
+        addLog(e.timeMs, kind + " (by hand)", e.confidence, e.durationMs, e.marginDb,
+                e.midDb, e.clip);
     }
 
     // ------------------------------------------------------------------ ui bits
@@ -297,7 +304,7 @@ public class SignalTestActivity extends android.app.Activity implements SignalAu
                         float hz, float db, String clip) {
         String time = android.text.format.DateFormat.format("HH:mm:ss", when).toString();
         String line = String.format("%s  %s  %.0f%%", time, what, confidence * 100);
-        if (durationMs > 0) line += String.format("  %d ms  %.0f Hz  %.0f dB",
+        if (durationMs > 0) line += String.format("  %d ms  %.0f dB margin  mid %.0f",
                 durationMs, hz, db);
         if (clip != null) line += "  " + clip;
         TextView t = new TextView(this);
