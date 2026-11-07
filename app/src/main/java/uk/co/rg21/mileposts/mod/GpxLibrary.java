@@ -408,9 +408,9 @@ public final class GpxLibrary {
                     } else if ("headcode".equals(tag)) {
                         r.headcode = p.nextText().trim();
                     } else if ("loco1".equals(tag)) {
-                        r.loco1 = p.nextText().trim();
+                        r.loco1 = cleanLoco(p.nextText());
                     } else if ("loco2".equals(tag)) {
-                        r.loco2 = p.nextText().trim();
+                        r.loco2 = cleanLoco(p.nextText());
                     } else if ("started".equals(tag)) {
                         r.startMs = localTime(p.nextText());
                     } else if ("ended".equals(tag)) {
@@ -641,6 +641,19 @@ public final class GpxLibrary {
         return best;
     }
 
+    /**
+     * The vehicle's number, without whatever was written after it.
+     *
+     * <p>A recording may be titled "43303 (missed Carnforth to Carnforth)" - the note
+     * describes the run, not the locomotive, and has no place in a list of numbers.
+     */
+    static String cleanLoco(String s) {
+        if (s == null) return "";
+        int cut = s.indexOf('(');
+        if (cut > 0) s = s.substring(0, cut);
+        return s.trim();
+    }
+
     private static double num(String s) {
         try {
             return Double.parseDouble(s);
@@ -764,7 +777,8 @@ public final class GpxLibrary {
                 int eq = part.lastIndexOf('=');
                 if (eq <= 0) continue;
                 try {
-                    out.put(part.substring(0, eq), Double.parseDouble(part.substring(eq + 1)));
+                    out.put(cleanLoco(part.substring(0, eq)),
+                            Double.parseDouble(part.substring(eq + 1)));
                 } catch (NumberFormatException ignored) {
                 }
             }
@@ -811,8 +825,8 @@ public final class GpxLibrary {
                 r.modified = Long.parseLong(f[2]);
                 r.name = f[3];
                 r.headcode = f[4];
-                r.loco1 = f[5];
-                r.loco2 = f[6];
+                r.loco1 = cleanLoco(f[5]);
+                r.loco2 = cleanLoco(f[6]);
                 r.startMs = Long.parseLong(f[7]);
                 r.endMs = Long.parseLong(f[8]);
                 r.points = Integer.parseInt(f[9]);
