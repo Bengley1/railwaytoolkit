@@ -237,13 +237,55 @@ public class StatsActivity extends Activity {
         return card;
     }
 
-    /** Distance driven by each locomotive, furthest first. */
+    /**
+     * Distance driven by each locomotive, furthest first.
+     *
+     * <p>Ten to begin with, and the whole list for the asking: a fleet list is long, but it
+     * is the number you came to the page for.
+     */
     private void locoDistanceCard(GpxLibrary.Totals t) {
         if (t.kmByLoco.isEmpty()) return;
+
         LinearLayout card = card("Distance driven", "", "");
+        LinearLayout rows = new LinearLayout(this);
+        rows.setOrientation(LinearLayout.VERTICAL);
+        card.addView(rows);
+
+        TextView toggle = new TextView(this);
+        toggle.setTextSize(12f);
+        toggle.setTextColor(0xFF4DD0E1);
+        toggle.setPadding(0, (int) (6 * getResources().getDisplayMetrics().density), 0, 0);
+        card.addView(toggle);
+
+        final boolean[] expanded = {false};
+        Runnable render = () -> {
+            rows.removeAllViews();
+            int shown = expanded[0] ? t.kmByLoco.size() : Math.min(10, t.kmByLoco.size());
+            fillLocoRows(rows, t, shown);
+            if (t.kmByLoco.size() > 10) {
+                toggle.setText(expanded[0]
+                        ? "Show fewer"
+                        : "Show all " + t.kmByLoco.size() + " locomotives");
+            } else {
+                toggle.setVisibility(android.view.View.GONE);
+            }
+        };
+
+        Runnable flip = () -> {
+            expanded[0] = !expanded[0];
+            render.run();
+        };
+        toggle.setOnClickListener(v -> flip.run());
+        card.setOnClickListener(v -> flip.run());
+        render.run();
+    }
+
+    /** The rows themselves, in three fixed columns so the figures line up. */
+    private void fillLocoRows(LinearLayout rows, GpxLibrary.Totals t, int shown) {
         float dp = getResources().getDisplayMetrics().density;
         int i = 0;
         for (java.util.Map.Entry<String, Double> e : t.kmByLoco.entrySet()) {
+            if (i >= shown) break;
             i++;
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
@@ -273,7 +315,7 @@ public class StatsActivity extends Activity {
                     0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
             row.addView(distance, dlp);
 
-            card.addView(row);
+            rows.addView(row);
         }
     }
 
