@@ -27,14 +27,14 @@ public final class GpxSession {
     /** A station counts as being at it within this distance - the same "bubble" the PIS uses. */
     private static final float STATION_BUBBLE_M = 200f;
     /** Junctions sit on the track, so they need a much tighter radius than a station. */
-    private static final float JUNCTION_RADIUS_M = 150f;
+    private static final float JUNCTION_RADIUS_M = 75f;
     /** Speed at which the train has properly left, as opposed to someone walking. */
     private static final float MOVED_OFF_MPS = 3.0f;
     /** Displacement from where a stop began that means it was not a stop at all. */
     private static final float WALK_LIMIT_M = 45f;
     /** A place is only entered again after the train has gone this far past it. */
     private static final float EXIT_MARGIN_STATION = 450f;
-    private static final float EXIT_MARGIN_JUNCTION = 400f;
+    private static final float EXIT_MARGIN_JUNCTION = 300f;
 
     /** One ELR, from where we joined it to where we left. */
     public static final class Segment {
@@ -73,6 +73,8 @@ public final class GpxSession {
     private boolean inStop;
     private boolean walking;
     private float stopAnchorX, stopAnchorY;
+    /** Previous fix, so junction distance is measured to the track, not to a sample. */
+    private float prevFixX = Float.NaN, prevFixY = Float.NaN;
     private long stoppedMarkTime;
     private final java.util.HashMap<String, Boolean> inside = new java.util.HashMap<>();
     /** The station bubble we are currently in, written on exit only if it was a pass. */
@@ -110,6 +112,7 @@ public final class GpxSession {
         stoppedSince = 0L;
         inside.clear();
         stopVisits.clear();
+        prevFixX = prevFixY = Float.NaN;
         stationKey = "";
         stationStopped = false;
         firstX = firstY = lastX = lastY = Float.NaN;
@@ -157,6 +160,18 @@ public final class GpxSession {
 
     // ------------------------------------------------------------------ places
 
+    /** Shortest distance from a point to a line segment, in metres. */
+    private static float distanceToSegment(float px, float py,
+                                           float ax, float ay, float bx, float by) {
+        float dx = bx - ax, dy = by - ay;
+        float len2 = dx * dx + dy * dy;
+        if (len2 <= 0.0001f) return (float) Math.hypot(px - ax, py - ay);
+        float t = ((px - ax) * dx + (py - ay) * dy) / len2;
+        if (t < 0f) t = 0f;
+        else if (t > 1f) t = 1f;
+        return (float) Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+    }
+
     /**
      * Stations and junctions, and whether the train stopped at them.
      *
@@ -175,11 +190,16 @@ public final class GpxSession {
             float d = (float) Math.hypot(w.x - x, w.y - y);
             if (d < stationD) { stationD = d; station = w; }
         }
+        // Measured to the line between the previous fix and this one: at line speed a
+        // one-second sample is 56 m apart, so a point-only test can step clean over a
+        // tight radius, and a loose one reaches across parallel tracks.
         JunctionIndex.Junction junction = null;
         float junctionD = JUNCTION_RADIUS_M;
         if (junctions != null) {
             for (JunctionIndex.Junction j : junctions) {
-                float d = (float) Math.hypot(j.x - x, j.y - y);
+                float d = Float.isNaN(prevFixX)
+                        ? (float) Math.hypot(j.x - x, j.y - y)
+                        : distanceToSegment(j.x, j.y, prevFixX, prevFixY, x, y);
                 if (d < junctionD) { junctionD = d; junction = j; }
             }
         }
@@ -195,6 +215,8 @@ public final class GpxSession {
         if (junction == null || junctionD > EXIT_MARGIN_JUNCTION) {
             leaveAllStarting("junction|");
         }
+        prevFixX = x;
+        prevFixY = y;
 
         // A station marker means "passed". A stop is its own numbered marker, so the
         // station is written on the way OUT, and only if the train never stood there -
