@@ -57,7 +57,6 @@ public class SettingsActivity extends Activity {
 
         repairFolderName();
         buildToolsSection(root);
-        buildSignalsSection(root);
         buildRecordingSection(root);
 
         Button done = new Button(this);
@@ -149,17 +148,6 @@ public class SettingsActivity extends Activity {
     }
 
     // ---------------------------------------------------------------- cards
-
-    /** The signal detector's bench, until it earns a place in the recording. */
-    private void buildSignalsSection(LinearLayout root) {
-        LinearLayout card = card(root, "Signals",
-                "Listens for the AWS clear and warning tones and keeps a sample of each."
-                + " Not yet written into recordings.");
-
-        Button open = button(card, "Signal sound test");
-        open.setOnClickListener(v -> startActivity(
-                new android.content.Intent(this, SignalTestActivity.class)));
-    }
 
     /** Display and the tools that used to sit in the map's overflow menu. */
     private void buildToolsSection(LinearLayout root) {
