@@ -157,6 +157,8 @@ public class MainActivity extends Activity implements LocationListener {
     private static final long GPS_LOST_MS = 15000L;
     /** Movement above this resumes a paused recording by itself (7 mph). */
     private static final float AUTO_RESUME_MPS = 3.13f;
+    /** Notification id for the "recording saved" note. */
+    private static final int NOTIFY_SAVED = 4201;
     /** Being within this many metres of a tunnel feature counts as being in it. */
     private static final float IN_TUNNEL_RADIUS_M = 300f;
     /** A tunnel this far ahead on our ELR arms the GPS-loss check (miles). */
@@ -3538,31 +3540,64 @@ public class MainActivity extends Activity implements LocationListener {
                 .trim();
     }
 
+    /**
+     * Say the file is written, without standing in the way.
+     *
+     * A dialog asking Done or Share was a step for its own sake: the file is already on
+     * disk by then. A notification reports the same facts, quietly, and the recording
+     * buttons are free to start the next run.
+     */
     private void shareOrDone(android.net.Uri uri, String name, String csvWhere,
                              String where, String problem) {
-        StringBuilder msg = new StringBuilder();
-        msg.append(name).append("\n\n").append(where).append("\n");
-        if (problem != null) {
-            msg.append("\nYour chosen folder refused the file (")
-               .append(problem).append("), so this copy went to Downloads.\n");
-        }
-        msg.append("\nCSV kept in: ").append(csvWhere).append("\n");
-        msg.append("\nShare the GPX to Google Drive, or open it in Google Earth.");
+        String text = where + " \u00b7 CSV in " + csvWhere;
+        if (problem != null) text = "Saved to Downloads (your folder refused it: " + problem + ")";
 
-        new android.app.AlertDialog.Builder(this)
-                .setTitle("Saved")
-                .setMessage(msg.toString())
-                .setPositiveButton("Share", (d, w) -> {
-                    android.content.Intent i = new android.content.Intent(
-                            android.content.Intent.ACTION_SEND);
-                    i.setType("application/gpx+xml");
-                    i.putExtra(android.content.Intent.EXTRA_STREAM, uri);
-                    i.putExtra(android.content.Intent.EXTRA_SUBJECT, name);
-                    i.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                    startActivity(android.content.Intent.createChooser(i, "Share recording"));
-                })
-                .setNegativeButton("Done", null)
-                .show();
+        android.app.NotificationManager nm =
+                (android.app.NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        if (nm == null) {
+            toast("Saved: " + name);
+            return;
+        }
+        if (android.os.Build.VERSION.SDK_INT >= 26) {
+            android.app.NotificationChannel ch = new android.app.NotificationChannel(
+                    "saved", "Saved recordings", android.app.NotificationManager.IMPORTANCE_LOW);
+            ch.setDescription("Confirms a recording has been written to storage");
+            nm.createNotificationChannel(ch);
+        }
+
+        android.app.PendingIntent open = android.app.PendingIntent.getActivity(this, 0,
+                new android.content.Intent(this, MainActivity.class),
+                android.app.PendingIntent.FLAG_IMMUTABLE
+                        | android.app.PendingIntent.FLAG_UPDATE_CURRENT);
+
+        // Share stays available as an action, so the dialog was not the only way to send it.
+        android.app.PendingIntent share = android.app.PendingIntent.getActivity(this, 1,
+                new android.content.Intent(this, MainActivity.class)
+                        .setAction(android.content.Intent.ACTION_SEND)
+                        .setType("application/gpx+xml")
+                        .putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                        .putExtra(android.content.Intent.EXTRA_SUBJECT, name)
+                        .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION),
+                android.app.PendingIntent.FLAG_IMMUTABLE
+                        | android.app.PendingIntent.FLAG_UPDATE_CURRENT);
+
+        android.app.Notification n = new android.app.Notification.Builder(this, "saved")
+                .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                .setContentTitle("Recording saved")
+                .setContentText(name)
+                .setStyle(new android.app.Notification.BigTextStyle().bigText(
+                        name + "\n" + text))
+                .setContentIntent(open)
+                .addAction(new android.app.Notification.Action.Builder(
+                        null, "Share", share).build())
+                .setAutoCancel(true)
+                .build();
+        nm.notify(NOTIFY_SAVED, n);
+        android.util.Log.d("GpxDbg", "notified saved " + name + " to " + where);
+    }
+
+    private void toast(String text) {
+        android.widget.Toast.makeText(this, text, android.widget.Toast.LENGTH_LONG).show();
     }
 
     private void resetGpxButtons() {
