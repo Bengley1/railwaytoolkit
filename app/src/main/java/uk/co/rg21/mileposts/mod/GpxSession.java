@@ -75,6 +75,12 @@ public final class GpxSession {
     private float stopAnchorX, stopAnchorY;
     private long stoppedMarkTime;
     private final java.util.HashMap<String, Boolean> inside = new java.util.HashMap<>();
+    /** The station bubble we are currently in, written on exit only if it was a pass. */
+    private String stationKey = "";
+    private String stationName = "";
+    private float stationX, stationY;
+    private long stationSince;
+    private boolean stationStopped;
     private final java.util.HashMap<String, Integer> stopVisits = new java.util.HashMap<>();
     private java.util.List<PlaceIndex.Place> places;
 
@@ -104,6 +110,8 @@ public final class GpxSession {
         stoppedSince = 0L;
         inside.clear();
         stopVisits.clear();
+        stationKey = "";
+        stationStopped = false;
         firstX = firstY = lastX = lastY = Float.NaN;
         Log.d(TAG, "session started");
     }
@@ -190,15 +198,35 @@ public final class GpxSession {
             leaveAllStarting("junction|");
         }
 
+        // A station marker means "passed". A stop is its own numbered marker, so the
+        // station is written on the way OUT, and only if the train never stood there -
+        // otherwise the marker claimed a call that lasted as long as the whole visit,
+        // which read as two hours at Crewe.
         if (station != null) {
-            String key = "station|" + clean(station.name) + "@"
+            String key = clean(station.name) + "@"
                     + Math.round(station.x) + "," + Math.round(station.y);
-            if (enter(key)) {
-                note("station", clean(station.name), station.x, station.y, timeMs);
+            if (!key.equals(stationKey)) {
+                stationKey = key;
+                stationName = clean(station.name);
+                stationX = station.x;
+                stationY = station.y;
+                stationSince = timeMs;
+                stationStopped = inStop || speedMps <= STOPPED_MPS;
             }
         }
-        if (station != null && stationD > EXIT_MARGIN_STATION) {
-            leaveAllStarting("station|" + clean(station.name));
+        if (station != null && stationD > EXIT_MARGIN_STATION && !stationKey.isEmpty()) {
+            if (!stationStopped) {
+                note("station", stationName, stationX, stationY, stationSince);
+            }
+            stationKey = "";
+        }
+        if (stationKey.isEmpty() && station != null) {
+            // still inside the bubble, nothing to close yet
+        } else if (station == null && !stationKey.isEmpty()) {
+            if (!stationStopped) {
+                note("station", stationName, stationX, stationY, stationSince);
+            }
+            stationKey = "";
         }
 
         String hereKind = station != null ? "station" : null;
@@ -208,6 +236,7 @@ public final class GpxSession {
         boolean gone = speedMps >= MOVED_OFF_MPS;
 
         if (slow && !inStop) {
+            if (!stationKey.isEmpty()) stationStopped = true;
             inStop = true;
             walking = false;
             stoppedSince = timeMs;
@@ -243,11 +272,10 @@ public final class GpxSession {
      */
     private void recordStop(long timeMs) {
         String base;
-        if ("station".equals(stoppedKind) && stoppedName != null) {
+        if (!stationKey.isEmpty()) {
+            base = stationName;                  // stopped inside a station's bubble
+        } else if ("station".equals(stoppedKind) && stoppedName != null) {
             base = stoppedName;
-            // the station marker still records the call itself
-            recorder.stoppedAt("station", stoppedName, stoppedSince);
-            recorder.departedFrom("station", stoppedName, timeMs);
         } else {
             base = nearestPlaceName(stopAnchorX, stopAnchorY);
         }
