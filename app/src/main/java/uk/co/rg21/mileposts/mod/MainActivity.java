@@ -79,6 +79,8 @@ public class MainActivity extends Activity implements LocationListener {
     private float choiceX = 0f, choiceY = 0f;
     private final android.os.Handler simHandler = new android.os.Handler(android.os.Looper.getMainLooper());
     private boolean simRunning;
+    /** Tool asked for by Settings, opened once the screen is up. */
+    private String pendingTool;
     private float simDist;
     private float simMph = 100f;
     private float pendingSimMph = -1f;
@@ -3167,8 +3169,20 @@ public class MainActivity extends Activity implements LocationListener {
     }
 
     @Override
+    protected void onNewIntent(android.content.Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        pendingTool = intent == null ? null : intent.getStringExtra("open");
+    }
+
     protected void onResume() {
         super.onResume();
+        if (pendingTool != null) {
+            final String what = pendingTool;
+            pendingTool = null;
+            getIntent().removeExtra("open");
+            getWindow().getDecorView().postDelayed(() -> openTool(what), 700L);
+        }
         // Coming back from the notification, or from the launcher: if a recording is
         // still live, make sure the service behind it is too, and show its state.
         if (GpxSession.active()) {
@@ -6274,30 +6288,37 @@ public class MainActivity extends Activity implements LocationListener {
         updateGpsIcon();
     }
 
+    /** The tools that moved to Settings: open the same dialog the menu used to. */
+    private void openTool(String what) {
+        if ("fish".equals(what)) {
+            showFishSettings();
+        } else if ("simulate".equals(what)) {
+            if (simRunning) stopSimulation(); else showSimulationDialog();
+        } else if ("trainlength".equals(what)) {
+            showTrainLengthDialog();
+        }
+    }
+
     @Override
     public boolean onCreateOptionsMenu(Menu menu) {
+        // Line view, re-centre and the map/dataset choices are gone: the app is a GB map
+        // and the follow chip already re-centres. The tools menu shrank because Fish voice,
+        // simulate, train length and mileage style now live in Settings.
         menu.add(0, 6, 0, "Search")
                 .setIcon(android.R.drawable.ic_menu_search)
                 .setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM);
-        menu.add(0, 1, 1, mapMode ? "Line view" : "Map view");
         if (mapMode) menu.add(0, 10, 2, mapView != null && mapView.isHeadingUp()
                 ? "North up" : "Heading up");
         if (mapMode) menu.add(0, 12, 3, mapView != null && mapView.isSatellite()
                 ? "Satellite off" : "Satellite imagery");
-        menu.add(0, 21, 5, "Fish Audio voice...");
         menu.add(0, 20, 4, pisEnabled ? "PIS: on" : "PIS: off")
                 .setCheckable(true).setChecked(pisEnabled);
-        menu.add(0, 11, 3, prefs.getBoolean("decimalMiles", false)
-                ? "Mileage as chainage" : "Mileage as decimal");
         if (RouteHolder.route != null) menu.add(0, 7, 2, "Add via...");
         if (RouteHolder.route != null) menu.add(0, 4, 3, "Stopping Pattern");
         if (RouteHolder.route != null) menu.add(0, 8, 3, "Edit route...");
         if (RouteHolder.route != null) menu.add(0, 5, 4, "Stop route");
-        menu.add(0, 9, 5, simRunning ? "Stop simulation" : "Simulate run...");
-        menu.add(0, 13, 6, "Train Length");
         if (DEPARTURES_ENABLED) menu.add(0, 17, 6, "Refresh timetable");
         if (DEPARTURES_ENABLED) menu.add(0, 16, 6, "Departures\u2026");
-        menu.add(0, 3, 3, "Re-centre");
         menu.add(0, 2, 4, "Settings");
         return true;
     }

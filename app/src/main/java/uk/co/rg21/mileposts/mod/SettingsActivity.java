@@ -61,11 +61,9 @@ public class SettingsActivity extends Activity {
         title.setPadding(0, 0, 0, padPx);
         root.addView(title);
 
-        buildDatasetSection(root);
         repairFolderName();
-        buildDisplaySection(root);
+        buildToolsSection(root);
         buildRecordingSection(root);
-        if (DARWIN_VISIBLE) buildDarwinSection(root);
 
         Button done = new Button(this);
         done.setText("Done");
@@ -145,139 +143,35 @@ public class SettingsActivity extends Activity {
 
     // ---------------------------------------------------------------- cards
 
-    private void buildDatasetSection(LinearLayout root) {
-        LinearLayout card = card(root, "Dataset", "Which network the map draws.");
-        ArrayList<String> names = new ArrayList<>();
-        try {
-            for (String f : getAssets().list("")) {
-                if (f.startsWith("linedata_") && f.endsWith(".txt")) {
-                    names.add(f);
-                }
-            }
-        } catch (Exception ignored) {
-        }
-        java.util.Collections.sort(names);
-        if (names.isEmpty()) names.add("linedata_gb.txt");
+    /** Display and the tools that used to sit in the map's overflow menu. */
+    private void buildToolsSection(LinearLayout root) {
+        LinearLayout card = card(root, "Display", null);
 
-        Spinner spinner = new Spinner(this);
-        ArrayAdapter<String> ad = new ArrayAdapter<>(this,
-                android.R.layout.simple_spinner_dropdown_item, names);
-        spinner.setAdapter(ad);
-        String current = prefs.getString("dataset", "linedata_gb.txt");
-        int sel = names.indexOf(current);
-        spinner.setSelection(sel < 0 ? 0 : sel);
-        spinner.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
-            public void onItemSelected(android.widget.AdapterView<?> p, View v, int pos, long id) {
-                prefs.edit().putString("dataset", names.get(pos)).apply();
-            }
-            public void onNothingSelected(android.widget.AdapterView<?> p) {
-            }
-        });
-        card.addView(spinner, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        CheckBox chainage = new CheckBox(this);
+        chainage.setText("Mileage as chainage");
+        chainage.setChecked(prefs.getBoolean("decimalMiles", false));
+        chainage.setOnCheckedChangeListener((v, c) ->
+                prefs.edit().putBoolean("decimalMiles", c).apply());
+        card.addView(chainage);
+
+        LinearLayout tools = card(root, "Tools", null);
+        toolButton(tools, "Fish Audio voice\u2026", "fish");
+        toolButton(tools, "Simulate run\u2026", "simulate");
+        toolButton(tools, "Train length\u2026", "trainlength");
     }
 
-    /**
-     * Darwin (National Rail Enquiries) access.
-     *
-     * These are the S3 keys from the My Feeds page - separate from the Network Rail
-     * credentials, which cover the older feeds. The button proves the keys work and says
-     * how many TIPLOC entries the reference file yielded.
-     */
-    private void buildDarwinSection(LinearLayout root) {
-        LinearLayout card = card(root, "Darwin timetable",
-                "S3 access key and secret from your National Rail Data Portal "
-                        + "\u201cMy Feeds\u201d page. Used for timetable and TIPLOC data.");
-
-        label(card, "Access key");
-        final EditText key = field(card, "access key",
-                prefs.getString("darwinKey", ""), false);
-        key.addTextChangedListener(new android.text.TextWatcher() {
-            public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
-            public void onTextChanged(CharSequence s, int a, int b, int c) {}
-            public void afterTextChanged(android.text.Editable s) {
-                prefs.edit().putString("darwinKey", s.toString().trim()).apply();
-            }
-        });
-
-        label(card, "Secret key");
-        final EditText secret = field(card, "secret key",
-                prefs.getString("darwinSecret", ""), true);
-        secret.addTextChangedListener(new android.text.TextWatcher() {
-            public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
-            public void onTextChanged(CharSequence s, int a, int b, int c) {}
-            public void afterTextChanged(android.text.Editable s) {
-                prefs.edit().putString("darwinSecret", s.toString()).apply();
-            }
-        });
-
-        final TextView status = new TextView(this);
-        status.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f);
-        status.setTextColor(0xFF9AA1A8);
-        status.setPadding(0, padPx / 2, 0, 0);
-        card.addView(status);
-
-        final Button test = button(card, "Test Darwin");
-        test.setOnClickListener(v -> {
-            String k = prefs.getString("darwinKey", "").trim();
-            String s = prefs.getString("darwinSecret", "");
-            if (k.isEmpty() || s.isEmpty()) {
-                status.setTextColor(0xFFFF9E9E);
-                status.setText("Enter the access key and secret first.");
-                return;
-            }
-            status.setTextColor(0xFF9AA1A8);
-            status.setText("Contacting Darwin\u2026");
-            test.setEnabled(false);
-            new Thread(() -> {
-                String err = null;
-                int n = 0;
-                try {
-                    n = new DarwinS3(getFilesDir()).refresh(k, s);
-                } catch (Exception e) {
-                    err = e.getClass().getSimpleName()
-                            + (e.getMessage() == null ? "" : ": " + e.getMessage());
-                }
-                final String e2 = err;
-                final int count = n;
-                runOnUiThread(() -> {
-                    test.setEnabled(true);
-                    if (e2 != null) {
-                        status.setTextColor(0xFFFF9E9E);
-                        status.setText(e2);
-                    } else {
-                        status.setTextColor(0xFF9FE39F);
-                        status.setText("Reference data loaded: " + count + " locations.");
-                    }
-                });
-            }, "darwin-ref").start();
+    /** A button that asks the map screen to open one of its dialogs. */
+    private void toolButton(LinearLayout card, String label, final String tool) {
+        Button b = button(card, label);
+        b.setOnClickListener(v -> {
+            android.content.Intent i = new android.content.Intent(this, MainActivity.class);
+            i.putExtra("open", tool);
+            i.addFlags(android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+            startActivity(i);
+            finish();
         });
     }
 
-    private void buildDisplaySection(LinearLayout root) {
-        LinearLayout card = card(root, "Map", null);
-
-        CheckBox markers = new CheckBox(this);
-        markers.setText("Distance markers");
-        markers.setChecked(prefs.getBoolean("markers", true));
-        markers.setOnCheckedChangeListener((v, c) -> prefs.edit().putBoolean("markers", c).apply());
-        card.addView(markers);
-
-        CheckBox wptDist = new CheckBox(this);
-        wptDist.setText("Waypoint distance");
-        wptDist.setChecked(prefs.getBoolean("wptdist", true));
-        wptDist.setOnCheckedChangeListener((v, c) -> prefs.edit().putBoolean("wptdist", c).apply());
-        card.addView(wptDist);
-    }
-
-
-    /**
-     * Where recordings are saved.
-     *
-     * Two destinations, chosen the same way: the GPX, which is meant to be shared, and the
-     * CSV, which is a working record. Each is a folder picker, because a persistable tree
-     * permission is the only way Android lets an app write outside its own storage.
-     */
     private void buildRecordingSection(LinearLayout root) {
         LinearLayout card = card(root, "Recording",
                 "Where files are saved. Each can be left at its default.");
