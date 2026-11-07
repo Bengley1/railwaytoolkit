@@ -223,12 +223,6 @@ public final class GpxRecorder {
      *         which case the caller should extend its departure instead
      */
     public int addStop(String name, double lat, double lon, long arriveMs, long departMs) {
-        for (int i = marks.size() - 1; i >= 0; i--) {
-            Mark m = marks.get(i);
-            if (!"stop".equals(m.kind) || !m.name.equals(name)) continue;
-            if (arriveMs - m.arriveMs < 10L * 60L * 1000L) return -1;   // same stop
-            break;
-        }
         Mark m = new Mark("stop", name, lat, lon, arriveMs);
         m.stopped = true;
         m.departMs = departMs;
@@ -240,13 +234,9 @@ public final class GpxRecorder {
     /** A station or junction passed or called at. */
     public void notePlace(String kind, String name, double lat, double lon, long timeMs) {
         if (!recording || paused) return;
-        for (int i = marks.size() - 1; i >= 0; i--) {
-            Mark m = marks.get(i);
-            if (m.kind.equals(kind) && m.name.equals(name)) {
-                if (timeMs - m.arriveMs < 6L * 60L * 1000L) return;   // same visit
-                break;
-            }
-        }
+        // No time window here: whether this is a fresh visit is decided by the session,
+        // which knows where the train is. A junction can legitimately be passed twice
+        // within ten minutes, and suppressing the second would be wrong.
         Mark m = new Mark(kind, name, lat, lon, timeMs);
         m.departMs = timeMs;
         marks.add(m);

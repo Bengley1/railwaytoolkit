@@ -3105,6 +3105,7 @@ public class MainActivity extends Activity implements LocationListener {
                     data = d;
                     GpxSession.get().setData(d);
                     GpxSession.get().setJunctions(j);
+                    GpxSession.get().setPlaces(PlaceIndex.load(MainActivity.this, d));
                     RouteHolder.data = d;
                     lineView.setData(d);
                     mapView.setData(d);

@@ -95,6 +95,7 @@ public class RecordingService extends Service implements LocationListener {
                     data = RailData.load(RecordingService.this, dataset);
                     GpxSession.get().setData(data);
                     GpxSession.get().setJunctions(JunctionIndex.load(RecordingService.this, data));
+                    GpxSession.get().setPlaces(PlaceIndex.load(RecordingService.this, data));
                     Log.d(TAG, "service loaded " + dataset
                             + " (" + data.wpts.size() + " waypoints)");
                 } catch (Exception e) {
