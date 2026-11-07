@@ -89,6 +89,7 @@ public final class GpxLibrary {
         public int uniqueStations, uniqueJunctions, stops;
         public long longestStopSeconds;
         public String longestStopName = "";
+        public String longestStopRecording = "";
         public long totalSeconds;
     }
 
@@ -575,6 +576,7 @@ public final class GpxLibrary {
             if (r.longestStopSeconds > t.longestStopSeconds) {
                 t.longestStopSeconds = r.longestStopSeconds;
                 t.longestStopName = r.longestStopName;
+                t.longestStopRecording = r.name;
             }
 
             for (String s : r.stationVisits) {

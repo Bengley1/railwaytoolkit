@@ -121,12 +121,8 @@ public class StatsActivity extends Activity {
                         t.hours, t.stops));
 
         card("Fastest sustained (1 mile)", String.format(Locale.UK, "%,.1f mph", t.maxMph),
-                (t.maxMphName.isEmpty() ? "" : "on " + t.maxMphName)
-                        + "\nmeasured over a mile of track: shorter windows count position"
-                        + " scatter as speed, longer ones average the peak away");
+                t.maxMphName.isEmpty() ? "" : "on " + t.maxMphName);
 
-        card("Average when moving", String.format(Locale.UK, "%,.1f mph", t.maxAvgMph),
-                t.farthestName.isEmpty() ? "" : "on " + t.farthestName);
 
         card("Places", String.format(Locale.UK, "%,d stations · %,d junctions",
                         t.uniqueStations, t.uniqueJunctions),
@@ -136,7 +132,10 @@ public class StatsActivity extends Activity {
         ranked("Most visited stations", t.stationVisits, "visits");
 
         if (t.longestStopSeconds > 0) {
-            card("Longest stand", seconds(t.longestStopSeconds), t.longestStopName);
+            card("Longest stand", seconds(t.longestStopSeconds),
+                    (t.longestStopName.isEmpty() ? "" : t.longestStopName)
+                            + (t.longestStopRecording.isEmpty() ? ""
+                            : "\non " + t.longestStopRecording));
         }
 
         ranked("Locomotives", t.locoCounts, "recordings");
