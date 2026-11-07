@@ -233,10 +233,16 @@ public final class SignalAudio {
         float lowDb = toDb(lowE), midDb = toDb(midE), hiDb = toDb(hiE);
 
         if (!floorInit) {
-            floorDb = hiDb;
+            floorDb = Math.max(hiDb, -90f);
             floorInit = true;
         }
         float margin = hiDb - floorDb;
+        if (margin > 60f) {
+            // Nothing real stands 60 dB above the background: the floor was seeded from
+            // silence, which reads as -180 dB, and every block then looked like a signal.
+            floorDb = hiDb;
+            margin = 0f;
+        }
         samples.lastMarginDb = margin;
         samples.peakMarginDb = Math.max(samples.peakMarginDb, margin);
 
@@ -263,9 +269,12 @@ public final class SignalAudio {
             quietBlocks++;
             if (quietBlocks >= RELEASE_BLOCKS) finishEvent(now);
         } else {
-            // Learn the floor only while nothing is happening, and slowly, so a long blast
-            // of noise does not drag it up and deafen us afterwards.
-            floorDb += 0.02f * (hiDb - floorDb);
+            // A noise floor has to fall quickly and rise slowly: quick so a sudden quiet
+            // spot is believed, slow so a long blast cannot drag the floor up behind it and
+            // leave us deaf afterwards.
+            float rate = hiDb < floorDb ? 0.5f : 0.0015f;
+            floorDb += rate * (hiDb - floorDb);
+            if (floorDb < -90f) floorDb = Math.max(hiDb, -90f);
             samples.floorDb = floorDb;
         }
     }

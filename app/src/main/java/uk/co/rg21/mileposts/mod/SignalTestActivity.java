@@ -33,7 +33,7 @@ public class SignalTestActivity extends android.app.Activity implements SignalAu
     private static final int REQ_MIC = 9001;
 
     private SignalAudio audio;
-    private TextView status, place, levelView;
+    private TextView status, place, levelView, statsView;
     private ProgressBar clearBar, warningBar;
     private LinearLayout log;
     private Button listenBtn;
@@ -72,7 +72,8 @@ public class SignalTestActivity extends android.app.Activity implements SignalAu
         status = text(root, "Not listening", 16f, 0xFFEDEFF2);
         place = text(root, "Where: waiting for a location", 13f, 0xFF9AA1A8);
 
-        levelView = text(root, "level --   tone --   pitch --", 13f, 0xFF9AA1A8);
+        levelView = text(root, "low --   mid --   high --", 13f, 0xFF9AA1A8);
+        statsView = text(root, "floor --", 12f, 0xFF6B7178);
 
         clearBar = meter(root, "Level now (10 dB triggers)", 0xFF4DD0E1);
         warningBar = meter(root, "Highest since start", 0xFFFFB74D);
@@ -220,12 +221,13 @@ public class SignalTestActivity extends android.app.Activity implements SignalAu
             // margin is the number that matters: how far the high band has risen above the
             // cab's own noise. 10 dB is the trigger.
             levelView.setText(String.format(
-                    "floor %.0f dB   margin %.0f dB   low %.0f  mid %.0f  high %.0f\n%s",
-                    floorDb, marginDb, lowDb, midDb, hiDb,
-                    audio == null ? "" : audio.samples.line()));
+                    "low %.0f   mid %.0f   high %.0f dB",
+                    lowDb, midDb, hiDb));
             int pct = Math.max(0, Math.min(100, (int) (marginDb * 100 / 25)));
             clearBar.setProgress(pct);
-            warningBar.setProgress(pct);
+            statsView.setText(audio == null ? "" : audio.samples.line());
+            warningBar.setProgress(Math.max(0, Math.min(100,
+                    (int) (audio.samples.peakMarginDb * 100 / 25))));
         });
     }
 
