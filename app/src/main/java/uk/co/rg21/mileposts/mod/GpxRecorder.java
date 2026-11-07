@@ -30,9 +30,9 @@ import java.util.TimeZone;
  *       arrival and departure times.</li>
  * </ul>
  *
- * <p>Speed is written twice over: in the standard {@code <speed>} element that Garmin and
- * most converters understand, and in a plain {@code <rg21:speedMph>} extension so it is
- * readable even where the namespace is ignored.
+ * <p>Speed is written in the standard {@code <speed>} element, in metres per second, which
+ * is what Garmin, Google Earth and most converters read. Units are not duplicated: a second
+ * copy in mph cost about a quarter of the file and told nothing new.
  */
 public final class GpxRecorder {
 
@@ -370,16 +370,18 @@ public final class GpxRecorder {
         }
 
         sb.append("  <trk>\n    <name>").append(esc(name)).append("</name>\n    <trkseg>\n");
+        // One line per point, and one speed element. The mph copy was a duplicate that
+        // nothing read, and the multi-line indentation cost about as much again as the
+        // data: 222 bytes a point against 126 in a file from another recorder covering the
+        // same route. Speed stays in metres per second, which is the GPX standard and what
+        // Google Earth uses; anything wanting mph can convert.
         for (Fix f : fixes) {
-            sb.append("      <trkpt lat=\"").append(coord(f.lat)).append("\" lon=\"")
-              .append(coord(f.lon)).append("\">\n");
-            sb.append("        <time>").append(iso(f.timeMs)).append("</time>\n");
-            sb.append("        <extensions>\n");
-            sb.append("          <speed>").append(num(f.speedMps)).append("</speed>\n");
-            sb.append("          <rg21:speedMph>").append(num(f.speedMps * 2.2369363f))
-              .append("</rg21:speedMph>\n");
-            sb.append("        </extensions>\n");
-            sb.append("      </trkpt>\n");
+            sb.append("<trkpt lat=\"").append(coord(f.lat)).append("\" lon=\"")
+              .append(coord(f.lon)).append("\">")
+              .append("<time>").append(iso(f.timeMs)).append("</time>")
+              .append("<extensions><speed>").append(num(f.speedMps))
+              .append("</speed></extensions>")
+              .append("</trkpt>\n");
         }
         sb.append("    </trkseg>\n  </trk>\n");
         sb.append("</gpx>\n");
