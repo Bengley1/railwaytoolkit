@@ -61,6 +61,7 @@ public class SettingsActivity extends Activity {
         root.addView(title);
 
         buildDatasetSection(root);
+        repairFolderName();
         buildDisplaySection(root);
         buildRecordingSection(root);
         if (DARWIN_VISIBLE) buildDarwinSection(root);
@@ -335,15 +336,52 @@ public class SettingsActivity extends Activity {
         recreate();          // redraw so the new choice is shown
     }
 
-    /** The last path segment of a tree URI, as something readable. */
-    private static String folderLabel(android.net.Uri uri) {
+    /**
+     * A folder name a person would recognise.
+     *
+     * The tree URI carries an opaque document id - Google Drive's look like
+     * "acc=1;doc=encoded=..." - so the useful name has to be asked of the provider rather
+     * than read off the URI. A local folder usually answers with its own name; Drive
+     * answers with the folder's title ("My Drive", "GPX Logs").
+     */
+    private String folderLabel(android.net.Uri uri) {
+        try {
+            String treeDoc = android.provider.DocumentsContract.getTreeDocumentId(uri);
+            android.net.Uri doc = android.provider.DocumentsContract
+                    .buildDocumentUriUsingTree(uri, treeDoc);
+            try (android.database.Cursor c = getContentResolver().query(doc,
+                    new String[]{android.provider.OpenableColumns.DISPLAY_NAME},
+                    null, null, null)) {
+                if (c != null && c.moveToFirst()) {
+                    String name = c.getString(0);
+                    if (name != null && !name.trim().isEmpty()) return name.trim();
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        // fall back to the last path segment, but never to an encoded document id
         String path = uri.getLastPathSegment();
-        if (path == null) return uri.toString();
+        if (path == null) return "Selected folder";
         int colon = path.indexOf(':');
         String tail = colon >= 0 ? path.substring(colon + 1) : path;
-        if (tail.isEmpty()) return "Selected folder";
+        if (tail.isEmpty() || tail.contains("doc=encoded=") || tail.startsWith("acc=")) {
+            return "Selected folder";
+        }
         int slash = tail.lastIndexOf('/');
         return slash >= 0 ? tail.substring(slash + 1) : tail;
+    }
+
+    /** Re-resolve a stored name that was captured as a raw document id. */
+    private void repairFolderName() {
+        String stored = prefs.getString("gpxFolderName", "");
+        String uri = prefs.getString("gpxFolderUri", "");
+        if (uri.isEmpty()) return;
+        boolean ugly = stored == null || stored.isEmpty()
+                || stored.contains("document/") || stored.contains("doc=encoded=")
+                || stored.startsWith("acc=") || stored.contains("%3D");
+        if (!ugly) return;
+        String name = folderLabel(android.net.Uri.parse(uri));
+        prefs.edit().putString("gpxFolderName", name).apply();
     }
 
     /** Reads "#G01<TAB>label" headers from the waypoint asset of the selected dataset. */
