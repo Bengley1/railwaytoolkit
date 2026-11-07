@@ -44,12 +44,14 @@ public final class SignalAudio {
     private static final float POST_SECONDS = 1.6f;
 
     /** Tone band for the AWS bell and horn. */
-    private static final float BAND_LOW_HZ = 650f;
-    private static final float BAND_HIGH_HZ = 1700f;
-    /** Below this the sound is too quiet to be the cab's AWS over the track. */
-    private static final float MIN_LEVEL_DBFS = -46f;
-    /** Fraction of energy that must sit in the tone band for the block to count as tonal. */
-    private static final float TONAL_MIN = 0.45f;
+    private static final float BAND_LOW_HZ = 600f;
+    private static final float BAND_HIGH_HZ = 1600f;
+    /** Absolute floor: quieter than this and nothing in a cab is the AWS. */
+    private static final float MIN_LEVEL_DBFS = -58f;
+    /** The tone must stand this far above the cab's own noise in the same band. */
+    private static final float TONE_OVER_NOISE_DB = 8f;
+    /** Blocks of quiet that end a candidate; short gaps inside a sound must not split it. */
+    private static final int QUIET_BLOCKS_TO_END = 3;
 
     public static final String CLEAR = "AWS Clear";
     public static final String WARNING = "AWS Warning";
@@ -71,6 +73,27 @@ public final class SignalAudio {
             return this;
         }
     }
+
+    /** What the detector has seen, for the screen to show beside its own opinion. */
+    public static final class Stats {
+        public int tonalBlocks, peakTonality, runs, detected, rejectedShort;
+        public float peakLevelDb = -100f;
+
+        void seen(float levelDb, float tonality) {
+            peakLevelDb = Math.max(peakLevelDb, levelDb);
+            int pct = Math.round(tonality * 100);
+            if (pct > peakTonality) peakTonality = pct;
+        }
+
+        public String line() {
+            return String.format("peak %.0f dB, tone peaked %.2f, tonal blocks %d,"
+                            + " runs %d, detected %d, too short %d",
+                    peakLevelDb, peakTonality / 100f, tonalBlocks, runs, detected,
+                    rejectedShort);
+        }
+    }
+
+    public final Stats samples = new Stats();
 
     public interface Listener {
         /** Something was heard; confidence below {@link #LOW_CONFIDENCE} wants asking about. */
@@ -98,7 +121,13 @@ public final class SignalAudio {
     private final float[] re = new float[BLOCK];
     private final float[] im = new float[BLOCK];
 
+    /** Rolling estimate of what the cab sounds like in the tone band. */
+    private float noiseBandDb = -80f;
+    private int tonalBlocks;
+    private int peakTonality;
+
     // candidate run state
+    private int quietBlocks;
     private int runBlocks;
     private float runTonalitySum, runPeakDb, runHzSum;
     private int runHzCount;
@@ -231,23 +260,39 @@ public final class SignalAudio {
         }
         float tonality = totalEnergy <= 1e-12f ? 0f : bandEnergy / totalEnergy;
         float peakHz = peakBin < 0 ? 0f : peakBin * binHz;
+        // Level of the band alone, which is what has to rise above the noise floor
+        float bandRms = (float) Math.sqrt(bandEnergy / (BLOCK / 2f)) * 4f;
+        float bandDb = bandRms <= 1e-7f ? -100f : (float) (20 * Math.log10(bandRms));
 
         listener.onLevel(levelDb, tonality, peakHz);
+        samples.seen(levelDb, tonality);
 
-        boolean tonal = tonality >= TONAL_MIN && levelDb >= MIN_LEVEL_DBFS;
+        boolean tonal = levelDb >= MIN_LEVEL_DBFS
+                && bandDb - noiseBandDb >= TONE_OVER_NOISE_DB
+                && tonality >= 0.20f;
+
         if (tonal) {
+            quietBlocks = 0;
             if (runBlocks == 0) {
                 runStartMs = now;
                 runTonalitySum = runPeakDb = runHzSum = 0f;
                 runHzCount = 0;
             }
             runBlocks++;
+            tonalBlocks++;
             runTonalitySum += tonality;
             runPeakDb = Math.max(runPeakDb, levelDb);
             runHzSum += peakHz;
             runHzCount++;
-        } else if (runBlocks > 0) {
-            finishRun(now);
+        } else {
+            quietBlocks++;
+            if (runBlocks > 0 && quietBlocks >= QUIET_BLOCKS_TO_END) {
+                finishRun(now);
+            }
+            if (runBlocks == 0) {
+                // slowly learn what the background looks like in this band
+                noiseBandDb += 0.05f * (bandDb - noiseBandDb);
+            }
         }
     }
 
@@ -264,8 +309,12 @@ public final class SignalAudio {
         float meanHz = runHzCount > 0 ? runHzSum / runHzCount : 0f;
         int blocks = runBlocks;
         runBlocks = 0;
-        if (durationMs < 40) return;                     // clicks and keying
-        if (now - lastEventMs < 1500L) return;           // the same sound, still going
+        samples.runs++;
+        if (durationMs < 60) {                            // clicks and keying
+            samples.rejectedShort++;
+            return;
+        }
+        if (now - lastEventMs < 800L) return;            // the same sound, still going
 
         String kind;
         float confidence;
@@ -279,6 +328,7 @@ public final class SignalAudio {
                     + (1f - Math.abs(durationMs - 160) / 160f) * 0.2f);
         }
         lastEventMs = now;
+        samples.detected++;
 
         Event e = new Event();
         e.timeMs = runStartMs;
@@ -316,6 +366,24 @@ public final class SignalAudio {
         } catch (Exception e) {
             Log.d(TAG, "clip failed: " + e.getMessage());
             return null;
+        }
+        // also out where a computer can pick it up: the app's own folder is private on a
+        // release build, which makes the samples impossible to analyse
+        try {
+            android.content.ContentValues cv = new android.content.ContentValues();
+            cv.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name);
+            cv.put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "audio/wav");
+            cv.put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH,
+                    "Download/Railway Toolkit/signals");
+            android.net.Uri uri = ctx.getContentResolver().insert(
+                    android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, cv);
+            if (uri != null) {
+                try (OutputStream os2 = ctx.getContentResolver().openOutputStream(uri)) {
+                    if (os2 != null) writeWav(os2, out, SAMPLE_RATE);
+                }
+            }
+        } catch (Exception e2) {
+            Log.d(TAG, "shared copy failed: " + e2.getMessage());
         }
         Log.d(TAG, "clip " + name + " " + out.length + " samples");
         return name;

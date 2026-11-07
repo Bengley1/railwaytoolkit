@@ -206,8 +206,9 @@ public class SignalTestActivity extends android.app.Activity implements SignalAu
     @Override
     public void onLevel(float levelDb, float tonality, float peakHz) {
         ui.post(() -> {
-            levelView.setText(String.format("level %.0f dB   tone %.2f   pitch %.0f Hz",
-                    levelDb, tonality, peakHz));
+            levelView.setText(String.format("level %.0f dB   tone %.2f   pitch %.0f Hz\n%s",
+                    levelDb, tonality, peakHz,
+                    audio == null ? "" : audio.samples.line()));
             warningBar.setProgress((int) (tonality * 100));
             clearBar.setProgress((int) (tonality * 100));
         });
