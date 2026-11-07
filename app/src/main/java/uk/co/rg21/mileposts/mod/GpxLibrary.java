@@ -495,7 +495,7 @@ public final class GpxLibrary {
         double[] cum = new double[n];
         for (int i = 1; i < n; i++) cum[i] = cum[i - 1] + step[i];
 
-        java.util.List<Integer> reversals = reversals(lats, lons, whens, step, gap);
+        java.util.List<Integer> reversals = merge(reversals(lats, lons, whens, step, gap), cum, whens);
 
         double[] perLoco = new double[locos.size()];
         int loco = 0;
@@ -541,6 +541,34 @@ public final class GpxLibrary {
                 if (turn > 120) out.add(j);
             }
             i = Math.max(i + 1, j);
+        }
+        return out;
+    }
+
+    /**
+     * Treat a run of reversals as the one handover it was.
+     *
+     * <p>Changing ends is not one movement: at a depot the train may be drawn forward, set
+     * back, drawn forward again within a few hundred metres. Counting each of those turned a
+     * single change of locomotive into four, which flipped the pairing back to where it
+     * started and credited the second locomotive with almost nothing. Reversals within two
+     * miles and a quarter of an hour of each other are one event, and the handover is
+     * complete at the last of them.
+     */
+    private static java.util.List<Integer> merge(java.util.List<Integer> reversals,
+                                                 double[] cum, java.util.List<Long> whens) {
+        java.util.List<Integer> out = new ArrayList<>();
+        for (int idx : reversals) {
+            if (!out.isEmpty()) {
+                int prev = out.get(out.size() - 1);
+                boolean near = cum[idx] - cum[prev] < 3200
+                        && (whens.get(idx) - whens.get(prev)) < 900;
+                if (near) {
+                    out.set(out.size() - 1, idx);
+                    continue;
+                }
+            }
+            out.add(idx);
         }
         return out;
     }
@@ -652,7 +680,7 @@ public final class GpxLibrary {
      * files that were not there before, are read.
      */
     static final class Cache {
-        static final String FILE = "stats_cache2.txt";
+        static final String FILE = "stats_cache3.txt";
 
         static java.util.Map<String, Recording> load(Context ctx) {
             java.util.Map<String, Recording> out = new java.util.HashMap<>();
