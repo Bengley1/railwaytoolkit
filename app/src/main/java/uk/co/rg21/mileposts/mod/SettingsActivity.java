@@ -54,12 +54,6 @@ public class SettingsActivity extends Activity {
         root.setPadding(padPx, padPx, padPx, padPx);
         scroll.addView(root);
 
-        TextView title = new TextView(this);
-        title.setText("Settings");
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26f);
-        title.setTextColor(0xFFEDEFF2);
-        title.setPadding(0, 0, 0, padPx);
-        root.addView(title);
 
         repairFolderName();
         buildToolsSection(root);
@@ -74,6 +68,15 @@ public class SettingsActivity extends Activity {
         done.setOnClickListener(v -> finish());
 
         setContentView(scroll);
+        // Android 15 draws the window edge to edge, so the screen has to stay clear of the
+        // status and navigation bars itself - otherwise the first card sits under the title
+        // and the Done button under the gesture bar.
+        scroll.setOnApplyWindowInsetsListener((v, insets) -> {
+            android.graphics.Insets bars = insets.getInsets(
+                    android.view.WindowInsets.Type.systemBars());
+            v.setPadding(padPx, padPx + bars.top, padPx, padPx + bars.bottom);
+            return insets;
+        });
         // start at the top: a recreated screen kept the previous scroll offset and left
         // the first card clipped under the title
         scroll.post(() -> scroll.scrollTo(0, 0));
@@ -158,9 +161,9 @@ public class SettingsActivity extends Activity {
         card.addView(chainage);
 
         LinearLayout tools = card(root, "Tools", null);
-        toolButton(tools, "Fish Audio voice\u2026", "fish");
-        toolButton(tools, "Simulate run\u2026", "simulate");
-        toolButton(tools, "Train length\u2026", "trainlength");
+        toolButton(tools, "Fish Audio voice", "fish");
+        toolButton(tools, "Simulate run", "simulate");
+        toolButton(tools, "Train length", "trainlength");
     }
 
     /** A button that asks the map screen to open one of its dialogs. */
