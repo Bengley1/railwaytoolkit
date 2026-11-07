@@ -367,24 +367,7 @@ public final class SignalAudio {
             Log.d(TAG, "clip failed: " + e.getMessage());
             return null;
         }
-        // also out where a computer can pick it up: the app's own folder is private on a
-        // release build, which makes the samples impossible to analyse
-        try {
-            android.content.ContentValues cv = new android.content.ContentValues();
-            cv.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name);
-            cv.put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "audio/wav");
-            cv.put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH,
-                    "Download/Railway Toolkit/signals");
-            android.net.Uri uri = ctx.getContentResolver().insert(
-                    android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, cv);
-            if (uri != null) {
-                try (OutputStream os2 = ctx.getContentResolver().openOutputStream(uri)) {
-                    if (os2 != null) writeWav(os2, out, SAMPLE_RATE);
-                }
-            }
-        } catch (Exception e2) {
-            Log.d(TAG, "shared copy failed: " + e2.getMessage());
-        }
+        exportWav(ctx, name, out);
         Log.d(TAG, "clip " + name + " " + out.length + " samples");
         return name;
     }
@@ -422,6 +405,65 @@ public final class SignalAudio {
         ByteBuffer body = ByteBuffer.allocate(bytes).order(ByteOrder.LITTLE_ENDIAN);
         for (short s : pcm) body.putShort(s);
         os.write(body.array());
+    }
+
+    /**
+     * Copy a sample out where a person - and a computer - can find it.
+     *
+     * <p>The Downloads collection, not the audio collection: audio belongs under Music, and
+     * a relative path beginning Download is rejected there, which is why no folder appeared.
+     */
+    public static boolean exportWav(Context ctx, String name, short[] pcm) {
+        try {
+            android.content.ContentValues cv = new android.content.ContentValues();
+            cv.put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, name);
+            cv.put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "audio/wav");
+            cv.put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH,
+                    "Download/Railway Toolkit/signals");
+            android.net.Uri uri = ctx.getContentResolver().insert(
+                    android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+            if (uri == null) {
+                Log.d(TAG, "no download uri for " + name);
+                return false;
+            }
+            try (OutputStream os = ctx.getContentResolver().openOutputStream(uri)) {
+                if (os == null) return false;
+                writeWav(os, pcm, SAMPLE_RATE);
+            }
+            Log.d(TAG, "exported " + name);
+            return true;
+        } catch (Exception e) {
+            Log.d(TAG, "export failed for " + name + ": " + e.getMessage());
+            return false;
+        }
+    }
+
+    /** Copy every sample already kept in the app's own folder out to Downloads. */
+    public static int exportAll(Context ctx) {
+        int n = 0;
+        File dir = new File(ctx.getFilesDir(), "signals");
+        File[] files = dir.listFiles((d, name) -> name.endsWith(".wav"));
+        if (files == null) return 0;
+        for (File f : files) {
+            try {
+                short[] pcm = readWav(f);
+                if (pcm != null && exportWav(ctx, f.getName(), pcm)) n++;
+            } catch (Exception e) {
+                Log.d(TAG, "could not export " + f.getName() + ": " + e.getMessage());
+            }
+        }
+        Log.d(TAG, "exported " + n + " existing samples");
+        return n;
+    }
+
+    private static short[] readWav(File f) throws Exception {
+        byte[] all = java.nio.file.Files.readAllBytes(f.toPath());
+        if (all.length <= 44) return null;
+        int count = (all.length - 44) / 2;
+        short[] out = new short[count];
+        ByteBuffer bb = ByteBuffer.wrap(all, 44, count * 2).order(ByteOrder.LITTLE_ENDIAN);
+        for (int i = 0; i < count; i++) out[i] = bb.getShort();
+        return out;
     }
 
     // ------------------------------------------------------------------ fft

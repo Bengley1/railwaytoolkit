@@ -105,6 +105,15 @@ public class SignalTestActivity extends android.app.Activity implements SignalAu
         other.setOnClickListener(v -> capture("Other", "other"));
         root.addView(other, lp(pad, 0));
 
+        Button export = new Button(this);
+        export.setText("Copy samples to Downloads");
+        export.setOnClickListener(v -> {
+            int n = SignalAudio.exportAll(this);
+            status.setText(n + " sample" + (n == 1 ? "" : "s")
+                    + " copied to Download/Railway Toolkit/signals");
+        });
+        root.addView(export, lp(pad, 0));
+
         text(root, "Detected", 15f, 0xFFEDEFF2);
         log = new LinearLayout(this);
         log.setOrientation(LinearLayout.VERTICAL);
