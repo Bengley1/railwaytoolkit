@@ -91,7 +91,37 @@ public final class GpxLibrary {
         public String source = "";
         public String note = "";
         public int folders;
+        public int listed;
+        public final List<String> unreadable = new ArrayList<>();
     }
+
+    private static java.util.Set<String> stationNames;
+
+    /**
+     * Station names from the app's own data, so a stop recorded as "Crewe (1)" can be
+     * recognised as a visit to Crewe rather than as an anonymous stop.
+     */
+    private static synchronized java.util.Set<String> stationNames() {
+        if (stationNames != null) return stationNames;
+        java.util.Set<String> names = new HashSet<>();
+        try (java.io.BufferedReader r = new java.io.BufferedReader(
+                new java.io.InputStreamReader(
+                        appContext().getAssets().open("waypoints_gb.txt"), "ISO-8859-1"))) {
+            String line;
+            while ((line = r.readLine()) != null) {
+                String[] f = line.split("\t");
+                if (f.length < 6 || !"G01".equals(f[5])) continue;
+                names.add(f[2].replaceAll("\\s*\\[[A-Z0-9]+\\]\\s*$", "").trim());
+            }
+        } catch (Exception e) {
+            Log.d(TAG, "station names unavailable: " + e.getMessage());
+        }
+        stationNames = names;
+        return names;
+    }
+
+    private static Context appCtx;
+    private static Context appContext() { return appCtx; }
 
     private GpxLibrary() {
     }
@@ -100,6 +130,7 @@ public final class GpxLibrary {
 
     /** Every GPX the app has written, wherever Settings sends them. */
     public static Scan scan(Context ctx, SharedPreferences prefs) {
+        appCtx = ctx.getApplicationContext();
         Scan s = new Scan();
         String folder = prefs.getString("gpxFolderUri", "");
         String label = prefs.getString("gpxFolderName", "");
@@ -173,17 +204,20 @@ public final class GpxLibrary {
                 String mime = c.getString(2);
                 if (name == null) continue;
                 if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
-                    if (depth < 1 && subfolders.size() < 20) subfolders.add(id);
+                    if (depth < 2 && subfolders.size() < 20 && s.folders < 40) {
+                        subfolders.add(id);
+                    }
                     continue;
                 }
                 if (!name.toLowerCase(Locale.UK).endsWith(".gpx")) continue;
+                s.listed++;
                 Uri doc = DocumentsContract.buildDocumentUriUsingTree(tree, id);
                 Recording r = parse(cr, doc, name);
                 if (r != null) {
                     r.file = name;
                     s.recordings.add(r);
-                } else {
-                    Log.d(TAG, "could not read " + name);
+                } else if (s.unreadable.size() < 5) {
+                    s.unreadable.add(name);
                 }
             }
         }
@@ -234,6 +268,7 @@ public final class GpxLibrary {
             long stopStart = 0L;
             boolean inStop = false;
             int trkptCount = 0;
+            long firstWhen = 0, lastWhen = 0;
 
             int event = p.getEventType();
             while (event != XmlPullParser.END_DOCUMENT) {
@@ -254,6 +289,10 @@ public final class GpxLibrary {
                             if (p.getEventType() == XmlPullParser.END_DOCUMENT) break;
                         }
                         trkptCount++;
+                        if (when > 0) {
+                            if (firstWhen == 0) firstWhen = when;
+                            lastWhen = when;
+                        }
                         if (!Double.isNaN(lat) && !Double.isNaN(lon)) {
                             if (!Double.isNaN(lastLat)) {
                                 double m = metres(lastLat, lastLon, lat, lon);
@@ -281,6 +320,17 @@ public final class GpxLibrary {
                             }
                             if (p.getEventType() == XmlPullParser.END_DOCUMENT) break;
                         }
+                        // A marker says how many times the place was passed; counting
+                        // markers alone made every junction look like a single pass.
+                        int times = 1;
+                        java.util.regex.Matcher tm = java.util.regex.Pattern
+                                .compile("passed (\\d+) times").matcher(desc);
+                        if (tm.find()) {
+                            try {
+                                times = Integer.parseInt(tm.group(1));
+                            } catch (NumberFormatException ignored) {
+                            }
+                        }
                         if ("stop".equals(kind)) {
                             r.stops++;
                             long a = timeIn(desc, false);
@@ -292,12 +342,19 @@ public final class GpxLibrary {
                                     r.longestStopName = wname;
                                 }
                             }
+                            // A stop at a station carries the station's name with a visit
+                            // number; the station itself is otherwise only seen when passed.
+                            String base = wname.replaceAll("\\s*\\(\\d+\\)$", "").trim();
+                            if (stationNames().contains(base)) {
+                                r.stations.add(base);
+                                r.stationVisits.add(base);
+                            }
                         } else if ("station".equals(kind) && !wname.isEmpty()) {
                             r.stations.add(wname);
-                            r.stationVisits.add(wname);
+                            for (int i = 0; i < times; i++) r.stationVisits.add(wname);
                         } else if ("junction".equals(kind) && !wname.isEmpty()) {
                             r.junctions.add(wname);
-                            r.junctionVisits.add(wname);
+                            for (int i = 0; i < times; i++) r.junctionVisits.add(wname);
                         }
                     } else if ("name".equals(tag)) {
                         String text = p.nextText();
@@ -319,7 +376,17 @@ public final class GpxLibrary {
                 event = p.next();
             }
             r.points = trkptCount;
-            if (r.startMs == 0 || r.endMs == 0) return null;
+            // Recordings saved before the metadata carried started/ended still count: the
+            // track knows when it began and ended.
+            if (r.startMs == 0) r.startMs = firstWhen;
+            if (r.endMs == 0) r.endMs = lastWhen;
+            if (firstWhen > 0) {
+                long a = Math.min(r.startMs, firstWhen);
+                long b = Math.max(r.endMs, lastWhen);
+                r.startMs = a;
+                r.endMs = b;
+            }
+            if (r.startMs == 0 || r.endMs == 0 || trkptCount < 2) return null;
             return r;
         } catch (Exception e) {
             Log.d(TAG, "parse failed for " + name + ": " + e.getMessage());
