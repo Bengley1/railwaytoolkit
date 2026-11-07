@@ -237,21 +237,42 @@ public class StatsActivity extends Activity {
         return card;
     }
 
-    /** Distance driven by each locomotive, split at the reversals in each recording. */
+    /** Distance driven by each locomotive, furthest first. */
     private void locoDistanceCard(GpxLibrary.Totals t) {
         if (t.kmByLoco.isEmpty()) return;
         LinearLayout card = card("Distance driven", "", "");
+        float dp = getResources().getDisplayMetrics().density;
         int i = 0;
         for (java.util.Map.Entry<String, Double> e : t.kmByLoco.entrySet()) {
             i++;
-            Integer runs = t.runsByLoco.get(e.getKey());
-            TextView row = new TextView(this);
-            row.setText(String.format(Locale.UK, "%d. %s \u2014 %,.0f miles  (%d recording%s)",
-                    i, e.getKey(), e.getValue() * 0.621371, runs == null ? 0 : runs,
-                    runs != null && runs == 1 ? "" : "s"));
-            row.setTextSize(13f);
-            row.setTextColor(i == 1 ? 0xFF4DD0E1 : 0xFFB9C0C7);
-            row.setPadding(0, 3, 0, 3);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            row.setPadding(0, (int) (3 * dp), 0, (int) (3 * dp));
+
+            TextView rank = new TextView(this);
+            rank.setText(i + ".");
+            rank.setTextSize(13f);
+            rank.setTextColor(0xFF9AA1A8);
+            rank.setWidth((int) (22 * dp));
+            row.addView(rank);
+
+            TextView name = new TextView(this);
+            name.setText(e.getKey());
+            name.setTextSize(13f);
+            name.setTextColor(i == 1 ? 0xFF4DD0E1 : 0xFFB9C0C7);
+            name.setWidth((int) (110 * dp));
+            row.addView(name);
+
+            TextView distance = new TextView(this);
+            distance.setText(String.format(Locale.UK, "%,.0f miles", e.getValue() * 0.621371));
+            distance.setTextSize(13f);
+            distance.setTextColor(0xFFB9C0C7);
+            distance.setGravity(android.view.Gravity.END);
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            row.addView(distance, dlp);
+
             card.addView(row);
         }
     }

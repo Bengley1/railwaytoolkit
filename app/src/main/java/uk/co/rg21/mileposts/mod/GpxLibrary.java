@@ -907,7 +907,11 @@ public final class GpxLibrary {
         t.locoCounts.putAll(sorted(locos, 8));
         t.headcodes.putAll(sorted(headcodes, 8));
         t.routes.putAll(sorted(routes, 5));
-        t.kmByLoco.putAll(byDistance(t.kmByLoco, 10));
+        // clear first: putAll into a map that already holds these keys keeps their old
+        // order, so the list came out by locomotive number rather than by distance
+        java.util.Map<String, Double> ranked = byDistance(t.kmByLoco, 10);
+        t.kmByLoco.clear();
+        t.kmByLoco.putAll(ranked);
         return t;
     }
 
