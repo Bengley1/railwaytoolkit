@@ -458,9 +458,30 @@ public final class GpxRecorder {
      */
     public Uri saveToFolder(Context ctx, Uri treeUri, String fileName) throws Exception {
         String gpx = buildGpx(fileName.replace(".gpx", ""));
-        android.provider.DocumentsContract.Document doc;
-        Uri created = android.provider.DocumentsContract.createDocument(
-                ctx.getContentResolver(), treeUri, "application/gpx+xml", fileName);
+
+        // Passing the tree URI straight to createDocument works for ordinary folders and
+        // fails with "Invalid URI" for providers whose document ids are themselves encoded
+        // - Google Drive's ids look like "acc=1;doc=encoded=...". Building the document URI
+        // for the tree's root first is the documented way, and works for both.
+        Uri created = null;
+        Exception first = null;
+        try {
+            String treeDoc = android.provider.DocumentsContract.getTreeDocumentId(treeUri);
+            Uri parent = android.provider.DocumentsContract
+                    .buildDocumentUriUsingTree(treeUri, treeDoc);
+            created = android.provider.DocumentsContract.createDocument(
+                    ctx.getContentResolver(), parent, "application/gpx+xml", fileName);
+        } catch (Exception e) {
+            first = e;
+        }
+        if (created == null) {
+            try {
+                created = android.provider.DocumentsContract.createDocument(
+                        ctx.getContentResolver(), treeUri, "application/gpx+xml", fileName);
+            } catch (Exception e) {
+                throw first != null ? first : e;
+            }
+        }
         if (created == null) throw new Exception("could not create the file in that folder");
         try (OutputStream out = ctx.getContentResolver().openOutputStream(created, "wt")) {
             if (out == null) throw new Exception("could not open " + created);

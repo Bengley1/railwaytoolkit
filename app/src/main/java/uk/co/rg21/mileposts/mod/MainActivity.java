@@ -3383,7 +3383,7 @@ public class MainActivity extends Activity implements LocationListener {
         final android.widget.EditText l2 = gpxField(box, "Second locomotive", "optional");
 
         android.widget.TextView note = new android.widget.TextView(this);
-        note.setText("GPX to Downloads for sharing; CSV kept in the app's own folder.");
+        note.setText(gpxDestinationNote());
         note.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f);
         note.setTextColor(0xFF7C848B);
         note.setPadding(0, (int) (6 * dp), 0, (int) (4 * dp));
@@ -3401,6 +3401,15 @@ public class MainActivity extends Activity implements LocationListener {
                 })
                 .setCancelable(false)
                 .show();
+    }
+
+    /** Where this recording will land, in the words of the setting that chose it. */
+    private String gpxDestinationNote() {
+        String name = prefs.getString("gpxFolderName", "");
+        if (name == null || name.isEmpty()) {
+            return "GPX to Downloads/Railway Toolkit; CSV kept in the app's own folder.";
+        }
+        return "GPX to " + name + "; CSV kept in the app's own folder.";
     }
 
     /** A labelled field on a rounded dark background. */
@@ -3446,18 +3455,25 @@ public class MainActivity extends Activity implements LocationListener {
         try {
             // One place or the other, never both: the chosen folder replaces the default.
             String folder = prefs.getString("gpxFolderUri", "");
-            android.net.Uri uri;
-            String where;
+            android.net.Uri uri = null;
+            String where = "Downloads/Railway Toolkit";
+            String problem = null;
             if (!folder.isEmpty()) {
-                uri = session.recorder.saveToFolder(this, android.net.Uri.parse(folder), name);
-                where = "your chosen folder";
-            } else {
+                try {
+                    uri = session.recorder.saveToFolder(this, android.net.Uri.parse(folder), name);
+                    where = prefs.getString("gpxFolderName", "your chosen folder");
+                } catch (Exception e) {
+                    // The chosen folder can refuse a file - some cloud providers do. Saving
+                    // to Downloads instead is better than losing the journey.
+                    problem = e.getMessage();
+                }
+            }
+            if (uri == null) {
                 uri = session.recorder.saveToDownloads(this, name);
-                where = "Downloads/Railway Toolkit";
             }
             java.io.File csv = session.writeCsv(this, base);
             resetGpxButtons();
-            shareOrDone(uri, name, csv == null ? "" : csv.getName(), where);
+            shareOrDone(uri, name, csv == null ? "" : csv.getName(), where, problem);
         } catch (Exception e) {
             showMessage("Could not save the recording: " + e.getMessage());
             resetGpxButtons();
@@ -3494,9 +3510,14 @@ public class MainActivity extends Activity implements LocationListener {
                 .trim();
     }
 
-    private void shareOrDone(android.net.Uri uri, String name, String csvName, String where) {
+    private void shareOrDone(android.net.Uri uri, String name, String csvName,
+                             String where, String problem) {
         StringBuilder msg = new StringBuilder();
         msg.append(name).append("\n\n").append(where).append("\n");
+        if (problem != null) {
+            msg.append("\nYour chosen folder refused the file (")
+               .append(problem).append("), so this copy went to Downloads.\n");
+        }
         if (!csvName.isEmpty()) {
             msg.append("\nCSV: ").append(csvName).append("\n(app storage)\n");
         }
