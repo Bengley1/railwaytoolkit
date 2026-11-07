@@ -38,12 +38,24 @@ public class RecordingService extends Service implements LocationListener {
     public static final String ACTION_STOP = "uk.co.rg21.mileposts.mod.REC_STOP";
     public static final String EXTRA_DATASET = "dataset";
 
+    /** Movement above this resumes a paused recording (7 mph). */
+    private static final float AUTO_RESUME_MPS = 3.13f;
+
     private LocationManager lm;
     private PowerManager.WakeLock lock;
     private RailData data;
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        // A null intent means Android restarted us after a kill. With no session in this
+        // process there is nothing to record, and pretending otherwise produced a
+        // notification that, when tapped, appeared to stop a recording that had already
+        // gone. Stop quietly instead.
+        if (intent == null && !GpxSession.active()) {
+            Log.d(TAG, "restarted with no session; stopping");
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         String action = intent == null ? ACTION_START : intent.getStringExtra("action");
         if (action == null) action = ACTION_START;
 
@@ -115,6 +127,14 @@ public class RecordingService extends Service implements LocationListener {
         float x = (float) xy[0], y = (float) xy[1];
         Locator.Pos pos = Locator.locateXY(data, x, y);
         float speed = loc.hasSpeed() ? loc.getSpeed() : 0f;
+
+        // A pause left on by mistake must not cost the journey: movement above 7 mph
+        // resumes by itself, whether the app is on screen or the phone is in a pocket.
+        if (session.recorder.isPaused() && speed > AUTO_RESUME_MPS) {
+            session.resume();
+            updateNotification("Recording");
+            Log.d(TAG, "auto-resumed at " + Math.round(speed * 2.2369f) + " mph");
+        }
         session.update(x, y, speed, pos, System.currentTimeMillis());
     }
 

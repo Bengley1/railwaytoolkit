@@ -145,7 +145,16 @@ public class MainActivity extends Activity implements LocationListener {
     private long lastFixClockMs;
     private long lastLostHeaderMs;
     /** No fix for this long (ms) counts as losing GPS. */
-    private static final long GPS_LOST_MS = 2000L;
+    /**
+     * How long without a fix counts as a loss.
+     *
+     * Two seconds was far too eager: fixes arrive about once a second, so a single late
+     * update - which happens at a stand, while reversing, or under a platform canopy -
+     * declared the signal lost. Reversing at Crewe did exactly that, twice.
+     */
+    private static final long GPS_LOST_MS = 15000L;
+    /** Movement above this resumes a paused recording by itself (7 mph). */
+    private static final float AUTO_RESUME_MPS = 3.13f;
     /** Being within this many metres of a tunnel feature counts as being in it. */
     private static final float IN_TUNNEL_RADIUS_M = 300f;
     /** A tunnel this far ahead on our ELR arms the GPS-loss check (miles). */
@@ -166,14 +175,23 @@ public class MainActivity extends Activity implements LocationListener {
                     if (!gpsLost) {
                         inTunnelName = null;
                     } else if (inTunnelName == null) {
-                        if (armedTunnel != null) {
-                            inTunnelName = tunnelLabel(armedTunnel);
-                        } else {
-                            String near = tunnelProximityName();
-                            if (near != null) inTunnelName = near;
+                        // A tunnel three miles ahead is not a reason to keep moving: the
+                        // estimate is only honest when the train was IN a tunnel when the
+                        // fixes stopped. Losing GPS at Crewe used to run the map through
+                        // the Manchester tunnels, which are nowhere near.
+                        String near = tunnelProximityName();
+                        if (near != null && speedMps >= 3f) {
+                            inTunnelName = near;
                         }
                     }
                     // hold the estimate only for a loss we can explain by a tunnel
+                    // A pause left on by mistake must not cost the journey: the service
+                    // resumes on movement, and the screen follows it here.
+                    if (GpxSession.active() && GpxSession.get().recorder.isPaused()
+                            && effectiveSpeedMps() > AUTO_RESUME_MPS) {
+                        sendRec(RecordingService.ACTION_RESUME);
+                        syncGpxButtons();
+                    }
                     smoother.setGpsLost(gpsLost && inTunnelName != null);
                     boolean more = smoother.step(now, renderPos);
                     lineView.setPos(renderPos);
@@ -1224,7 +1242,7 @@ public class MainActivity extends Activity implements LocationListener {
     /** GPX recording, and the buttons that drive it without opening a menu. */
     private GpxRecorder gpx = GpxSession.get().recorder;
     private android.widget.Button gpxBtn;
-    private android.widget.Button gpxPauseBtn;
+    private PauseButton gpxPauseBtn;
     private android.widget.Button gpxStopBtn;
     private final java.util.HashSet<String> gpxPlacesSeen = new java.util.HashSet<>();
     private float gpxFirstX = Float.NaN, gpxFirstY = Float.NaN;
@@ -3151,6 +3169,12 @@ public class MainActivity extends Activity implements LocationListener {
     @Override
     protected void onResume() {
         super.onResume();
+        // Coming back from the notification, or from the launcher: if a recording is
+        // still live, make sure the service behind it is too, and show its state.
+        if (GpxSession.active()) {
+            sendRec(RecordingService.ACTION_START);
+            syncGpxButtons();
+        }
         String ds = prefs.getString("dataset", "linedata_gb.txt");
         if (!ds.equals(dataset)) {
             dataset = ds;
@@ -3289,12 +3313,9 @@ public class MainActivity extends Activity implements LocationListener {
             startService(i);
         }
 
-        paintGpx(gpxBtn, 0xCC2E7D32);
-        paintGpx(gpxPauseBtn, 0xCC546E7A);
-        paintGpx(gpxStopBtn, 0xCC30343A);
         gpxPauseBtn.setVisibility(View.VISIBLE);
-        gpxPauseBtn.setText("\u23F8");
         gpxStopBtn.setVisibility(View.VISIBLE);
+        syncGpxButtons();
         android.widget.Toast.makeText(this, "Recording started",
                 android.widget.Toast.LENGTH_SHORT).show();
     }
@@ -3305,17 +3326,12 @@ public class MainActivity extends Activity implements LocationListener {
         boolean nowPaused;
         if (session.recorder.isPaused()) {
             sendRec(RecordingService.ACTION_RESUME);
-            gpxPauseBtn.setText("\u23F8");
-            paintGpx(gpxBtn, 0xCC2E7D32);
-            paintGpx(gpxPauseBtn, 0xCC546E7A);
             nowPaused = false;
         } else {
             sendRec(RecordingService.ACTION_PAUSE);
-            gpxPauseBtn.setText("\u25B6");
-            paintGpx(gpxBtn, 0xCC546E7A);
-            paintGpx(gpxPauseBtn, 0xCCB26A00);
             nowPaused = true;
         }
+        syncGpxButtons();
         android.widget.Toast.makeText(this, nowPaused ? "Recording paused" : "Recording resumed",
                 android.widget.Toast.LENGTH_SHORT).show();
     }
@@ -3325,8 +3341,20 @@ public class MainActivity extends Activity implements LocationListener {
                 .putExtra("action", action));
     }
 
-    /** Stop, ask who the train was, then write the file and offer to share it. */
+    /** Stop: confirm first, since the button sits next to pause and a slip costs a run. */
     private void stopGpx() {
+        GpxSession session = GpxSession.get();
+        if (!session.recorder.isRecording()) return;
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Stop recording?")
+                .setMessage(session.recorder.pointCount()
+                        + " points so far. You will be asked for the headcode next.")
+                .setPositiveButton("Stop", (d, w) -> confirmStopGpx())
+                .setNegativeButton("Keep recording", null)
+                .show();
+    }
+
+    private void confirmStopGpx() {
         GpxSession session = GpxSession.get();
         if (!session.recorder.isRecording()) return;
         sendRec(RecordingService.ACTION_STOP);
@@ -3482,9 +3510,7 @@ public class MainActivity extends Activity implements LocationListener {
 
     private void resetGpxButtons() {
         if (gpxBtn == null) return;
-        paintGpx(gpxBtn, 0xCCB3261E);
-        gpxPauseBtn.setVisibility(View.GONE);
-        gpxStopBtn.setVisibility(View.GONE);
+        syncGpxButtons();
     }
 
     /** The three controls, floating, so recording never needs the menu. */
@@ -3497,7 +3523,7 @@ public class MainActivity extends Activity implements LocationListener {
 
         int size = (int) (52 * dp);
         gpxBtn = gpxButton("\u25CF");
-        gpxPauseBtn = gpxButton("\u23F8");
+        gpxPauseBtn = new PauseButton(this);
         gpxStopBtn = gpxButton("\u25A0");
 
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(size, size);
@@ -3520,6 +3546,78 @@ public class MainActivity extends Activity implements LocationListener {
         gpxPauseBtn.setOnClickListener(v -> toggleGpxPause());
         gpxStopBtn.setOnClickListener(v -> stopGpx());
         paintGpx(gpxBtn, 0xCCB3261E);
+        syncGpxButtons();
+    }
+
+    /**
+     * Two bars drawn rather than a character typed.
+     *
+     * The pause glyph rendered as an emoji on this device - a coloured symbol with its own
+     * proportions - which sat badly beside the drawn circle and square. This draws the same
+     * shapes as everything else: two rounded bars, or a triangle once paused.
+     */
+    private final class PauseButton extends android.widget.Button {
+        private boolean paused;
+
+        PauseButton(android.content.Context c) {
+            super(c);
+            setText("");
+            setPadding(0, 0, 0, 0);
+            setBackground(null);
+        }
+
+        void setPaused(boolean p) {
+            if (paused != p) {
+                paused = p;
+                invalidate();
+            }
+        }
+
+        @Override
+        protected void onDraw(android.graphics.Canvas canvas) {
+            float dp = getResources().getDisplayMetrics().density;
+            float w = getWidth(), h = getHeight(), cx = w / 2f, cy = h / 2f;
+            android.graphics.drawable.GradientDrawable circle =
+                    new android.graphics.drawable.GradientDrawable();
+            circle.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+            circle.setColor(paused ? 0xCCB26A00 : 0xCC546E7A);
+            circle.setStroke((int) (2 * dp), 0x66FFFFFF);
+            circle.setBounds(0, 0, (int) w, (int) h);
+            circle.draw(canvas);
+
+            android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+            paint.setColor(0xFFEDEFF2);
+            paint.setStyle(android.graphics.Paint.Style.FILL);
+            if (paused) {
+                android.graphics.Path tri = new android.graphics.Path();
+                tri.moveTo(cx - 6 * dp, cy - 9 * dp);
+                tri.lineTo(cx + 10 * dp, cy);
+                tri.lineTo(cx - 6 * dp, cy + 9 * dp);
+                tri.close();
+                canvas.drawPath(tri, paint);
+            } else {
+                float barW = 5 * dp, barH = 20 * dp, gap = 4 * dp;
+                canvas.drawRoundRect(cx - gap / 2 - barW, cy - barH / 2,
+                        cx - gap / 2, cy + barH / 2, 2 * dp, 2 * dp, paint);
+                canvas.drawRoundRect(cx + gap / 2, cy - barH / 2,
+                        cx + gap / 2 + barW, cy + barH / 2, 2 * dp, 2 * dp, paint);
+            }
+        }
+    }
+
+    /** Make the three buttons say what the session is actually doing. */
+    private void syncGpxButtons() {
+        if (gpxBtn == null) return;
+        GpxSession session = GpxSession.get();
+        boolean recording = session.recorder.isRecording();
+        boolean paused = session.recorder.isPaused();
+
+        gpxPauseBtn.setVisibility(recording ? View.VISIBLE : View.GONE);
+        gpxStopBtn.setVisibility(recording ? View.VISIBLE : View.GONE);
+        if (gpxPauseBtn instanceof PauseButton) {
+            ((PauseButton) gpxPauseBtn).setPaused(paused);
+        }
+        paintGpx(gpxBtn, !recording ? 0xCCB3261E : (paused ? 0xCC546E7A : 0xCC2E7D32));
     }
 
     private android.widget.Button gpxButton(String label) {
