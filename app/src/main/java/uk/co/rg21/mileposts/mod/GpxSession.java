@@ -185,11 +185,9 @@ public final class GpxSession {
         }
 
         if (junction != null) {
-            // Keyed by name AND position: the feature file holds several junctions with
-            // the same name in different places, so a name alone registered one pass many
-            // times as the train moved past each copy.
-            String key = "junction|" + junction.name + "@"
-                    + Math.round(junction.x) + "," + Math.round(junction.y);
+            // Names are unique now that JunctionIndex merges duplicate rows, so the key is
+            // the name: one place, and its marker collects every pass.
+            String key = "junction|" + junction.name;
             if (enter(key)) {
                 note("junction", junction.name, junction.x, junction.y, timeMs);
             }
@@ -203,8 +201,7 @@ public final class GpxSession {
         // otherwise the marker claimed a call that lasted as long as the whole visit,
         // which read as two hours at Crewe.
         if (station != null) {
-            String key = clean(station.name) + "@"
-                    + Math.round(station.x) + "," + Math.round(station.y);
+            String key = clean(station.name);
             if (!key.equals(stationKey)) {
                 stationKey = key;
                 stationName = clean(station.name);
@@ -307,7 +304,7 @@ public final class GpxSession {
     /** Note a place; naming and timing only, the caller has decided it is a new visit. */
     private void note(String kind, String name, float gx, float gy, long timeMs) {
         double[] ll = Projection.toLatLon(data.projection, gx, gy);
-        if (ll != null) recorder.notePlace(kind, name, ll[1], ll[0], timeMs);
+        if (ll != null) recorder.noteVisit(kind, name, ll[1], ll[0], timeMs);
     }
 
     /** Nearest named thing to a stop: station, junction, then town or village. */

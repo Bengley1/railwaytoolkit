@@ -60,6 +60,8 @@ public final class GpxRecorder {
         public long departMs;
         /** True when the train actually stood at this place rather than passing through. */
         public boolean stopped;
+        /** Every pass over this place, in order; one marker, many times. */
+        public final ArrayList<Long> passes = new ArrayList<>();
         Mark(String kind, String name, double lat, double lon, long at) {
             this.kind = kind; this.name = name; this.lat = lat; this.lon = lon;
             this.arriveMs = at; this.departMs = at;
@@ -244,6 +246,29 @@ public final class GpxRecorder {
     }
 
     /**
+     * Note a pass over a place, merging into its existing marker.
+     *
+     * A junction passed three times is one place with three times, not three markers on
+     * the same spot - which is what a map full of identical pins looked like.
+     */
+    public void noteVisit(String kind, String name, double lat, double lon, long timeMs) {
+        if (!recording || paused) return;
+        for (int i = marks.size() - 1; i >= 0; i--) {
+            Mark m = marks.get(i);
+            if (!m.kind.equals(kind) || !m.name.equals(name)) continue;
+            m.passes.add(timeMs);
+            m.departMs = Math.max(m.departMs, timeMs);
+            log.add(kind + " " + name + " again at " + iso(timeMs));
+            return;
+        }
+        Mark m = new Mark(kind, name, lat, lon, timeMs);
+        m.departMs = timeMs;
+        m.passes.add(timeMs);
+        marks.add(m);
+        log.add(kind + " " + name + " at " + iso(timeMs));
+    }
+
+    /**
      * The train came to a stand at a place we have already noted.
      *
      * A station is not "passed" merely because the train went by it: if it stopped, the
@@ -364,15 +389,20 @@ public final class GpxRecorder {
     private String markDescription(Mark m) {
         StringBuilder sb = new StringBuilder();
         if ("stop".equals(m.kind)) {
-            sb.append(m.name).append(" — stopped, ");
-        } else {
-            sb.append(m.name).append(m.stopped ? " — called, " : " — passed, ");
-        }
-        if (m.stopped || m.departMs > m.arriveMs + 3000L) {
-            sb.append("arrived ").append(local(m.arriveMs))
+            sb.append(m.name).append(" — stopped, arrived ").append(local(m.arriveMs))
               .append(", departed ").append(local(m.departMs));
+            return sb.toString();
+        }
+        sb.append(m.name).append(m.stopped ? " — called" : " — passed");
+        if (m.passes.size() > 1) {
+            sb.append(" ").append(m.passes.size()).append(" times: ");
+            for (int i = 0; i < m.passes.size(); i++) {
+                if (i > 0) sb.append(", ");
+                sb.append(local(m.passes.get(i)));
+            }
         } else {
-            sb.append("passed ").append(local(m.arriveMs));
+            long t = m.passes.isEmpty() ? m.arriveMs : m.passes.get(0);
+            sb.append(" ").append(local(t));
         }
         return sb.toString();
     }

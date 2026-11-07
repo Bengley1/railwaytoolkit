@@ -48,6 +48,17 @@ public final class JunctionIndex {
                     double lon = Double.parseDouble(f[3]);
                     double[] xy = Projection.toGrid(data.projection, lon, lat);
                     if (xy == null) continue;
+                    // The feature file lists some junctions more than once, a few metres
+                    // apart. Two markers for one place is what the recording must not do.
+                    boolean duplicate = false;
+                    for (Junction existing : out) {
+                        if (existing.name.equalsIgnoreCase(f[1])
+                                && Math.hypot(existing.x - xy[0], existing.y - xy[1]) < 400) {
+                            duplicate = true;
+                            break;
+                        }
+                    }
+                    if (duplicate) continue;
                     out.add(new Junction(f[1], (float) xy[0], (float) xy[1]));
                 } catch (NumberFormatException ignored) {
                 }
