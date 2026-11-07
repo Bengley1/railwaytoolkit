@@ -1,0 +1,417 @@
+package uk.co.rg21.mileposts.mod;
+
+import android.content.ContentResolver;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.database.Cursor;
+import android.net.Uri;
+import android.provider.DocumentsContract;
+import android.provider.MediaStore;
+import android.util.Log;
+import android.util.Xml;
+
+import org.xmlpull.v1.XmlPullParser;
+
+import java.io.InputStream;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+
+/**
+ * Reads the recordings the app has saved and totals them up.
+ *
+ * <p>Looks where the app writes: the folder chosen in Settings if there is one, otherwise
+ * the Downloads folder. Nothing is cached between runs - the files are the record, and a
+ * total derived from them cannot drift from them.
+ */
+public final class GpxLibrary {
+
+    private static final String TAG = "StatsDbg";
+
+    /** One saved recording, as far as the statistics are concerned. */
+    public static final class Recording {
+        public String name = "";
+        public String headcode = "";
+        public String loco1 = "";
+        public String loco2 = "";
+        public long startMs, endMs;
+        public int points;
+        public double km;
+        public double maxMps;
+        public double movingSeconds;
+        public long longestStopSeconds;
+        public String longestStopName = "";
+        public int stops;
+        public final Set<String> stations = new HashSet<>();
+        public final Set<String> junctions = new HashSet<>();
+        public final List<String> stationVisits = new ArrayList<>();
+        public final List<String> junctionVisits = new ArrayList<>();
+        public String file;
+
+        public double hours() {
+            return (endMs - startMs) / 3600000.0;
+        }
+
+        public double mph() {
+            return maxMps * 2.2369363;
+        }
+    }
+
+    /** Everything the page shows, computed once from the list. */
+    public static final class Totals {
+        public int files;
+        public int unreadable;
+        public double km, hours, points;
+        public double maxMph, maxAvgMph;
+        public String maxMphName = "", longestName = "", farthestName = "";
+
+        public final Map<String, Integer> stationVisits = new LinkedHashMap<>();
+        public final Map<String, Integer> junctionVisits = new LinkedHashMap<>();
+        public final Map<String, Integer> locoCounts = new LinkedHashMap<>();
+        public final Map<String, Integer> headcodes = new LinkedHashMap<>();
+        public final Map<String, Double> kmByMonth = new java.util.TreeMap<>();
+        public final Map<String, Integer> routes = new LinkedHashMap<>();
+
+        public int uniqueStations, uniqueJunctions, stops;
+        public long longestStopSeconds;
+        public String longestStopName = "";
+        public long totalSeconds;
+    }
+
+    private GpxLibrary() {
+    }
+
+    // ------------------------------------------------------------------ finding
+
+    /** Every GPX the app has written, wherever Settings sends them. */
+    public static List<Recording> load(Context ctx, SharedPreferences prefs) {
+        List<Recording> out = new ArrayList<>();
+        String folder = prefs.getString("gpxFolderUri", "");
+        if (!folder.isEmpty()) {
+            try {
+                readTree(ctx, Uri.parse(folder), out);
+            } catch (Exception e) {
+                Log.d(TAG, "tree read failed: " + e.getMessage());
+            }
+        } else {
+            readDownloads(ctx, out);
+        }
+        return out;
+    }
+
+    private static void readTree(Context ctx, Uri tree, List<Recording> out) throws Exception {
+        ContentResolver cr = ctx.getContentResolver();
+        String treeDoc = DocumentsContract.getTreeDocumentId(tree);
+        Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, treeDoc);
+        try (Cursor c = cr.query(children, new String[]{
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME}, null, null, null)) {
+            if (c == null) return;
+            while (c.moveToNext()) {
+                String name = c.getString(1);
+                if (name == null || !name.toLowerCase(Locale.UK).endsWith(".gpx")) continue;
+                Uri doc = DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0));
+                Recording r = parse(cr, doc, name);
+                if (r != null) {
+                    r.file = name;
+                    out.add(r);
+                }
+            }
+        }
+    }
+
+    private static void readDownloads(Context ctx, List<Recording> out) {
+        ContentResolver cr = ctx.getContentResolver();
+        String[] projection = {MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME};
+        String where = MediaStore.MediaColumns.RELATIVE_PATH + " LIKE ? AND "
+                + MediaStore.MediaColumns.DISPLAY_NAME + " LIKE ?";
+        String[] args = {"Download/Railway Toolkit%", "%.gpx"};
+        try (Cursor c = cr.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI, projection,
+                where, args, MediaStore.MediaColumns.DISPLAY_NAME + " ASC")) {
+            if (c == null) return;
+            while (c.moveToNext()) {
+                long id = c.getLong(0);
+                String name = c.getString(1);
+                Uri uri = android.content.ContentUris.withAppendedId(
+                        MediaStore.Downloads.EXTERNAL_CONTENT_URI, id);
+                Recording r = parse(cr, uri, name);
+                if (r != null) {
+                    r.file = name;
+                    out.add(r);
+                }
+            }
+        } catch (Exception e) {
+            Log.d(TAG, "downloads query failed: " + e.getMessage());
+        }
+    }
+
+    // ------------------------------------------------------------------ parsing
+
+    private static Recording parse(ContentResolver cr, Uri uri, String name) {
+        try (InputStream in = cr.openInputStream(uri)) {
+            if (in == null) return null;
+            XmlPullParser p = Xml.newPullParser();
+            p.setInput(in, "UTF-8");
+
+            Recording r = new Recording();
+            r.name = name;
+            String lastClosed = "";
+            double lastLat = Double.NaN, lastLon = Double.NaN;
+            long lastMs = 0L;
+            long stopStart = 0L;
+            boolean inStop = false;
+            int trkptCount = 0;
+
+            int event = p.getEventType();
+            while (event != XmlPullParser.END_DOCUMENT) {
+                if (event == XmlPullParser.START_TAG) {
+                    String tag = p.getName();
+                    if ("trkpt".equals(tag)) {
+                        double lat = num(p.getAttributeValue(null, "lat"));
+                        double lon = num(p.getAttributeValue(null, "lon"));
+                        long when = 0L;
+                        double speed = -1;
+                        // read the children of this point
+                        while (p.next() != XmlPullParser.END_TAG || !"trkpt".equals(p.getName())) {
+                            if (p.getEventType() == XmlPullParser.START_TAG) {
+                                String child = p.getName();
+                                if ("time".equals(child)) when = time(p.nextText());
+                                else if ("speed".equals(child)) speed = num(p.nextText());
+                            }
+                            if (p.getEventType() == XmlPullParser.END_DOCUMENT) break;
+                        }
+                        trkptCount++;
+                        if (!Double.isNaN(lat) && !Double.isNaN(lon)) {
+                            if (!Double.isNaN(lastLat)) {
+                                double m = metres(lastLat, lastLon, lat, lon);
+                                r.km += m / 1000.0;
+                                if (when > lastMs && when - lastMs < 120000L) {
+                                    double dt = (when - lastMs) / 1000.0;
+                                    if (speed < 0) speed = m / dt;
+                                    if (dt > 0 && m / dt > 1.5) r.movingSeconds += dt;
+                                }
+                            }
+                            lastLat = lat;
+                            lastLon = lon;
+                            lastMs = when;
+                            if (speed > r.maxMps && speed < 90) r.maxMps = speed;
+                        }
+                    } else if ("wpt".equals(tag)) {
+                        // a waypoint: name, description and our own kind
+                        String wname = "", kind = "", desc = "";
+                        while (p.next() != XmlPullParser.END_TAG || !"wpt".equals(p.getName())) {
+                            if (p.getEventType() == XmlPullParser.START_TAG) {
+                                String child = p.getName();
+                                if ("name".equals(child)) wname = p.nextText();
+                                else if ("desc".equals(child)) desc = p.nextText();
+                                else if ("kind".equals(child)) kind = p.nextText();
+                            }
+                            if (p.getEventType() == XmlPullParser.END_DOCUMENT) break;
+                        }
+                        if ("stop".equals(kind)) {
+                            r.stops++;
+                            long a = timeIn(desc, false);
+                            long d = timeIn(desc, true);
+                            if (a > 0 && d > a) {
+                                long secs = (d - a) / 1000L;
+                                if (secs > r.longestStopSeconds) {
+                                    r.longestStopSeconds = secs;
+                                    r.longestStopName = wname;
+                                }
+                            }
+                        } else if ("station".equals(kind) && !wname.isEmpty()) {
+                            r.stations.add(wname);
+                            r.stationVisits.add(wname);
+                        } else if ("junction".equals(kind) && !wname.isEmpty()) {
+                            r.junctions.add(wname);
+                            r.junctionVisits.add(wname);
+                        }
+                    } else if ("name".equals(tag)) {
+                        String text = p.nextText();
+                        if (r.headcode.isEmpty() && r.name.isEmpty()) r.name = text;
+                        else if (r.name.equals(name)) r.name = text;
+                        lastClosed = text;
+                    } else if ("headcode".equals(tag)) {
+                        r.headcode = p.nextText().trim();
+                    } else if ("loco1".equals(tag)) {
+                        r.loco1 = p.nextText().trim();
+                    } else if ("loco2".equals(tag)) {
+                        r.loco2 = p.nextText().trim();
+                    } else if ("started".equals(tag)) {
+                        r.startMs = localTime(p.nextText());
+                    } else if ("ended".equals(tag)) {
+                        r.endMs = localTime(p.nextText());
+                    }
+                }
+                event = p.next();
+            }
+            r.points = trkptCount;
+            if (r.startMs == 0 || r.endMs == 0) return null;
+            return r;
+        } catch (Exception e) {
+            Log.d(TAG, "parse failed for " + name + ": " + e.getMessage());
+            return null;
+        }
+    }
+
+    private static double num(String s) {
+        try {
+            return Double.parseDouble(s);
+        } catch (Exception e) {
+            return Double.NaN;
+        }
+    }
+
+    private static long time(String s) {
+        try {
+            s = s.trim();
+            String pattern = s.contains(".") ? "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'" : "yyyy-MM-dd'T'HH:mm:ss'Z'";
+            SimpleDateFormat f = new SimpleDateFormat(pattern, Locale.UK);
+            f.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
+            return f.parse(s).getTime();
+        } catch (Exception e) {
+            return 0L;
+        }
+    }
+
+    private static long localTime(String s) {
+        try {
+            SimpleDateFormat f = new SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.UK);
+            return f.parse(s.trim()).getTime();
+        } catch (Exception e) {
+            return 0L;
+        }
+    }
+
+    /** First date and time in a description, or the departure when asked for. */
+    private static long timeIn(String desc, boolean depart) {
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("(\\d\\d/\\d\\d/\\d{4} \\d\\d:\\d\\d)").matcher(desc == null ? "" : desc);
+        java.util.List<String> found = new ArrayList<>();
+        while (m.find()) found.add(m.group(1));
+        if (found.isEmpty()) return 0L;
+        return localTime(found.get(depart && found.size() > 1 ? 1 : 0));
+    }
+
+    static double metres(double lat1, double lon1, double lat2, double lon2) {
+        double dLat = Math.toRadians(lat2 - lat1), dLon = Math.toRadians(lon2 - lon1);
+        double a = Math.sin(dLat / 2) * Math.sin(dLat / 2)
+                + Math.cos(Math.toRadians(lat1)) * Math.cos(Math.toRadians(lat2))
+                * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+        return 2 * 6371000 * Math.asin(Math.min(1, Math.sqrt(a)));
+    }
+
+    // ------------------------------------------------------------------ totals
+
+    public static Totals total(List<Recording> list) {
+        Totals t = new Totals();
+        t.files = list.size();
+        Map<String, Integer> stations = new HashMap<>();
+        Map<String, Integer> junctions = new HashMap<>();
+        Map<String, Integer> locos = new HashMap<>();
+        Map<String, Integer> headcodes = new HashMap<>();
+        Map<String, Integer> routes = new HashMap<>();
+        Set<String> uniqueStations = new HashSet<>();
+        Set<String> uniqueJunctions = new HashSet<>();
+
+        Date d = new Date();
+        SimpleDateFormat month = new SimpleDateFormat("MMM yy", Locale.UK);
+
+        for (Recording r : list) {
+            t.km += r.km;
+            t.hours += r.hours();
+            t.points += r.points;
+            t.stops += r.stops;
+            t.totalSeconds += (r.endMs - r.startMs) / 1000L;
+
+            if (r.maxMps > 0 && r.hours() > 0.2) {
+                double avg = r.km / r.hours() * 0.621371;
+                if (avg > t.maxAvgMph) {
+                    t.maxAvgMph = avg;
+                    t.farthestName = r.name;
+                }
+            }
+            if (r.maxMps > 0 && r.mph() > t.maxMph) {
+                t.maxMph = r.mph();
+                t.maxMphName = r.name;
+            }
+            if (r.hours() > 0 && (t.longestName.isEmpty()
+                    || r.hours() > 0 && (r.endMs - r.startMs) > 0)) {
+                // keep the longest by duration
+                if (t.longestName.isEmpty() || r.hours() * 3600 > t.totalSeconds && false) {
+                    t.longestName = r.name;
+                }
+            }
+            if (r.longestStopSeconds > t.longestStopSeconds) {
+                t.longestStopSeconds = r.longestStopSeconds;
+                t.longestStopName = r.longestStopName;
+            }
+
+            for (String s : r.stationVisits) {
+                uniqueStations.add(s);
+                Integer n = stations.get(s);
+                stations.put(s, n == null ? 1 : n + 1);
+            }
+            for (String j : r.junctionVisits) {
+                uniqueJunctions.add(j);
+                Integer n = junctions.get(j);
+                junctions.put(j, n == null ? 1 : n + 1);
+            }
+            if (!r.loco1.isEmpty()) {
+                Integer n = locos.get(r.loco1);
+                locos.put(r.loco1, n == null ? 1 : n + 1);
+            }
+            if (!r.loco2.isEmpty()) {
+                Integer n = locos.get(r.loco2);
+                locos.put(r.loco2, n == null ? 1 : n + 1);
+            }
+            if (!r.headcode.isEmpty()) {
+                Integer n = headcodes.get(r.headcode);
+                headcodes.put(r.headcode, n == null ? 1 : n + 1);
+            }
+            String route = r.name;
+            int dash = route.indexOf(" - ");
+            if (dash > 0) {
+                int next = route.indexOf(" - ", dash + 3);
+                if (next > dash) {
+                    route = route.substring(dash + 3, next);
+                    Integer n = routes.get(route);
+                    routes.put(route, n == null ? 1 : n + 1);
+                }
+            }
+            d.setTime(r.startMs);
+            Double km = t.kmByMonth.get(month.format(d));
+            t.kmByMonth.put(month.format(d), (km == null ? 0 : km) + r.km);
+        }
+
+        t.uniqueStations = uniqueStations.size();
+        t.uniqueJunctions = uniqueJunctions.size();
+        t.stationVisits.putAll(sorted(stations, 8));
+        t.junctionVisits.putAll(sorted(junctions, 8));
+        t.locoCounts.putAll(sorted(locos, 8));
+        t.headcodes.putAll(sorted(headcodes, 8));
+        t.routes.putAll(sorted(routes, 5));
+        return t;
+    }
+
+    /** Most frequent first, but only the ones worth showing. */
+    private static Map<String, Integer> sorted(Map<String, Integer> in, int limit) {
+        List<Map.Entry<String, Integer>> list = new ArrayList<>(in.entrySet());
+        list.sort((a, b) -> {
+            int c = b.getValue().compareTo(a.getValue());
+            return c != 0 ? c : a.getKey().compareTo(b.getKey());
+        });
+        Map<String, Integer> out = new LinkedHashMap<>();
+        for (int i = 0; i < Math.min(limit, list.size()); i++) {
+            out.put(list.get(i).getKey(), list.get(i).getValue());
+        }
+        return out;
+    }
+}

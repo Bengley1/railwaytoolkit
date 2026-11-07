@@ -6354,6 +6354,7 @@ public class MainActivity extends Activity implements LocationListener {
         if (RouteHolder.route != null) menu.add(0, 5, 4, "Stop route");
         if (DEPARTURES_ENABLED) menu.add(0, 17, 6, "Refresh timetable");
         if (DEPARTURES_ENABLED) menu.add(0, 16, 6, "Departures\u2026");
+        menu.add(0, 30, 4, "Statistics");
         menu.add(0, 2, 4, "Settings");
         return true;
     }
@@ -6440,6 +6441,10 @@ public class MainActivity extends Activity implements LocationListener {
         if (item.getItemId() == 5) {
             stopSimulation();
             clearRouteNow();
+            return true;
+        }
+        if (item.getItemId() == 30) {
+            startActivity(new android.content.Intent(this, StatsActivity.class));
             return true;
         }
         if (item.getItemId() == 6) {

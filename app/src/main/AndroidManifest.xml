@@ -27,6 +27,10 @@
         </activity>
 
         <activity
+            android:name=".StatsActivity"
+            android:exported="false"
+            android:label="Statistics" />
+        <activity
             android:name=".SettingsActivity"
             android:exported="false"
             android:label="@string/settings" />

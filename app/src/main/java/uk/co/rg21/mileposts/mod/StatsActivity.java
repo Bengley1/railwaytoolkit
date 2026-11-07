@@ -1,0 +1,226 @@
+package uk.co.rg21.mileposts.mod;
+
+import android.app.Activity;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.ViewGroup;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * What the saved recordings add up to.
+ *
+ * <p>Every figure here is derived from the GPX files in the folder the app saves to, so a
+ * new recording shows up as soon as the page is opened - there is no separate store to keep
+ * in step, and no way for the totals to disagree with the files.
+ */
+public class StatsActivity extends Activity {
+
+    private LinearLayout root;
+    private TextView summary;
+    private Button refresh;
+    private int pad;
+
+    private final Handler ui = new Handler(Looper.getMainLooper());
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setTitle("Statistics");
+
+        float dp = getResources().getDisplayMetrics().density;
+        pad = (int) (16 * dp);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(0xFF14161A);
+        scroll.setOnApplyWindowInsetsListener((v, insets) -> {
+            android.graphics.Insets bars = insets.getInsets(
+                    android.view.WindowInsets.Type.systemBars());
+            v.setPadding(pad, pad + bars.top, pad, pad + bars.bottom);
+            return insets;
+        });
+
+        root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(root, new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        setContentView(scroll);
+
+        summary = text("Reading recordings…", 14f, 0xFF9AA1A8);
+
+        refresh = new Button(this);
+        refresh.setText("Refresh");
+        refresh.setOnClickListener(v -> load());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = pad;
+        root.addView(refresh, lp);
+
+        load();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        load();
+    }
+
+    /** Read the folder off the main thread, then draw what it found. */
+    private void load() {
+        summary.setText("Reading recordings…");
+        refresh.setEnabled(false);
+        new Thread(() -> {
+            List<GpxLibrary.Recording> files;
+            GpxLibrary.Totals totals;
+            try {
+                files = GpxLibrary.load(this,
+                        getSharedPreferences("mileposts", MODE_PRIVATE));
+                totals = GpxLibrary.total(files);
+            } catch (Exception e) {
+                ui.post(() -> {
+                    summary.setText("Could not read the recordings: " + e.getMessage());
+                    refresh.setEnabled(true);
+                });
+                return;
+            }
+            ui.post(() -> show(files, totals));
+        }, "stats").start();
+    }
+
+    private void show(List<GpxLibrary.Recording> files, GpxLibrary.Totals t) {
+        // drop everything below the refresh button, then redraw
+        while (root.getChildCount() > 2) root.removeViewAt(2);
+        refresh.setEnabled(true);
+
+        if (t.files == 0) {
+            summary.setText("No recordings found. Save one, then refresh.");
+            return;
+        }
+        summary.setText(String.format(Locale.UK,
+                "%d recordings · %,d points · last read %s",
+                t.files, (long) t.points, new java.text.SimpleDateFormat("HH:mm", Locale.UK)
+                        .format(new java.util.Date())));
+
+        card("Distance", String.format(Locale.UK, "%,.0f miles", t.km * 0.621371),
+                String.format(Locale.UK, "%,.0f km · average %,.1f miles a recording",
+                        t.km, t.km * 0.621371 / Math.max(t.files, 1)));
+
+        card("Time on the move", String.format(Locale.UK, "%,.1f hours",
+                        t.totalSeconds / 3600.0),
+                String.format(Locale.UK, "%,.1f hours of recordings · %,d stops",
+                        t.hours, t.stops));
+
+        card("Fastest", String.format(Locale.UK, "%,.0f mph", t.maxMph),
+                t.maxMphName.isEmpty() ? "" : "on " + t.maxMphName);
+
+        card("Highest average speed", String.format(Locale.UK, "%,.1f mph", t.maxAvgMph),
+                t.farthestName.isEmpty() ? "" : "on " + t.farthestName);
+
+        card("Places", String.format(Locale.UK, "%,d stations · %,d junctions",
+                        t.uniqueStations, t.uniqueJunctions),
+                "counted once each, however often they were passed");
+
+        ranked("Most passed junctions", t.junctionVisits, "passes");
+        ranked("Most visited stations", t.stationVisits, "visits");
+
+        if (t.longestStopSeconds > 0) {
+            card("Longest stand", seconds(t.longestStopSeconds), t.longestStopName);
+        }
+
+        ranked("Locomotives", t.locoCounts, "recordings");
+        ranked("Headcodes", t.headcodes, "recordings");
+        ranked("Most travelled routes", t.routes, "recordings");
+
+        if (!t.kmByMonth.isEmpty()) {
+            LinearLayout c = card("Distance by month", "", "");
+            double max = 0;
+            for (double v : t.kmByMonth.values()) max = Math.max(max, v);
+            for (Map.Entry<String, Double> e : t.kmByMonth.entrySet()) {
+                // a plain text bar, so the shape of the month is visible without a chart
+                int bars = max <= 0 ? 0 : (int) Math.round(e.getValue() / max * 18);
+                StringBuilder bar = new StringBuilder();
+                for (int i = 0; i < bars; i++) bar.append('\u2588');
+                TextView row = new TextView(this);
+                row.setText(String.format(Locale.UK, "%-8s %s %,.0f mi",
+                        e.getKey(), bar, e.getValue() * 0.621371));
+                row.setTextSize(12f);
+                row.setTextColor(0xFFB9C0C7);
+                row.setPadding(0, 2, 0, 2);
+                c.addView(row);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ ui bits
+
+    private TextView text(String s, float size, int colour) {
+        TextView t = new TextView(this);
+        t.setText(s);
+        t.setTextSize(size);
+        t.setTextColor(colour);
+        root.addView(t);
+        return t;
+    }
+
+    private LinearLayout card(String title, String value, String note) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackgroundColor(0xFF1C1F24);
+        int p = pad;
+        card.setPadding(p, p, p, p);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = pad / 2;
+
+        TextView t = new TextView(this);
+        t.setText(title);
+        t.setTextSize(13f);
+        t.setTextColor(0xFF9AA1A8);
+        card.addView(t);
+
+        if (value != null && !value.isEmpty()) {
+            TextView v = new TextView(this);
+            v.setText(value);
+            v.setTextSize(22f);
+            v.setTextColor(0xFFEDEFF2);
+            card.addView(v);
+        }
+        if (note != null && !note.isEmpty()) {
+            TextView n = new TextView(this);
+            n.setText(note);
+            n.setTextSize(12f);
+            n.setTextColor(0xFF6B7178);
+            card.addView(n);
+        }
+        root.addView(card, lp);
+        return card;
+    }
+
+    private void ranked(String title, Map<String, Integer> values, String unit) {
+        if (values.isEmpty()) return;
+        LinearLayout card = card(title, "", "");
+        int i = 0;
+        for (Map.Entry<String, Integer> e : values.entrySet()) {
+            i++;
+            TextView row = new TextView(this);
+            row.setText(String.format(Locale.UK, "%d. %s — %d %s", i, e.getKey(),
+                    e.getValue(), unit));
+            row.setTextSize(13f);
+            row.setTextColor(i == 1 ? 0xFF4DD0E1 : 0xFFB9C0C7);
+            row.setPadding(0, 3, 0, 3);
+            card.addView(row);
+        }
+    }
+
+    private static String seconds(long s) {
+        if (s >= 3600) return String.format(Locale.UK, "%d h %02d min", s / 3600, (s % 3600) / 60);
+        return String.format(Locale.UK, "%d min", Math.max(1, s / 60));
+    }
+}

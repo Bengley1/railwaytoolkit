@@ -184,6 +184,10 @@ public class SettingsActivity extends Activity {
 
         folderRow(card, "GPX folder", "Downloads/Railway Toolkit (default)",
                 "gpxFolderUri", "gpxFolderName", REQ_FOLDER_GPX);
+
+        Button stats = button(card, "Statistics");
+        stats.setOnClickListener(v -> startActivity(
+                new android.content.Intent(this, StatsActivity.class)));
         folderRow(card, "CSV folder", "the app's own folder (default)",
                 "csvFolderUri", "csvFolderName", REQ_FOLDER_CSV);
     }
