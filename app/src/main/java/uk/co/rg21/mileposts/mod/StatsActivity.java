@@ -119,10 +119,15 @@ public class StatsActivity extends Activity {
                 String.format(Locale.UK, "%,.1f hours of recordings · %,d stops",
                         t.hours, t.stops));
 
-        card("Fastest", String.format(Locale.UK, "%,.0f mph", t.maxMph),
-                t.maxMphName.isEmpty() ? "" : "on " + t.maxMphName);
+        card("Fastest sustained (1 mile)", String.format(Locale.UK, "%,.1f mph", t.maxMph),
+                (t.maxMphName.isEmpty() ? "" : "on " + t.maxMphName)
+                        + "\nmeasured from the track, not from the file's speed values");
 
-        card("Highest average speed", String.format(Locale.UK, "%,.1f mph", t.maxAvgMph),
+        card("Peak (10 seconds)", String.format(Locale.UK, "%,.1f mph", t.maxPeakMph),
+                (t.maxPeakName.isEmpty() ? "" : "on " + t.maxPeakName)
+                        + "\nshorter windows read high: position scatter counts as movement");
+
+        card("Average when moving", String.format(Locale.UK, "%,.1f mph", t.maxAvgMph),
                 t.farthestName.isEmpty() ? "" : "on " + t.farthestName);
 
         card("Places", String.format(Locale.UK, "%,d stations · %,d junctions",

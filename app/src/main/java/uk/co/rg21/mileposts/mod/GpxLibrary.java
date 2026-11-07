@@ -44,7 +44,10 @@ public final class GpxLibrary {
         public long startMs, endMs;
         public int points;
         public double km;
-        public double maxMps;
+        /** Fastest average over a mile of track: stable, and what a limit is about. */
+        public double maxSustainedMps;
+        /** Fastest over ten seconds: the peak, before noise is averaged out. */
+        public double maxPeakMps;
         public double movingSeconds;
         public long longestStopSeconds;
         public String longestStopName = "";
@@ -59,8 +62,12 @@ public final class GpxLibrary {
             return (endMs - startMs) / 3600000.0;
         }
 
-        public double mph() {
-            return maxMps * 2.2369363;
+        public double sustainedMph() {
+            return maxSustainedMps * 2.2369363;
+        }
+
+        public double peakMph() {
+            return maxPeakMps * 2.2369363;
         }
     }
 
@@ -69,8 +76,8 @@ public final class GpxLibrary {
         public int files;
         public int unreadable;
         public double km, hours, points;
-        public double maxMph, maxAvgMph;
-        public String maxMphName = "", longestName = "", farthestName = "";
+        public double maxMph, maxPeakMph, maxAvgMph;
+        public String maxMphName = "", maxPeakName = "", longestName = "", farthestName = "";
 
         public final Map<String, Integer> stationVisits = new LinkedHashMap<>();
         public final Map<String, Integer> junctionVisits = new LinkedHashMap<>();
@@ -404,20 +411,15 @@ public final class GpxLibrary {
         int n = lats.size();
         if (n < 2) return;
 
-        double km = 0;
-        double moving = 0;
-        double max = 0;
-
         double[] step = new double[n];      // metres from the previous fix
         double[] gap = new double[n];       // seconds from the previous fix
+        double km = 0, moving = 0;
         for (int i = 1; i < n; i++) {
             double d = metres(lats.get(i - 1), lons.get(i - 1), lats.get(i), lons.get(i));
             double dt = (whens.get(i) - whens.get(i - 1)) / 1000.0;
-            if (dt <= 0 || dt > 300) { step[i] = 0; gap[i] = 0; continue; }
-            // A step is only a train movement if both the distance and the implied speed
-            // are possible: one 200 m step in a second inside a five second window was
-            // enough to read 161 mph.
-            if (d > 250 || d / dt > 90) { step[i] = 0; gap[i] = 0; continue; }
+            if (dt <= 0 || dt > 300) continue;
+            // A fix that jumps is not a train: reject on distance or on implied speed.
+            if (d > 250 || d / dt > 90) continue;
             step[i] = d;
             gap[i] = dt;
             km += d / 1000.0;
@@ -426,23 +428,54 @@ public final class GpxLibrary {
         r.km += km;
         r.movingSeconds += moving;
 
+        r.maxPeakMps = Math.min(peakOver(step, gap, 10.0), 90.0);
+        r.maxSustainedMps = Math.min(peakOverDistance(step, gap, 1609.0), 90.0);
+    }
+
+    /** Fastest average speed over a window of this many seconds. */
+    private static double peakOver(double[] step, double[] gap, double seconds) {
+        int n = step.length;
+        double best = 0;
         for (int i = 0; i < n; i++) {
             double d = 0, dt = 0;
-            for (int k = i; k > 0 && dt < 5.0; k--) {
-                if (gap[k] <= 0) break;
+            for (int k = i; k > 0 && dt < seconds && gap[k] > 0; k--) {
                 d += step[k];
                 dt += gap[k];
             }
-            for (int k = i + 1; k < n && dt < 5.0; k++) {
-                if (gap[k] <= 0) break;
+            for (int k = i + 1; k < n && dt < seconds && gap[k] > 0; k++) {
                 d += step[k];
                 dt += gap[k];
             }
-            if (dt < 1.0) continue;
-            double v = d / dt;
-            if (v > max) max = v;
+            if (dt < seconds * 0.8) continue;
+            best = Math.max(best, d / dt);
         }
-        r.maxMps = Math.min(max, 90.0);
+        return best;
+    }
+
+    /**
+     * Fastest average speed over at least this much track.
+     *
+     * <p>This is the figure a speed limit is really about, and it is the one that survives
+     * position noise: a five second window read 130 mph on a recording whose mile-long
+     * average was 126, the difference being nothing but a metre or two of scatter per fix.
+     */
+    private static double peakOverDistance(double[] step, double[] gap, double distance) {
+        int n = step.length;
+        double best = 0;
+        for (int i = 0; i < n; i++) {
+            double d = 0, dt = 0;
+            for (int k = i; k > 0 && d < distance && gap[k] > 0; k--) {
+                d += step[k];
+                dt += gap[k];
+            }
+            for (int k = i + 1; k < n && d < distance && gap[k] > 0; k++) {
+                d += step[k];
+                dt += gap[k];
+            }
+            if (d < distance || dt <= 0) continue;
+            best = Math.max(best, d / dt);
+        }
+        return best;
     }
 
     private static double num(String s) {
@@ -515,16 +548,20 @@ public final class GpxLibrary {
             t.stops += r.stops;
             t.totalSeconds += (r.endMs - r.startMs) / 1000L;
 
-            if (r.maxMps > 0 && r.hours() > 0.2) {
-                double avg = r.km / r.hours() * 0.621371;
+            if (r.movingSeconds > 60) {
+                double avg = r.km / (r.movingSeconds / 3600.0) * 0.621371;
                 if (avg > t.maxAvgMph) {
                     t.maxAvgMph = avg;
                     t.farthestName = r.name;
                 }
             }
-            if (r.maxMps > 0 && r.mph() > t.maxMph) {
-                t.maxMph = r.mph();
+            if (r.maxSustainedMps > 0 && r.sustainedMph() > t.maxMph) {
+                t.maxMph = r.sustainedMph();
                 t.maxMphName = r.name;
+            }
+            if (r.maxPeakMps > 0 && r.peakMph() > t.maxPeakMph) {
+                t.maxPeakMph = r.peakMph();
+                t.maxPeakName = r.name;
             }
             if (r.hours() > 0 && (t.longestName.isEmpty()
                     || r.hours() > 0 && (r.endMs - r.startMs) > 0)) {
