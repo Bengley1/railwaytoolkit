@@ -7,6 +7,7 @@ import android.os.Looper;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
@@ -146,24 +147,48 @@ public class StatsActivity extends Activity {
             LinearLayout c = card("Distance by month", "", "");
             double max = 0;
             for (double v : t.kmByMonth.values()) max = Math.max(max, v);
+
             java.text.SimpleDateFormat key = new java.text.SimpleDateFormat("yyyy-MM", Locale.UK);
             java.text.SimpleDateFormat show = new java.text.SimpleDateFormat("MMM yy", Locale.UK);
+            float dp = getResources().getDisplayMetrics().density;
+
             for (Map.Entry<String, Double> e : t.kmByMonth.entrySet()) {
                 String label = e.getKey();
                 try {
                     label = show.format(key.parse(e.getKey()));
                 } catch (Exception ignored) {
                 }
-                // a plain text bar, so the shape of the month is visible without a chart
-                int bars = max <= 0 ? 0 : (int) Math.round(e.getValue() / max * 18);
-                StringBuilder bar = new StringBuilder();
-                for (int i = 0; i < bars; i++) bar.append('\u2588');
-                TextView row = new TextView(this);
-                row.setText(String.format(Locale.UK, "%-8s %s %,.0f mi",
-                        label, bar, e.getValue() * 0.621371));
-                row.setTextSize(12f);
-                row.setTextColor(0xFFB9C0C7);
-                row.setPadding(0, 2, 0, 2);
+
+                // label, bar and figure in three fixed columns: a proportional font made
+                // the bars start at slightly different places when the text ran on
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+                row.setPadding(0, (int) (2 * dp), 0, (int) (2 * dp));
+
+                TextView name = new TextView(this);
+                name.setText(label);
+                name.setTextSize(12f);
+                name.setTextColor(0xFFB9C0C7);
+                name.setWidth((int) (52 * dp));
+                row.addView(name);
+
+                ProgressBar bar = new ProgressBar(this, null,
+                        android.R.attr.progressBarStyleHorizontal);
+                bar.setMax(1000);
+                bar.setProgress((int) Math.round(max <= 0 ? 0 : e.getValue() / max * 1000));
+                LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                        0, (int) (10 * dp), 1f);
+                row.addView(bar, blp);
+
+                TextView value = new TextView(this);
+                value.setText(String.format(Locale.UK, "%,.0f mi", e.getValue() * 0.621371));
+                value.setTextSize(12f);
+                value.setTextColor(0xFFB9C0C7);
+                value.setGravity(android.view.Gravity.END);
+                value.setWidth((int) (64 * dp));
+                row.addView(value);
+
                 c.addView(row);
             }
         }
