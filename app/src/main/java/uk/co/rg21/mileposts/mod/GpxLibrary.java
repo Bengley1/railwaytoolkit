@@ -500,12 +500,22 @@ public final class GpxLibrary {
         double[] perLoco = new double[locos.size()];
         int loco = 0;
         int from = 0;
-        for (int rev : reversals) {
-            perLoco[loco] += cum[Math.min(rev, n - 1)] - cum[from];
-            from = rev;
-            loco = (loco + 1) % locos.size();
+        java.util.List<Integer> bounds = new ArrayList<>(reversals);
+        bounds.add(n - 1);
+        for (int rev : bounds) {
+            int to = Math.min(rev, n - 1);
+            double leg = cum[to] - cum[from];
+            if (leg < 350) {
+                // A few hundred metres between changes of direction is shunting, not a leg
+                // of the journey: it belongs to the locomotive that brought the train in,
+                // and does not use up a change of ends.
+                perLoco[0] += leg;
+            } else {
+                perLoco[loco] += leg;
+                loco = (loco + 1) % locos.size();
+            }
+            from = to;
         }
-        perLoco[loco] += cum[n - 1] - cum[Math.min(from, n - 1)];
 
         for (int i = 0; i < locos.size(); i++) {
             Double had = r.locoKm.get(locos.get(i));
@@ -561,8 +571,9 @@ public final class GpxLibrary {
         for (int idx : reversals) {
             if (!out.isEmpty()) {
                 int prev = out.get(out.size() - 1);
+                // whens are milliseconds: a quarter of an hour, not nine tenths of a second
                 boolean near = cum[idx] - cum[prev] < 3200
-                        && (whens.get(idx) - whens.get(prev)) < 900;
+                        && (whens.get(idx) - whens.get(prev)) < 15L * 60L * 1000L;
                 if (near) {
                     out.set(out.size() - 1, idx);
                     continue;
@@ -680,7 +691,7 @@ public final class GpxLibrary {
      * files that were not there before, are read.
      */
     static final class Cache {
-        static final String FILE = "stats_cache3.txt";
+        static final String FILE = "stats_cache4.txt";
 
         static java.util.Map<String, Recording> load(Context ctx) {
             java.util.Map<String, Recording> out = new java.util.HashMap<>();
