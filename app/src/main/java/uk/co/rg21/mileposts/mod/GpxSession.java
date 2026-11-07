@@ -450,6 +450,45 @@ public final class GpxSession {
         return out;
     }
 
+    /** The same CSV, written into a folder the user chose instead of app storage. */
+    public android.net.Uri writeCsvToFolder(Context ctx, android.net.Uri treeUri,
+                                            String baseName) throws Exception {
+        File temp = new File(ctx.getCacheDir(), baseName + ".csv");
+        writeCsv(ctx, baseName);                    // build it the one way, then copy
+        File source = new File(ctx.getFilesDir(), baseName + ".csv");
+        String text = new String(java.nio.file.Files.readAllBytes(source.toPath()),
+                StandardCharsets.UTF_8);
+
+        android.net.Uri created = null;
+        Exception first = null;
+        try {
+            String treeDoc = android.provider.DocumentsContract.getTreeDocumentId(treeUri);
+            android.net.Uri parent = android.provider.DocumentsContract
+                    .buildDocumentUriUsingTree(treeUri, treeDoc);
+            created = android.provider.DocumentsContract.createDocument(
+                    ctx.getContentResolver(), parent, "text/csv", baseName + ".csv");
+        } catch (Exception e) {
+            first = e;
+        }
+        if (created == null) {
+            try {
+                created = android.provider.DocumentsContract.createDocument(
+                        ctx.getContentResolver(), treeUri, "text/csv", baseName + ".csv");
+            } catch (Exception e) {
+                throw first != null ? first : e;
+            }
+        }
+        if (created == null) throw new Exception("could not create the CSV in that folder");
+        try (java.io.OutputStream out =
+                     ctx.getContentResolver().openOutputStream(created, "wt")) {
+            if (out != null) out.write(text.getBytes(StandardCharsets.UTF_8));
+        }
+        source.delete();
+        temp.delete();
+        Log.d(TAG, "csv written to chosen folder " + created);
+        return created;
+    }
+
     public String startPlaceName() {
         return placeNameNear(firstX, firstY);
     }

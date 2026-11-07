@@ -3405,11 +3405,12 @@ public class MainActivity extends Activity implements LocationListener {
 
     /** Where this recording will land, in the words of the setting that chose it. */
     private String gpxDestinationNote() {
-        String name = prefs.getString("gpxFolderName", "");
-        if (name == null || name.isEmpty()) {
-            return "GPX to Downloads/Railway Toolkit; CSV kept in the app's own folder.";
-        }
-        return "GPX to " + name + "; CSV kept in the app's own folder.";
+        String gpx = prefs.getString("gpxFolderName", "");
+        String csv = prefs.getString("csvFolderName", "");
+        String gpxWhere = (gpx == null || gpx.isEmpty())
+                ? "Downloads/Railway Toolkit" : gpx;
+        String csvWhere = (csv == null || csv.isEmpty()) ? "the app's own folder" : csv;
+        return "GPX to " + gpxWhere + "; CSV to " + csvWhere + ".";
     }
 
     /** A labelled field on a rounded dark background. */
@@ -3471,9 +3472,22 @@ public class MainActivity extends Activity implements LocationListener {
             if (uri == null) {
                 uri = session.recorder.saveToDownloads(this, name);
             }
-            java.io.File csv = session.writeCsv(this, base);
+            String csvFolder = prefs.getString("csvFolderUri", "");
+            String csvWhere;
+            if (!csvFolder.isEmpty()) {
+                try {
+                    session.writeCsvToFolder(this, android.net.Uri.parse(csvFolder), base);
+                    csvWhere = prefs.getString("csvFolderName", "your chosen folder");
+                } catch (Exception e) {
+                    java.io.File f = session.writeCsv(this, base);
+                    csvWhere = "app storage (" + e.getMessage() + ")";
+                }
+            } else {
+                java.io.File f = session.writeCsv(this, base);
+                csvWhere = "app storage";
+            }
             resetGpxButtons();
-            shareOrDone(uri, name, csv == null ? "" : csv.getName(), where, problem);
+            shareOrDone(uri, name, csvWhere, where, problem);
         } catch (Exception e) {
             showMessage("Could not save the recording: " + e.getMessage());
             resetGpxButtons();
@@ -3510,7 +3524,7 @@ public class MainActivity extends Activity implements LocationListener {
                 .trim();
     }
 
-    private void shareOrDone(android.net.Uri uri, String name, String csvName,
+    private void shareOrDone(android.net.Uri uri, String name, String csvWhere,
                              String where, String problem) {
         StringBuilder msg = new StringBuilder();
         msg.append(name).append("\n\n").append(where).append("\n");
@@ -3518,9 +3532,7 @@ public class MainActivity extends Activity implements LocationListener {
             msg.append("\nYour chosen folder refused the file (")
                .append(problem).append("), so this copy went to Downloads.\n");
         }
-        if (!csvName.isEmpty()) {
-            msg.append("\nCSV: ").append(csvName).append("\n(app storage)\n");
-        }
+        msg.append("\nCSV kept in: ").append(csvWhere).append("\n");
         msg.append("\nShare the GPX to Google Drive, or open it in Google Earth.");
 
         new android.app.AlertDialog.Builder(this)

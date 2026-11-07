@@ -34,7 +34,8 @@ public class SettingsActivity extends Activity {
     /** Mirrors MainActivity: the Darwin card belongs to the departures feature. */
     private static final boolean DARWIN_VISIBLE = false;
 
-    private static final int REQ_FOLDER = 4712;
+    private static final int REQ_FOLDER_GPX = 4712;
+    private static final int REQ_FOLDER_CSV = 4713;
     private SharedPreferences prefs;
     private int padPx;
 
@@ -273,20 +274,30 @@ public class SettingsActivity extends Activity {
     /**
      * Where recordings are saved.
      *
-     * A folder picker rather than a typed path: the app is given a persistable permission
-     * to one tree, which is the only way Android lets it write outside its own storage
-     * without managing permissions itself.
+     * Two destinations, chosen the same way: the GPX, which is meant to be shared, and the
+     * CSV, which is a working record. Each is a folder picker, because a persistable tree
+     * permission is the only way Android lets an app write outside its own storage.
      */
     private void buildRecordingSection(LinearLayout root) {
         LinearLayout card = card(root, "Recording",
-                "Where GPX files are saved. The CSV always stays in the app's own folder.");
+                "Where files are saved. Each can be left at its default.");
 
-        label(card, "GPX folder");
+        folderRow(card, "GPX folder", "Downloads/Railway Toolkit (default)",
+                "gpxFolderUri", "gpxFolderName", REQ_FOLDER_GPX);
+        folderRow(card, "CSV folder", "the app's own folder (default)",
+                "csvFolderUri", "csvFolderName", REQ_FOLDER_CSV);
+    }
+
+    /** One "current location, choose, reset" group. */
+    private void folderRow(LinearLayout card, String title, final String defaultLabel,
+                           final String uriKey, final String nameKey, final int request) {
+        label(card, title);
         final TextView current = new TextView(this);
         current.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f);
         current.setTextColor(0xFF9AA1A8);
         current.setPadding(0, 0, 0, padPx / 2);
-        current.setText(describeFolder());
+        String stored = prefs.getString(nameKey, "");
+        current.setText(stored == null || stored.isEmpty() ? defaultLabel : stored);
         card.addView(current);
 
         Button choose = button(card, "Choose folder");
@@ -297,29 +308,34 @@ public class SettingsActivity extends Activity {
                     | android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                     | android.content.Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
             try {
-                startActivityForResult(i, REQ_FOLDER);
+                startActivityForResult(i, request);
             } catch (Exception e) {
                 current.setText("This device has no folder picker.");
             }
         });
 
-        Button reset = button(card, "Use Downloads instead");
+        Button reset = button(card, "Use default instead");
         reset.setOnClickListener(v -> {
-            prefs.edit().remove("gpxFolderUri").remove("gpxFolderName").apply();
-            current.setText(describeFolder());
+            prefs.edit().remove(uriKey).remove(nameKey).apply();
+            current.setText(defaultLabel);
         });
     }
 
-    private String describeFolder() {
-        String name = prefs.getString("gpxFolderName", "");
-        if (name == null || name.isEmpty()) return "Downloads/Railway Toolkit (default)";
-        return name;
-    }
-
+    /** A chosen folder is stored against whichever row asked for it. */
     @Override
     protected void onActivityResult(int request, int result, android.content.Intent data) {
         super.onActivityResult(request, result, data);
-        if (request != REQ_FOLDER || result != RESULT_OK || data == null) return;
+        if (result != RESULT_OK || data == null) return;
+        String uriKey, nameKey;
+        if (request == REQ_FOLDER_GPX) {
+            uriKey = "gpxFolderUri";
+            nameKey = "gpxFolderName";
+        } else if (request == REQ_FOLDER_CSV) {
+            uriKey = "csvFolderUri";
+            nameKey = "csvFolderName";
+        } else {
+            return;
+        }
         android.net.Uri uri = data.getData();
         if (uri == null) return;
         try {
@@ -330,8 +346,8 @@ public class SettingsActivity extends Activity {
         } catch (Exception ignored) {
         }
         prefs.edit()
-                .putString("gpxFolderUri", uri.toString())
-                .putString("gpxFolderName", folderLabel(uri))
+                .putString(uriKey, uri.toString())
+                .putString(nameKey, folderLabel(uri))
                 .apply();
         recreate();          // redraw so the new choice is shown
     }
@@ -373,15 +389,20 @@ public class SettingsActivity extends Activity {
 
     /** Re-resolve a stored name that was captured as a raw document id. */
     private void repairFolderName() {
-        String stored = prefs.getString("gpxFolderName", "");
-        String uri = prefs.getString("gpxFolderUri", "");
+        repairFolderName("gpxFolderUri", "gpxFolderName");
+        repairFolderName("csvFolderUri", "csvFolderName");
+    }
+
+    private void repairFolderName(String uriKey, String nameKey) {
+        String stored = prefs.getString(nameKey, "");
+        String uri = prefs.getString(uriKey, "");
         if (uri.isEmpty()) return;
         boolean ugly = stored == null || stored.isEmpty()
                 || stored.contains("document/") || stored.contains("doc=encoded=")
                 || stored.startsWith("acc=") || stored.contains("%3D");
         if (!ugly) return;
         String name = folderLabel(android.net.Uri.parse(uri));
-        prefs.edit().putString("gpxFolderName", name).apply();
+        prefs.edit().putString(nameKey, name).apply();
     }
 
     /** Reads "#G01<TAB>label" headers from the waypoint asset of the selected dataset. */
