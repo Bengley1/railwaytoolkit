@@ -449,6 +449,27 @@ public final class GpxRecorder {
         return uri;
     }
 
+    /**
+     * Save into a folder the user picked, rather than the public Downloads folder.
+     *
+     * A tree URI from the folder picker is a persistable permission, so the choice
+     * survives restarts; the file is created inside that tree and written through the
+     * content resolver the same way the Downloads copy is.
+     */
+    public Uri saveToFolder(Context ctx, Uri treeUri, String fileName) throws Exception {
+        String gpx = buildGpx(fileName.replace(".gpx", ""));
+        android.provider.DocumentsContract.Document doc;
+        Uri created = android.provider.DocumentsContract.createDocument(
+                ctx.getContentResolver(), treeUri, "application/gpx+xml", fileName);
+        if (created == null) throw new Exception("could not create the file in that folder");
+        try (OutputStream out = ctx.getContentResolver().openOutputStream(created, "wt")) {
+            if (out == null) throw new Exception("could not open " + created);
+            out.write(gpx.getBytes(StandardCharsets.UTF_8));
+        }
+        Log.d(TAG, "saved to chosen folder " + created + " (" + gpx.length() + " bytes)");
+        return created;
+    }
+
     // ------------------------------------------------------------------ helpers
 
     private static String esc(String s) {

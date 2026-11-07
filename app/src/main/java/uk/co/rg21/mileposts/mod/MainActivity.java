@@ -3444,10 +3444,20 @@ public class MainActivity extends Activity implements LocationListener {
         String name = gpxFileName(session);
         String base = name.endsWith(".gpx") ? name.substring(0, name.length() - 4) : name;
         try {
-            android.net.Uri uri = session.recorder.saveToDownloads(this, name);
+            // One place or the other, never both: the chosen folder replaces the default.
+            String folder = prefs.getString("gpxFolderUri", "");
+            android.net.Uri uri;
+            String where;
+            if (!folder.isEmpty()) {
+                uri = session.recorder.saveToFolder(this, android.net.Uri.parse(folder), name);
+                where = "your chosen folder";
+            } else {
+                uri = session.recorder.saveToDownloads(this, name);
+                where = "Downloads/Railway Toolkit";
+            }
             java.io.File csv = session.writeCsv(this, base);
             resetGpxButtons();
-            shareOrDone(uri, name, csv == null ? "" : csv.getName());
+            shareOrDone(uri, name, csv == null ? "" : csv.getName(), where);
         } catch (Exception e) {
             showMessage("Could not save the recording: " + e.getMessage());
             resetGpxButtons();
@@ -3484,9 +3494,9 @@ public class MainActivity extends Activity implements LocationListener {
                 .trim();
     }
 
-    private void shareOrDone(android.net.Uri uri, String name, String csvName) {
+    private void shareOrDone(android.net.Uri uri, String name, String csvName, String where) {
         StringBuilder msg = new StringBuilder();
-        msg.append(name).append("\n\nDownloads/Railway Toolkit\n");
+        msg.append(name).append("\n\n").append(where).append("\n");
         if (!csvName.isEmpty()) {
             msg.append("\nCSV: ").append(csvName).append("\n(app storage)\n");
         }

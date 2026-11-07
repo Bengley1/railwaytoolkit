@@ -34,6 +34,7 @@ public class SettingsActivity extends Activity {
     /** Mirrors MainActivity: the Darwin card belongs to the departures feature. */
     private static final boolean DARWIN_VISIBLE = false;
 
+    private static final int REQ_FOLDER = 4712;
     private SharedPreferences prefs;
     private int padPx;
 
@@ -61,6 +62,7 @@ public class SettingsActivity extends Activity {
 
         buildDatasetSection(root);
         buildDisplaySection(root);
+        buildRecordingSection(root);
         if (DARWIN_VISIBLE) buildDarwinSection(root);
 
         Button done = new Button(this);
@@ -266,6 +268,83 @@ public class SettingsActivity extends Activity {
         card.addView(wptDist);
     }
 
+
+    /**
+     * Where recordings are saved.
+     *
+     * A folder picker rather than a typed path: the app is given a persistable permission
+     * to one tree, which is the only way Android lets it write outside its own storage
+     * without managing permissions itself.
+     */
+    private void buildRecordingSection(LinearLayout root) {
+        LinearLayout card = card(root, "Recording",
+                "Where GPX files are saved. The CSV always stays in the app's own folder.");
+
+        label(card, "GPX folder");
+        final TextView current = new TextView(this);
+        current.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f);
+        current.setTextColor(0xFF9AA1A8);
+        current.setPadding(0, 0, 0, padPx / 2);
+        current.setText(describeFolder());
+        card.addView(current);
+
+        Button choose = button(card, "Choose folder");
+        choose.setOnClickListener(v -> {
+            android.content.Intent i = new android.content.Intent(
+                    android.content.Intent.ACTION_OPEN_DOCUMENT_TREE);
+            i.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    | android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    | android.content.Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            try {
+                startActivityForResult(i, REQ_FOLDER);
+            } catch (Exception e) {
+                current.setText("This device has no folder picker.");
+            }
+        });
+
+        Button reset = button(card, "Use Downloads instead");
+        reset.setOnClickListener(v -> {
+            prefs.edit().remove("gpxFolderUri").remove("gpxFolderName").apply();
+            current.setText(describeFolder());
+        });
+    }
+
+    private String describeFolder() {
+        String name = prefs.getString("gpxFolderName", "");
+        if (name == null || name.isEmpty()) return "Downloads/Railway Toolkit (default)";
+        return name;
+    }
+
+    @Override
+    protected void onActivityResult(int request, int result, android.content.Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request != REQ_FOLDER || result != RESULT_OK || data == null) return;
+        android.net.Uri uri = data.getData();
+        if (uri == null) return;
+        try {
+            // keep the permission across restarts, or the folder is only usable this run
+            getContentResolver().takePersistableUriPermission(uri,
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                            | android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        } catch (Exception ignored) {
+        }
+        prefs.edit()
+                .putString("gpxFolderUri", uri.toString())
+                .putString("gpxFolderName", folderLabel(uri))
+                .apply();
+        recreate();          // redraw so the new choice is shown
+    }
+
+    /** The last path segment of a tree URI, as something readable. */
+    private static String folderLabel(android.net.Uri uri) {
+        String path = uri.getLastPathSegment();
+        if (path == null) return uri.toString();
+        int colon = path.indexOf(':');
+        String tail = colon >= 0 ? path.substring(colon + 1) : path;
+        if (tail.isEmpty()) return "Selected folder";
+        int slash = tail.lastIndexOf('/');
+        return slash >= 0 ? tail.substring(slash + 1) : tail;
+    }
 
     /** Reads "#G01<TAB>label" headers from the waypoint asset of the selected dataset. */
     private ArrayList<String[]> readGroups(String dataset) {
