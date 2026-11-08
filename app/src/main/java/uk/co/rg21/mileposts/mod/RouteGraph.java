@@ -25,6 +25,19 @@ public final class RouteGraph {
     /** Metres of "cost" charged for each change of line code. */
     private static final int LINE_CHANGE_PENALTY = 300;
 
+    /**
+     * A single step in the line data longer than this is a gap in the survey, not track.
+     *
+     * <p>The data holds chords of several kilometres where it was decimated - the longest is
+     * 8.6 km, and there are over ten thousand steps longer than 250 m - and a chord runs
+     * straight across whatever lies between its ends, estuaries included. A route that uses
+     * one is drawn across open water and picks up stations that are merely near the chord,
+     * which is what happened on the Carlisle to Derby run. Such a step now costs a detour's
+     * worth of distance, so it is used only when nothing else gets through.
+     */
+    private static final int DATA_GAP_METRES = 1000;
+    private static final int DATA_GAP_PENALTY = 30000;
+
     public final RailData data;
 
     /** Private copy of the track geometry: junction vertices are inserted here, never in
@@ -603,7 +616,7 @@ public final class RouteGraph {
         PriorityQueue<long[]> pq = new PriorityQueue<>((a, b) -> Long.compare(a[0], b[0]));
 
         for (int e = first[from]; e >= 0; e = eNext[e]) {
-            float c = eLen[e];
+            float c = eLen[e] + (eLen[e] > DATA_GAP_METRES ? DATA_GAP_PENALTY : 0f);
             if (c < dist[e]) {
                 dist[e] = c;
                 prev[e] = -1;
@@ -623,6 +636,10 @@ public final class RouteGraph {
                 if (f == (e ^ 1)) continue;                       // never double back on the same track
                 if (banned.contains(((long) e << 32) | (f & 0xFFFFFFFFL))) continue;
                 float nc = c + eLen[f];
+                if (eLen[f] > DATA_GAP_METRES) {
+                    // a chord across a gap in the survey, not a piece of railway
+                    nc += DATA_GAP_PENALTY;
+                }
                 if (eLine[f] != eLine[e]) nc += LINE_CHANGE_PENALTY;
                 if (isReversal(e, f)) {
                     if (!allowReversal) continue;
@@ -660,6 +677,26 @@ public final class RouteGraph {
         }
         r.total = r.cum[n - 1];
         buildLegsAndJunctions(r);
+
+        // Record the shape of the answer. A route that leans on a multi-kilometre step, or
+        // wanders through a dozen unrelated lines, should be visible in the log rather than
+        // only on the map.
+        float worst = 0;
+        for (int i = 1; i < n; i++) {
+            float d = r.cum[i] - r.cum[i - 1];
+            if (d > worst) worst = d;
+        }
+        StringBuilder used = new StringBuilder();
+        for (Leg l : r.legs) {
+            if (used.length() > 60) {
+                used.append("...");
+                break;
+            }
+            used.append(l.line).append(' ');
+        }
+        android.util.Log.d("RouteDbg", "route " + Math.round(r.total / 1000) + " km, "
+                + r.legs.size() + " legs, longest step " + Math.round(worst) + " m, lines: "
+                + used);
         return r;
     }
 
