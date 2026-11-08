@@ -282,6 +282,11 @@ public class MainActivity extends Activity implements LocationListener {
     private Location lastFix;
     private boolean mapMode;
     private LocationManager lm;
+    /** True once the chip has answered: from then on the session is GPS only. */
+    private boolean haveGpsFix;
+    /** The network is asked once a session and never again. */
+    private boolean networkUsedForSession;
+    private boolean networkDropped;
     private android.widget.LinearLayout searchBar;
     private android.widget.EditText searchBox;
     private android.widget.TextView searchStatus;
@@ -3232,10 +3237,15 @@ public class MainActivity extends Activity implements LocationListener {
     }
 
     /**
-     * GPS only. Network location is cheap and often available indoors, but it is good to
-     * a few hundred metres at best and jumps between cells, which puts the train on the
-     * wrong line or the wrong side of a junction. For a map measured in chains, a fix
-     * that is sometimes 500 m out is worse than no fix at all.
+     * A quick fix from the network to start with, then GPS for the rest of the session.
+     *
+     * <p>Waiting for a first GPS fix can take a minute or more, and until then the map has
+     * nothing to centre on. So at the start of a session the network is asked for a fix - it
+     * answers in a second or two, though only to a few hundred metres - and it is used for
+     * the very first position only. As soon as a GPS fix arrives the network updates are
+     * removed, and they stay removed for the rest of the session: a network fix that is
+     * hundreds of metres out is fine to centre a map with and no good at all for deciding
+     * which line we are on.
      */
     private void startLocation() {
         if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED
@@ -3246,11 +3256,54 @@ public class MainActivity extends Activity implements LocationListener {
             return;
         }
         lm = (LocationManager) getSystemService(LOCATION_SERVICE);
+
+        if (!haveGpsFix && !networkUsedForSession) {
+            networkUsedForSession = true;
+            try {
+                // a last-known network position is usually already there, and costs nothing
+                Location last = lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER);
+                if (last != null && lastFix == null) {
+                    android.util.Log.d("LocDbg", "seeded from network: "
+                            + Math.round(last.getAccuracy()) + " m");
+                    lastFix = last;
+                    onLocationChanged(last);
+                }
+            } catch (Exception ignored) {
+            }
+            try {
+                lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 0L, 0f, networkListener);
+            } catch (Exception ignored) {
+            }
+        }
         try {
             lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 1f, this);
         } catch (Exception ignored) {
         }
     }
+
+    /** Once GPS is answering there is no further need for the network. */
+    private void dropNetworkLocation() {
+        if (lm == null || networkDropped) return;
+        networkDropped = true;
+        try {
+            lm.removeUpdates(networkListener);
+        } catch (Exception ignored) {
+        }
+        android.util.Log.d("LocDbg", "GPS in: network updates removed for this session");
+    }
+
+    /** The network listener only exists to answer the first fix, then it is taken away. */
+    private final LocationListener networkListener = new LocationListener() {
+        @Override
+        public void onLocationChanged(Location loc) {
+            if (haveGpsFix) return;
+            onLocationChanged(loc);
+        }
+
+        @Override public void onStatusChanged(String p, int s, Bundle b) { }
+        @Override public void onProviderEnabled(String p) { }
+        @Override public void onProviderDisabled(String p) { }
+    };
 
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
@@ -3260,6 +3313,16 @@ public class MainActivity extends Activity implements LocationListener {
 
     @Override
     public void onLocationChanged(Location loc) {
+        String provider = loc.getProvider();
+        if (LocationManager.NETWORK_PROVIDER.equals(provider)) {
+            // a network fix is only ever the first position of a session
+            if (haveGpsFix) return;
+        } else if (LocationManager.GPS_PROVIDER.equals(provider)) {
+            if (!haveGpsFix) {
+                haveGpsFix = true;
+                dropNetworkLocation();
+            }
+        }
         if (lastFix != null && loc.getTime() < lastFix.getTime()) return;
         lastFix = loc;
         // while simulating, the real fix is only remembered for when the run ends:
