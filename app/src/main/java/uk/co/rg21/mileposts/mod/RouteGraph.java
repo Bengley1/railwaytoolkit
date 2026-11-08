@@ -26,17 +26,16 @@ public final class RouteGraph {
     private static final int LINE_CHANGE_PENALTY = 300;
 
     /**
-     * A single step in the line data longer than this is a gap in the survey, not track.
+     * A step in the line data longer than this is a chord, not finely surveyed track.
      *
-     * <p>The data holds chords of several kilometres where it was decimated - the longest is
-     * 8.6 km, and there are over ten thousand steps longer than 250 m - and a chord runs
-     * straight across whatever lies between its ends, estuaries included. A route that uses
-     * one is drawn across open water and picks up stations that are merely near the chord,
-     * which is what happened on the Carlisle to Derby run. Such a step now costs a detour's
-     * worth of distance, so it is used only when nothing else gets through.
+     * <p>The data is decimated in places - over ten thousand steps longer than 250 m, the
+     * longest 8.6 km - and a chord runs straight between its ends whatever lies between,
+     * which is why a route can appear to cross open water. Charging extra for these was
+     * tried and made routing worse: the sparse stretches are the only representation of that
+     * track, so avoiding them sent routes the long way round. The value is kept for the log
+     * only, so a route that leans on one can be seen.
      */
     private static final int DATA_GAP_METRES = 1000;
-    private static final int DATA_GAP_PENALTY = 30000;
 
     public final RailData data;
 
@@ -616,7 +615,7 @@ public final class RouteGraph {
         PriorityQueue<long[]> pq = new PriorityQueue<>((a, b) -> Long.compare(a[0], b[0]));
 
         for (int e = first[from]; e >= 0; e = eNext[e]) {
-            float c = eLen[e] + (eLen[e] > DATA_GAP_METRES ? DATA_GAP_PENALTY : 0f);
+            float c = eLen[e];
             if (c < dist[e]) {
                 dist[e] = c;
                 prev[e] = -1;
@@ -636,10 +635,6 @@ public final class RouteGraph {
                 if (f == (e ^ 1)) continue;                       // never double back on the same track
                 if (banned.contains(((long) e << 32) | (f & 0xFFFFFFFFL))) continue;
                 float nc = c + eLen[f];
-                if (eLen[f] > DATA_GAP_METRES) {
-                    // a chord across a gap in the survey, not a piece of railway
-                    nc += DATA_GAP_PENALTY;
-                }
                 if (eLine[f] != eLine[e]) nc += LINE_CHANGE_PENALTY;
                 if (isReversal(e, f)) {
                     if (!allowReversal) continue;
