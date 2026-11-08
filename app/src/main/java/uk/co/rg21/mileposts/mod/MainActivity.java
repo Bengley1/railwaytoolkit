@@ -3297,7 +3297,9 @@ public class MainActivity extends Activity implements LocationListener {
         @Override
         public void onLocationChanged(Location loc) {
             if (haveGpsFix) return;
-            onLocationChanged(loc);
+            // MainActivity.this, not this: inside the listener the bare call resolves to
+            // the listener's own method and recursed until the stack gave out
+            MainActivity.this.onLocationChanged(loc);
         }
 
         @Override public void onStatusChanged(String p, int s, Bundle b) { }
