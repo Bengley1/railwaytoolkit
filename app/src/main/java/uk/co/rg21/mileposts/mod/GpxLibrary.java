@@ -251,13 +251,17 @@ public final class GpxLibrary {
                 }
                 if (!name.toLowerCase(Locale.UK).endsWith(".gpx")) continue;
                 s.listed++;
+                Uri doc = DocumentsContract.buildDocumentUriUsingTree(tree, id);
                 Recording hit = cached(name, size, modified);
                 if (hit != null) {
+                    // The cache holds the summary, not the address. A recording taken from
+                    // it still needs one, or it cannot be opened, edited or deleted.
+                    hit.file = name;
+                    hit.uri = doc.toString();
                     s.cached++;
                     s.recordings.add(hit);
                     continue;
                 }
-                Uri doc = DocumentsContract.buildDocumentUriUsingTree(tree, id);
                 Recording r = parse(cr, doc, name);
                 if (r != null) {
                     r.file = name;
@@ -290,12 +294,29 @@ public final class GpxLibrary {
             while (c.moveToNext()) {
                 long id = c.getLong(0);
                 String name = c.getString(1);
+                long size = c.isNull(2) ? 0 : c.getLong(2);
+                long modified = c.isNull(3) ? 0 : c.getLong(3) * 1000L;
                 Uri uri = android.content.ContentUris.withAppendedId(
                         MediaStore.Downloads.EXTERNAL_CONTENT_URI, id);
+                s.listed++;
+                Recording hit = cached(name, size, modified);
+                if (hit != null) {
+                    hit.file = name;
+                    hit.uri = uri.toString();
+                    s.cached++;
+                    s.recordings.add(hit);
+                    continue;
+                }
                 Recording r = parse(cr, uri, name);
                 if (r != null) {
                     r.file = name;
+                    r.uri = uri.toString();
+                    r.size = size;
+                    r.modified = modified;
+                    s.parsed++;
                     s.recordings.add(r);
+                } else if (s.unreadable.size() < 5) {
+                    s.unreadable.add(name);
                 }
             }
         } catch (Exception e) {

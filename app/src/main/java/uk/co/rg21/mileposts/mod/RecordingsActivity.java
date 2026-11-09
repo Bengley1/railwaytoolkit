@@ -94,7 +94,10 @@ public class RecordingsActivity extends Activity {
             return;
         }
 
-        for (GpxLibrary.Recording r : scan.recordings) {
+        List<GpxLibrary.Recording> ordered = new java.util.ArrayList<>(scan.recordings);
+        ordered.sort((a, b) -> Long.compare(b.startMs, a.startMs));    // newest first
+
+        for (GpxLibrary.Recording r : ordered) {
             LinearLayout card = new LinearLayout(this);
             card.setOrientation(LinearLayout.VERTICAL);
             card.setBackgroundColor(0xFF1C1F24);
