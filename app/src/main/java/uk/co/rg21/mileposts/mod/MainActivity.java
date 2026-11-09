@@ -104,11 +104,23 @@ public class MainActivity extends Activity implements LocationListener {
     /** Station we have stopped at and are waiting to announce, and since when. */
     private RailData.Wpt pisArrivalPending;
     private long pisArrivalPendingMs;
+    /** When the train first looked to be moving away while an arrival was pending. */
+    private long pisMovingOffSinceMs;
     /** What the pattern and destination looked like last time, to spot changes. */
     private String pisSnapDest;
     private String pisSnapRoute;
     private final java.util.LinkedHashMap<String, Float> pisSnapAhead =
             new java.util.LinkedHashMap<>();
+
+    /**
+     * How long to stand at a platform before saying "This is ...".
+     *
+     * <p>The countdown starts when the "At [station]" badge appears, because that is what
+     * the driver sees and it is reliable; it was the waiting afterwards that failed, as a
+     * speed reading that flickered above walking pace wiped the timer before it ran out.
+     */
+    private static final long PIS_ARRIVAL_DWELL_MS = 5000L;
+
     /** Synthesised traction whine, only while a simulated run is going. */
     private EngineSound engineSound;
     private boolean simStraight;
@@ -5274,13 +5286,30 @@ public class MainActivity extends Activity implements LocationListener {
                     || !sameName(pisArrivalPending.name, atStationWpt.name)) {
                 pisArrivalPending = atStationWpt;
                 pisArrivalPendingMs = nowAtStation;
-                android.util.Log.d("PisDbg", "arrival pending at " + atStationWpt.name);
+                pisMovingOffSinceMs = 0L;
+                android.util.Log.d("PisDbg", "arrival pending at " + atStationWpt.name
+                        + " (badge shown)");
             }
         } else if (pisArrivalPending != null && pos != null && pos.valid) {
+            // Hold the countdown while the train is still standing at the station. The
+            // badge drops out the moment the speedo reads above walking pace, and a fix
+            // that flickers to 3 m/s while the train is stationary used to wipe the timer
+            // every few seconds, so the call never came. Movement now has to persist, or
+            // the train has to actually leave.
             float away = (float) Math.hypot(pisArrivalPending.x - pos.x,
                     pisArrivalPending.y - pos.y);
-            if (effectiveSpeedMps() > 3f || away > 150f) {
+            boolean moving = effectiveSpeedMps() > 3f && away > 60f;
+            if (moving) {
+                if (pisMovingOffSinceMs == 0L) pisMovingOffSinceMs = nowAtStation;
+            } else {
+                pisMovingOffSinceMs = 0L;
+            }
+            if (away > 150f
+                    || (pisMovingOffSinceMs > 0L && nowAtStation - pisMovingOffSinceMs > 2000L)) {
+                android.util.Log.d("PisDbg", "arrival pending dropped at "
+                        + pisArrivalPending.name + " (" + Math.round(away) + " m away)");
                 pisArrivalPending = null;             // properly on the move again
+                pisMovingOffSinceMs = 0L;
             }
         }
         if (pisArrivalPending != null && isPatternStop(pisArrivalPending)
@@ -5295,7 +5324,7 @@ public class MainActivity extends Activity implements LocationListener {
                 // five seconds at a stand, so the call lands once the train has actually
                 // stopped rather than as it rolls in
                 long now = nowAtStation;
-                if (now - pisArrivalPendingMs >= 5000L) {
+                if (now - pisArrivalPendingMs >= PIS_ARRIVAL_DWELL_MS) {
                     String nm = speechName(atStationWpt.name);
                     String text;
                     if (isDestinationStation(atStationWpt)) {
@@ -5313,8 +5342,13 @@ public class MainActivity extends Activity implements LocationListener {
                         text = sb.toString();
                     }
                     if (announce(text)) {
+                        android.util.Log.d("PisDbg", "arrival call at " + atStationWpt.name
+                                + " after " + ((now - pisArrivalPendingMs) / 1000) + " s");
                         pisArrivedStop = atStationWpt.name;
                         pisArrivalPending = null;
+                    } else {
+                        android.util.Log.d("PisDbg", "arrival call refused at "
+                                + atStationWpt.name + ", will retry");
                     }
                 }
             }
