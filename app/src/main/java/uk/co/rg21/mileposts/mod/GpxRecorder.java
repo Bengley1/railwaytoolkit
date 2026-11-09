@@ -46,6 +46,9 @@ public final class GpxRecorder {
         public double lat, lon;
         public long timeMs;
         public float speedMps;
+        /** Height above sea level, and whether the fix carried one at all. */
+        public double ele;
+        public boolean hasEle;
         Fix(double lat, double lon, long timeMs, float speedMps) {
             this.lat = lat; this.lon = lon; this.timeMs = timeMs; this.speedMps = speedMps;
         }
@@ -159,6 +162,17 @@ public final class GpxRecorder {
      * average on a track that had covered 1.2 km in 65 seconds.
      */
     public void addFix(double lat, double lon, long timeMs, float reportedMps) {
+        addFix(lat, lon, timeMs, reportedMps, Double.NaN);
+    }
+
+    /**
+     * The same, with the height the fix reported.
+     *
+     * <p>Elevation is kept so gradients can be worked out later: the line data carries no
+     * heights, and a recorded track is the cheapest source of them. A fix with no height
+     * still records, and simply carries no {@code <ele>}.
+     */
+    public void addFix(double lat, double lon, long timeMs, float reportedMps, double ele) {
         if (!recording || paused) return;
 
         // One point per second, or sooner if the train has covered 25 m. At the app's 5 Hz
@@ -192,7 +206,12 @@ public final class GpxRecorder {
             if (measured > 90f) measured = 90f;     // faster than any train: a glitch
         }
 
-        fixes.add(new Fix(lat, lon, timeMs, measured));
+        Fix f = new Fix(lat, lon, timeMs, measured);
+        if (!Double.isNaN(ele) && ele > -400 && ele < 4000) {
+            f.ele = ele;
+            f.hasEle = true;
+        }
+        fixes.add(f);
         trackStop(lat, lon, timeMs, measured);
     }
 
@@ -377,8 +396,13 @@ public final class GpxRecorder {
         // Google Earth uses; anything wanting mph can convert.
         for (Fix f : fixes) {
             sb.append("<trkpt lat=\"").append(coord(f.lat)).append("\" lon=\"")
-              .append(coord(f.lon)).append("\">")
-              .append("<time>").append(iso(f.timeMs)).append("</time>")
+              .append(coord(f.lon)).append("\">");
+            if (f.hasEle) {
+                sb.append("<ele>")
+                  .append(String.format(java.util.Locale.UK, "%.1f", f.ele))
+                  .append("</ele>");
+            }
+            sb.append("<time>").append(iso(f.timeMs)).append("</time>")
               .append("<extensions><speed>").append(num(f.speedMps))
               .append("</speed></extensions>")
               .append("</trkpt>\n");

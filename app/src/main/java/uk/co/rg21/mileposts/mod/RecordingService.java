@@ -135,7 +135,9 @@ public class RecordingService extends Service implements LocationListener {
             updateNotification("Recording");
             Log.d(TAG, "auto-resumed at " + Math.round(speed * 2.2369f) + " mph");
         }
-        session.update(x, y, speed, pos, System.currentTimeMillis());
+        // height, when the fix has one: kept for gradients later
+        double ele = loc.hasAltitude() ? loc.getAltitude() : Double.NaN;
+        session.update(x, y, speed, pos, System.currentTimeMillis(), ele);
     }
 
     @Override

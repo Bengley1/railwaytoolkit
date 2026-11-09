@@ -143,6 +143,12 @@ public final class GpxSession {
      * which ELR it is on with the mileage at each change.
      */
     public void update(float x, float y, float speedMps, Locator.Pos pos, long timeMs) {
+        update(x, y, speedMps, pos, timeMs, Double.NaN);
+    }
+
+    /** The same, with the height the fix reported (NaN when it carried none). */
+    public void update(float x, float y, float speedMps, Locator.Pos pos, long timeMs,
+                       double ele) {
         if (!recorder.isRecording() || recorder.isPaused()) return;
         if (Float.isNaN(firstX)) { firstX = x; firstY = y; }
         lastX = x;
@@ -150,11 +156,11 @@ public final class GpxSession {
 
         if (data != null) {
             double[] ll = Projection.toLatLon(data.projection, x, y);
-            if (ll != null) recorder.addFix(ll[1], ll[0], timeMs, speedMps);
+            if (ll != null) recorder.addFix(ll[1], ll[0], timeMs, speedMps, ele);
             trackElr(pos, timeMs);
             trackPlace(x, y, timeMs, speedMps);
         } else {
-            recorder.addFix(0, 0, timeMs, speedMps);
+            recorder.addFix(0, 0, timeMs, speedMps, ele);
         }
     }
 
