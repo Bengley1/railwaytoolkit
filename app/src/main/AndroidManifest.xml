@@ -27,6 +27,10 @@
         </activity>
 
         <activity
+            android:name=".RecordingsActivity"
+            android:exported="false"
+            android:label="Recordings" />
+        <activity
             android:name=".StatsActivity"
             android:exported="false"
             android:label="Statistics" />

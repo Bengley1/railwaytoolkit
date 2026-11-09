@@ -56,6 +56,15 @@ public class StatsActivity extends Activity {
 
         summary = text("Reading recordings…", 14f, 0xFF9AA1A8);
 
+        Button recordings = new Button(this);
+        recordings.setText("Recordings");
+        recordings.setOnClickListener(v -> startActivity(
+                new android.content.Intent(this, RecordingsActivity.class)));
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rlp.topMargin = pad;
+        root.addView(recordings, rlp);
+
         refresh = new Button(this);
         refresh.setText("Refresh");
         refresh.setOnClickListener(v -> load());

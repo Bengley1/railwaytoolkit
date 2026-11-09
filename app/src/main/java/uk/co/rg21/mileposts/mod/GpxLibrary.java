@@ -60,6 +60,8 @@ public final class GpxLibrary {
         public final List<String> stationVisits = new ArrayList<>();
         public final List<String> junctionVisits = new ArrayList<>();
         public String file;
+        /** Where the file lives, so it can be opened, rewritten or removed. */
+        public String uri;
         /** Size and modification time: together they say whether the file changed. */
         public long size, modified;
 
@@ -259,6 +261,7 @@ public final class GpxLibrary {
                 Recording r = parse(cr, doc, name);
                 if (r != null) {
                     r.file = name;
+                    r.uri = doc.toString();
                     r.size = size;
                     r.modified = modified;
                     s.parsed++;
@@ -855,6 +858,146 @@ public final class GpxLibrary {
                 + Math.cos(Math.toRadians(lat1)) * Math.cos(Math.toRadians(lat2))
                 * Math.sin(dLon / 2) * Math.sin(dLon / 2);
         return 2 * 6371000 * Math.asin(Math.min(1, Math.sqrt(a)));
+    }
+
+
+    // ------------------------------------------------------------------ editing
+
+    private static byte[] read(Context ctx, String uri) throws Exception {
+        try (java.io.InputStream in = ctx.getContentResolver().openInputStream(Uri.parse(uri))) {
+            if (in == null) throw new Exception("could not open the file");
+            return in.readAllBytes();
+        }
+    }
+
+    /** Remove a recording from the folder it lives in. */
+    public static boolean delete(Context ctx, Recording r) {
+        if (r.uri == null) return false;
+        try {
+            Uri uri = Uri.parse(r.uri);
+            boolean ok;
+            if (DocumentsContract.isDocumentUri(ctx, uri)) {
+                ok = DocumentsContract.deleteDocument(ctx.getContentResolver(), uri);
+            } else {
+                ok = ctx.getContentResolver().delete(uri, null, null) > 0;
+            }
+            Log.d(TAG, "delete " + r.file + ": " + ok);
+            return ok;
+        } catch (Exception e) {
+            Log.d(TAG, "delete failed for " + r.file + ": " + e);
+            return false;
+        }
+    }
+
+    /**
+     * Change what a recording says about itself, and its name to match.
+     *
+     * <p>Only the metadata is touched - the name, headcode and traction - because those are
+     * what the file's title is made of. The track and the marks are left exactly as they
+     * were: this edits a label, not a journey. If the label changes the file name, a new
+     * file is written beside the old one and the old one removed, so the folder stays
+     * consistent with what the recordings say.
+     */
+    public static boolean retitle(Context ctx, SharedPreferences prefs, Recording r,
+                                  String start, String end, String headcode,
+                                  String loco1, String loco2) throws Exception {
+        if (r.uri == null) throw new Exception("no file address");
+
+        String text = new String(read(ctx, r.uri), java.nio.charset.StandardCharsets.UTF_8);
+        StringBuilder sb = new StringBuilder(text);
+
+        String when = new java.text.SimpleDateFormat("yyyyMMdd HHmm", Locale.UK)
+                .format(new java.util.Date(r.startMs));
+        String locos = loco1 == null ? "" : loco1.trim();
+        if (loco2 != null && !loco2.trim().isEmpty()) {
+            locos = locos.isEmpty() ? loco2.trim() : locos + " + " + loco2.trim();
+        }
+        StringBuilder title = new StringBuilder();
+        title.append(when).append(" - ").append(start.trim()).append(" to ").append(end.trim());
+        if (headcode != null && !headcode.trim().isEmpty()) {
+            title.append(" - ").append(headcode.trim());
+        }
+        if (!locos.isEmpty()) title.append(" - ").append(locos);
+        String base = safeName(title.toString());
+
+        replaceFirst(sb, "<name>[^<]*</name>", "<name>" + esc(base) + "</name>");
+        replaceFirst(sb, "<rg21:headcode>[^<]*</rg21:headcode>",
+                "<rg21:headcode>" + esc(headcode == null ? "" : headcode.trim())
+                        + "</rg21:headcode>");
+        replaceFirst(sb, "<rg21:loco1>[^<]*</rg21:loco1>",
+                "<rg21:loco1>" + esc(loco1 == null ? "" : loco1.trim()) + "</rg21:loco1>");
+        replaceFirst(sb, "<rg21:loco2>[^<]*</rg21:loco2>",
+                "<rg21:loco2>" + esc(loco2 == null ? "" : loco2.trim()) + "</rg21:loco2>");
+
+        byte[] out = sb.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        String target = base + ".gpx";
+        boolean renamed = !target.equals(r.file);
+
+        if (renamed) {
+            String fresh = writeNew(ctx, prefs, target, out);
+            if (fresh == null) throw new Exception("could not write " + target);
+            delete(ctx, r);
+            Log.d(TAG, "retitled " + r.file + " -> " + target);
+        } else {
+            try (java.io.OutputStream os =
+                         ctx.getContentResolver().openOutputStream(Uri.parse(r.uri), "wt")) {
+                if (os == null) throw new Exception("could not open the file for writing");
+                os.write(out);
+            }
+            Log.d(TAG, "retitled in place: " + r.file);
+        }
+        return renamed;
+    }
+
+    private static void replaceFirst(StringBuilder sb, String regex, String with) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile(regex).matcher(sb);
+        if (m.find()) sb.replace(m.start(), m.end(), with);
+    }
+
+    private static String esc(String s) {
+        return (s == null ? "" : s).replace("&", "&amp;").replace("<", "&lt;")
+                .replace(">", "&gt;").replace("\"", "&quot;");
+    }
+
+    static String safeName(String s) {
+        return s.replaceAll("[\\\\/:*?\"<>|]", "-").replaceAll("\\s+", " ").trim();
+    }
+
+    /** Create a file in the same folder the recordings come from. */
+    private static String writeNew(Context ctx, SharedPreferences prefs, String name,
+                                   byte[] data) {
+        try {
+            String tree = prefs.getString("gpxFolderUri", "");
+            if (tree != null && !tree.isEmpty()) {
+                Uri treeUri = Uri.parse(tree);
+                String treeDoc = DocumentsContract.getTreeDocumentId(treeUri);
+                Uri parent = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDoc);
+                Uri created = DocumentsContract.createDocument(
+                        ctx.getContentResolver(), parent, "application/gpx+xml", name);
+                if (created == null) return null;
+                try (java.io.OutputStream os =
+                             ctx.getContentResolver().openOutputStream(created)) {
+                    if (os == null) return null;
+                    os.write(data);
+                }
+                return created.toString();
+            }
+            android.content.ContentValues v = new android.content.ContentValues();
+            v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+            v.put(MediaStore.MediaColumns.MIME_TYPE, "application/gpx+xml");
+            v.put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/Railway Toolkit");
+            Uri created = ctx.getContentResolver()
+                    .insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+            if (created == null) return null;
+            try (java.io.OutputStream os = ctx.getContentResolver().openOutputStream(created)) {
+                if (os == null) return null;
+                os.write(data);
+            }
+            return created.toString();
+        } catch (Exception e) {
+            Log.d(TAG, "could not create " + name + ": " + e);
+            return null;
+        }
     }
 
     // ------------------------------------------------------------------ totals
