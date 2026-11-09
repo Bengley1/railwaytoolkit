@@ -447,6 +447,12 @@ public final class GpxLibrary {
             r.points = trkptCount;
             // Recordings saved before the metadata carried started/ended still count: the
             // track knows when it began and ended.
+            if (r.headcode.isEmpty()) {
+                // a file saved before the tag existed keeps it in the title:
+                // "YYYYMMDD HHMM - Start to End - 3Q02, 3Q99 - locos"
+                String[] parts = r.name.replace(".gpx", "").split(" - ");
+                if (parts.length >= 4) r.headcode = parts[2].trim();
+            }
             if (r.startMs == 0) r.startMs = firstWhen;
             if (r.endMs == 0) r.endMs = lastWhen;
             if (firstWhen > 0) {
@@ -1098,9 +1104,11 @@ public final class GpxLibrary {
                 Integer n = locos.get(r.loco2);
                 locos.put(r.loco2, n == null ? 1 : n + 1);
             }
-            if (!r.headcode.isEmpty()) {
-                Integer n = headcodes.get(r.headcode);
-                headcodes.put(r.headcode, n == null ? 1 : n + 1);
+            for (String code : r.headcode.split(",")) {
+                String c = code.trim();
+                if (c.isEmpty()) continue;
+                Integer n = headcodes.get(c);
+                headcodes.put(c, n == null ? 1 : n + 1);
             }
             String route = r.name;
             int dash = route.indexOf(" - ");

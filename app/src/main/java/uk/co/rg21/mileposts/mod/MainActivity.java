@@ -3471,7 +3471,24 @@ public class MainActivity extends Activity implements LocationListener {
         sub.setPadding(0, (int) (2 * dp), 0, (int) (14 * dp));
         box.addView(sub);
 
-        final android.widget.EditText head = gpxField(box, "Headcode", "1Q47");
+        // A shift can carry more than one headcode: the box can be added to as often as
+        // needed, and the recording keeps them all.
+        final java.util.ArrayList<android.widget.EditText> heads =
+                new java.util.ArrayList<>();
+        LinearLayout headBox = new LinearLayout(this);
+        headBox.setOrientation(LinearLayout.VERTICAL);
+        box.addView(headBox);
+        heads.add(gpxField(headBox, "Headcode", "1Q47"));
+
+        android.widget.Button addHead = new android.widget.Button(this);
+        addHead.setText("Add another headcode");
+        addHead.setOnClickListener(v -> {
+            android.widget.EditText extra = gpxField(headBox, "Headcode", "3Q99");
+            heads.add(extra);
+            extra.requestFocus();
+        });
+        box.addView(addHead);
+
         final android.widget.EditText l1 = gpxField(box, "Traction", "43303");
         final android.widget.EditText l2 = gpxField(box, "Second locomotive", "optional");
 
@@ -3484,10 +3501,18 @@ public class MainActivity extends Activity implements LocationListener {
 
         new android.app.AlertDialog.Builder(this)
                 .setView(box)
-                .setPositiveButton("Save", (d, w) -> finishGpx(
-                        head.getText().toString().trim(),
-                        l1.getText().toString().trim(),
-                        l2.getText().toString().trim()))
+                .setPositiveButton("Save", (d, w) -> {
+                    StringBuilder codes = new StringBuilder();
+                    for (android.widget.EditText e : heads) {
+                        String c = e.getText().toString().trim();
+                        if (c.isEmpty()) continue;
+                        if (codes.length() > 0) codes.append(", ");
+                        codes.append(c);
+                    }
+                    finishGpx(codes.toString(),
+                            l1.getText().toString().trim(),
+                            l2.getText().toString().trim());
+                })
                 .setNegativeButton("Discard", (d, w) -> {
                     GpxSession.reset();
                     resetGpxButtons();
