@@ -689,7 +689,7 @@ public class MainActivity extends Activity implements LocationListener {
                 Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         promptLp.topMargin = sp * 10;
         root.addView(linePrompt, promptLp);
-        addGpxButtons(root);        // record, pause and stop, without opening the menu
+        addGpxButtons(root, bottomInset);   // record, stop and the readout, no menu needed
 
 
         searchBox.addTextChangedListener(new android.text.TextWatcher() {
@@ -3801,7 +3801,7 @@ public class MainActivity extends Activity implements LocationListener {
      * the one in progress. The record button now carries all three states itself: a red
      * button when idle, two bars while recording, a triangle when paused.
      */
-    private void addGpxButtons(FrameLayout root) {
+    private void addGpxButtons(FrameLayout root, int bottomInset) {
         float dp = getResources().getDisplayMetrics().density;
 
         LinearLayout bar = new LinearLayout(this);
@@ -3840,10 +3840,15 @@ public class MainActivity extends Activity implements LocationListener {
         bar.addView(gpxStats, statsLp);
         gpxStats.setVisibility(View.GONE);
 
+        // Sit the controls immediately above the TL button rather than at a guessed height.
+        // The bar is anchored by its bottom, and its bottom-most visible child is the
+        // readout while recording, or the record button when idle, so either way the thing
+        // the driver looks at is the thing just above TL.
+        int tlSize = (int) (44 * dp);
         FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(-2, -2,
                 Gravity.RIGHT | Gravity.BOTTOM);
         blp.rightMargin = (int) (16 * dp);
-        blp.bottomMargin = (int) (150 * dp);
+        blp.bottomMargin = bottomInset + tlSize + (int) (8 * dp);
         root.addView(bar, blp);
 
         gpxBtn.setOnClickListener(v -> startGpx());
