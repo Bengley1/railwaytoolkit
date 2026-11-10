@@ -3819,10 +3819,19 @@ public class MainActivity extends Activity implements LocationListener {
         gpxStopBtn.setVisibility(View.GONE);
 
         gpxStats = new android.widget.TextView(this);
-        gpxStats.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f);
-        gpxStats.setTextColor(0xFFEDEFF2);
+        gpxStats.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 15f);
+        gpxStats.setTextColor(0xFFFFFFFF);
+        gpxStats.setTypeface(android.graphics.Typeface.create("sans-serif-medium",
+                android.graphics.Typeface.NORMAL));
         gpxStats.setGravity(Gravity.CENTER);
-        gpxStats.setShadowLayer(4f, 0f, 1f, 0xAA000000);
+        // the same rounded dark box the badges use, so it reads as one of them
+        android.graphics.drawable.GradientDrawable statsBg =
+                new android.graphics.drawable.GradientDrawable();
+        statsBg.setColor(0xCC202327);
+        statsBg.setCornerRadius(9 * dp);
+        gpxStats.setBackground(statsBg);
+        gpxStats.setPadding((int) (12 * dp), (int) (6 * dp),
+                (int) (12 * dp), (int) (6 * dp));
         LinearLayout.LayoutParams statsLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -3855,8 +3864,8 @@ public class MainActivity extends Activity implements LocationListener {
         String time = h > 0
                 ? String.format(java.util.Locale.UK, "%d:%02d:%02d", h, m, sec)
                 : String.format(java.util.Locale.UK, "%d:%02d", m, sec);
-        gpxStats.setText(String.format(java.util.Locale.UK, "%.1f mi  \u00b7  %s",
-                session.recorder.miles(), time));
+        gpxStats.setText(String.format(java.util.Locale.UK, "%s\n%.1f mi", time,
+                session.recorder.miles()));
         gpxStats.setVisibility(View.VISIBLE);
     }
 
