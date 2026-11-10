@@ -129,6 +129,11 @@ public final class GpxLibrary {
 
     private static java.util.Set<String> stationNames;
 
+    /** Forget the names, for when the data they came from has been replaced. */
+    static synchronized void forgetNames() {
+        stationNames = null;
+    }
+
     /**
      * Station names from the app's own data, so a stop recorded as "Crewe (1)" can be
      * recognised as a visit to Crewe rather than as an anonymous stop.

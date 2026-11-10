@@ -31,6 +31,11 @@ public final class PlaceIndex {
     private PlaceIndex() {
     }
 
+    /** Forget the list, for when the data it came from has been replaced. */
+    public static synchronized void clear() {
+        cache = null;
+    }
+
     public static synchronized ArrayList<Place> load(Context ctx, RailData data) {
         if (cache != null) return cache;
         ArrayList<Place> out = new ArrayList<>();

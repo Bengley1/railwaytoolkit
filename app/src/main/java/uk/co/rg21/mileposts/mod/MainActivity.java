@@ -3250,6 +3250,14 @@ public class MainActivity extends Activity implements LocationListener {
                 runOnUiThread(() -> showMessage("Failed to load " + file + ": " + e));
             }
         }, "dataset-loader").start();
+
+        // The data may have been replaced since the last run: everything derived from it is
+        // discarded before anything reads it, so no part of the app can be using an older
+        // copy of a name than another.
+        new Thread(() -> {
+            String changed = Dataset.check(this, prefs);
+            if (changed != null) runOnUiThread(() -> showMessage(changed));
+        }, "dataset-check").start();
     }
 
     @Override

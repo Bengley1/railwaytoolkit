@@ -59,6 +59,7 @@ public class SettingsActivity extends Activity {
         buildToolsSection(root);
         buildRecordingSection(root);
         buildBatterySection(root);
+        buildDataSection(root);
 
         Button done = new Button(this);
         done.setText("Done");
@@ -149,6 +150,48 @@ public class SettingsActivity extends Activity {
     }
 
     // ---------------------------------------------------------------- cards
+
+    /** Which dataset the app is running, so it can be checked rather than assumed. */
+    private void buildDataSection(LinearLayout root) {
+        String stamp = Dataset.stamp(this);
+        int stations = countRows("waypoints_gb.txt", "G01");
+        int junctions = countRows("features_gb.txt", "J");
+
+        LinearLayout card = card(root, "Data",
+                "The map, the router, the recorder and the statistics all read this one set "
+                + "of files. When it changes, everything derived from it is discarded so no "
+                + "part of the app is left with an old name.");
+
+        TextView value = new TextView(this);
+        value.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f);
+        value.setTextColor(0xFFEDEFF2);
+        value.setText(String.format(java.util.Locale.UK,
+                "Dataset %s\n%,d stations  ·  %,d junctions", stamp, stations, junctions));
+        card.addView(value);
+
+        TextView note = new TextView(this);
+        note.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f);
+        note.setTextColor(0xFF6B7178);
+        note.setText("A recording keeps the names it was made with: they are a record of "
+                + "that run, not a view of the current map.");
+        note.setPadding(0, padPx / 3, 0, 0);
+        card.addView(note);
+    }
+
+    /** Rows of one kind in an asset, for the summary line. */
+    private int countRows(String asset, String kind) {
+        int n = 0;
+        try (java.io.BufferedReader r = new java.io.BufferedReader(
+                new java.io.InputStreamReader(getAssets().open(asset), "ISO-8859-1"))) {
+            String line;
+            while ((line = r.readLine()) != null) {
+                String[] f = line.split("\t");
+                if (f.length > 2 && (f[0].equals(kind) || (f.length > 5 && f[5].equals(kind)))) n++;
+            }
+        } catch (Exception ignored) {
+        }
+        return n;
+    }
 
     /** Whether the system is allowed to throttle this app's location updates. */
     private void buildBatterySection(LinearLayout root) {

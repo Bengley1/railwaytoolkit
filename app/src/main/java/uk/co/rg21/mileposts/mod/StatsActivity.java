@@ -84,6 +84,9 @@ public class StatsActivity extends Activity {
 
     /** Read the folder off the main thread, then draw what it found. */
     private void load() {
+        // The summaries are derived from the data: if the data has changed, they are gone
+        // before the scan can use them.
+        Dataset.check(this, getSharedPreferences("mileposts", MODE_PRIVATE));
         summary.setText("Reading recordings…");
         refresh.setEnabled(false);
         new Thread(() -> {

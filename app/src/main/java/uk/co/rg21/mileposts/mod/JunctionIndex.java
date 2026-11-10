@@ -32,6 +32,11 @@ public final class JunctionIndex {
     private JunctionIndex() {
     }
 
+    /** Forget the list, for when the data it came from has been replaced. */
+    public static synchronized void clear() {
+        cache = null;
+    }
+
     /** Junctions for the given dataset, loaded once per process. */
     public static synchronized ArrayList<Junction> load(Context ctx, RailData data) {
         if (cache != null) return cache;
