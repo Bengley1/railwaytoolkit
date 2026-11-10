@@ -1269,8 +1269,7 @@ public class MainActivity extends Activity implements LocationListener {
     /** Set when the direction of travel has just flipped, so the bearing can snap. */
     /** GPX recording, and the buttons that drive it without opening a menu. */
     private GpxRecorder gpx = GpxSession.get().recorder;
-    private android.widget.Button gpxBtn;
-    private PauseButton gpxPauseBtn;
+    private RecButton gpxBtn;
     private android.widget.Button gpxStopBtn;
     private final java.util.HashSet<String> gpxPlacesSeen = new java.util.HashSet<>();
     private float gpxFirstX = Float.NaN, gpxFirstY = Float.NaN;
@@ -3436,6 +3435,11 @@ public class MainActivity extends Activity implements LocationListener {
      * the service when the phone is locked - so nothing is lost in a pocket.
      */
     private void startGpx() {
+        if (GpxSession.get().recorder.isRecording()) {
+            // already recording: this press means pause or resume, never a fresh start
+            toggleGpxPause();
+            return;
+        }
         GpxSession session = GpxSession.reset();
         session.setData(data);
         session.start();
@@ -3451,7 +3455,6 @@ public class MainActivity extends Activity implements LocationListener {
             startService(i);
         }
 
-        gpxPauseBtn.setVisibility(View.VISIBLE);
         gpxStopBtn.setVisibility(View.VISIBLE);
         syncGpxButtons();
         android.widget.Toast.makeText(this, "Recording started",
@@ -3752,7 +3755,15 @@ public class MainActivity extends Activity implements LocationListener {
         syncGpxButtons();
     }
 
-    /** The three controls, floating, so recording never needs the menu. */
+    /**
+     * Two controls: one button that changes with the recording, and the stop.
+     *
+     * <p>There were three - record, pause, stop - and the pause button's own state was only
+     * refreshed when the screen redrew, so pausing left it looking like a pause button and
+     * the obvious thing to press was the record button, which started a new recording over
+     * the one in progress. The record button now carries all three states itself: a red
+     * button when idle, two bars while recording, a triangle when paused.
+     */
     private void addGpxButtons(FrameLayout root) {
         float dp = getResources().getDisplayMetrics().density;
 
@@ -3761,18 +3772,13 @@ public class MainActivity extends Activity implements LocationListener {
         bar.setGravity(Gravity.CENTER_HORIZONTAL);
 
         int size = (int) (52 * dp);
-        gpxBtn = gpxButton("\u25CF");
-        gpxPauseBtn = new PauseButton(this);
+        gpxBtn = new RecButton(this);
         gpxStopBtn = gpxButton("\u25A0");
 
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(size, size);
         lp.bottomMargin = (int) (10 * dp);
         bar.addView(gpxBtn, lp);
-        bar.addView(gpxPauseBtn, new LinearLayout.LayoutParams(size, size));
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(size, size);
-        slp.topMargin = (int) (10 * dp);
-        bar.addView(gpxStopBtn, slp);
-        gpxPauseBtn.setVisibility(View.GONE);
+        bar.addView(gpxStopBtn, new LinearLayout.LayoutParams(size, size));
         gpxStopBtn.setVisibility(View.GONE);
 
         FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(-2, -2,
@@ -3782,32 +3788,25 @@ public class MainActivity extends Activity implements LocationListener {
         root.addView(bar, blp);
 
         gpxBtn.setOnClickListener(v -> startGpx());
-        gpxPauseBtn.setOnClickListener(v -> toggleGpxPause());
         gpxStopBtn.setOnClickListener(v -> stopGpx());
-        paintGpx(gpxBtn, 0xCCB3261E);
         syncGpxButtons();
     }
 
-    /**
-     * Two bars drawn rather than a character typed.
-     *
-     * The pause glyph rendered as an emoji on this device - a coloured symbol with its own
-     * proportions - which sat badly beside the drawn circle and square. This draws the same
-     * shapes as everything else: two rounded bars, or a triangle once paused.
-     */
-    private final class PauseButton extends android.widget.Button {
-        private boolean paused;
+    /** The record button, drawn in whichever of its three states is current. */
+    private final class RecButton extends android.widget.Button {
+        static final int IDLE = 0, RECORDING = 1, PAUSED = 2;
+        private int state = IDLE;
 
-        PauseButton(android.content.Context c) {
+        RecButton(android.content.Context c) {
             super(c);
             setText("");
             setPadding(0, 0, 0, 0);
             setBackground(null);
         }
 
-        void setPaused(boolean p) {
-            if (paused != p) {
-                paused = p;
+        void setState(int s) {
+            if (state != s) {
+                state = s;
                 invalidate();
             }
         }
@@ -3816,47 +3815,50 @@ public class MainActivity extends Activity implements LocationListener {
         protected void onDraw(android.graphics.Canvas canvas) {
             float dp = getResources().getDisplayMetrics().density;
             float w = getWidth(), h = getHeight(), cx = w / 2f, cy = h / 2f;
+
             android.graphics.drawable.GradientDrawable circle =
                     new android.graphics.drawable.GradientDrawable();
             circle.setShape(android.graphics.drawable.GradientDrawable.OVAL);
-            circle.setColor(paused ? 0xCCB26A00 : 0xCC546E7A);
+            circle.setColor(state == IDLE ? 0xCCB3261E
+                    : state == RECORDING ? 0xCC1B5E20 : 0xCCB26A00);
             circle.setStroke((int) (2 * dp), 0x66FFFFFF);
             circle.setBounds(0, 0, (int) w, (int) h);
             circle.draw(canvas);
 
-            android.graphics.Paint paint = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+            android.graphics.Paint paint =
+                    new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
             paint.setColor(0xFFEDEFF2);
             paint.setStyle(android.graphics.Paint.Style.FILL);
-            if (paused) {
-                android.graphics.Path tri = new android.graphics.Path();
-                tri.moveTo(cx - 6 * dp, cy - 9 * dp);
-                tri.lineTo(cx + 10 * dp, cy);
-                tri.lineTo(cx - 6 * dp, cy + 9 * dp);
-                tri.close();
-                canvas.drawPath(tri, paint);
-            } else {
-                float barW = 5 * dp, barH = 20 * dp, gap = 4 * dp;
+
+            if (state == IDLE) {
+                canvas.drawCircle(cx, cy, 9 * dp, paint);          // record
+            } else if (state == RECORDING) {
+                float barW = 6 * dp, barH = 22 * dp, gap = 5 * dp;
                 canvas.drawRoundRect(cx - gap / 2 - barW, cy - barH / 2,
                         cx - gap / 2, cy + barH / 2, 2 * dp, 2 * dp, paint);
                 canvas.drawRoundRect(cx + gap / 2, cy - barH / 2,
                         cx + gap / 2 + barW, cy + barH / 2, 2 * dp, 2 * dp, paint);
+            } else {
+                android.graphics.Path tri = new android.graphics.Path();   // resume
+                tri.moveTo(cx - 7 * dp, cy - 11 * dp);
+                tri.lineTo(cx + 11 * dp, cy);
+                tri.lineTo(cx - 7 * dp, cy + 11 * dp);
+                tri.close();
+                canvas.drawPath(tri, paint);
             }
         }
     }
 
-    /** Make the three buttons say what the session is actually doing. */
+    /** Make the controls say what the session is actually doing. */
     private void syncGpxButtons() {
         if (gpxBtn == null) return;
         GpxSession session = GpxSession.get();
         boolean recording = session.recorder.isRecording();
         boolean paused = session.recorder.isPaused();
 
-        gpxPauseBtn.setVisibility(recording ? View.VISIBLE : View.GONE);
+        gpxBtn.setState(!recording ? RecButton.IDLE
+                : paused ? RecButton.PAUSED : RecButton.RECORDING);
         gpxStopBtn.setVisibility(recording ? View.VISIBLE : View.GONE);
-        if (gpxPauseBtn instanceof PauseButton) {
-            ((PauseButton) gpxPauseBtn).setPaused(paused);
-        }
-        paintGpx(gpxBtn, !recording ? 0xCCB3261E : (paused ? 0xCC546E7A : 0xCC2E7D32));
     }
 
     private android.widget.Button gpxButton(String label) {
