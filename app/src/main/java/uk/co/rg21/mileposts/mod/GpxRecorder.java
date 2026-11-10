@@ -69,6 +69,8 @@ public final class GpxRecorder {
         public boolean hideArrive, hideDepart;
         /** Every pass over this place, in order; one marker, many times. */
         public final ArrayList<Long> passes = new ArrayList<>();
+        /** The speed at each of those passes, one for one with passes. */
+        public final ArrayList<Float> passSpeeds = new ArrayList<>();
         Mark(String kind, String name, double lat, double lon, long at) {
             this.kind = kind; this.name = name; this.lat = lat; this.lon = lon;
             this.arriveMs = at; this.departMs = at;
@@ -303,12 +305,20 @@ public final class GpxRecorder {
 
     /** A station or junction passed or called at. */
     public void notePlace(String kind, String name, double lat, double lon, long timeMs) {
+        notePlace(kind, name, lat, lon, timeMs, Float.NaN);
+    }
+
+    /** The same, with the speed the train was doing as it went by. */
+    public void notePlace(String kind, String name, double lat, double lon, long timeMs,
+                          float speedMps) {
         if (!recording || paused) return;
         // No time window here: whether this is a fresh visit is decided by the session,
         // which knows where the train is. A junction can legitimately be passed twice
         // within ten minutes, and suppressing the second would be wrong.
         Mark m = new Mark(kind, name, lat, lon, timeMs);
         m.departMs = timeMs;
+        m.passes.add(timeMs);
+        m.passSpeeds.add(speedMps);
         marks.add(m);
         log.add(kind + " " + name + " at " + iso(timeMs));
     }
@@ -320,6 +330,12 @@ public final class GpxRecorder {
      * the same spot - which is what a map full of identical pins looked like.
      */
     public void noteVisit(String kind, String name, double lat, double lon, long timeMs) {
+        noteVisit(kind, name, lat, lon, timeMs, Float.NaN);
+    }
+
+    /** The same, with the speed the train was doing as it went by. */
+    public void noteVisit(String kind, String name, double lat, double lon, long timeMs,
+                          float speedMps) {
         if (!recording || paused) return;
         for (int i = marks.size() - 1; i >= 0; i--) {
             Mark m = marks.get(i);
@@ -331,6 +347,7 @@ public final class GpxRecorder {
                     (m.lon - lon) * 111320 * Math.cos(Math.toRadians(lat)));
             if (apart > SAME_PLACE_M) continue;
             m.passes.add(timeMs);
+            m.passSpeeds.add(speedMps);
             m.departMs = Math.max(m.departMs, timeMs);
             log.add(kind + " " + name + " again at " + iso(timeMs));
             return;
@@ -338,6 +355,7 @@ public final class GpxRecorder {
         Mark m = new Mark(kind, name, lat, lon, timeMs);
         m.departMs = timeMs;
         m.passes.add(timeMs);
+        m.passSpeeds.add(speedMps);
         marks.add(m);
         log.add(kind + " " + name + " at " + iso(timeMs));
     }
@@ -474,11 +492,11 @@ public final class GpxRecorder {
             // one of them at the ends of the recording, or neither.
             sb.append(m.name);
             if (!m.hideArrive) {
-                sb.append(" — arrived ").append(local(m.arriveMs));
+                sb.append(" — arrived ").append(exact(m.arriveMs));
             }
             if (!m.hideDepart) {
                 sb.append(m.hideArrive ? " — departed " : ", departed ")
-                  .append(local(m.departMs));
+                  .append(exact(m.departMs));
             }
             return sb.toString();
         }
@@ -487,13 +505,35 @@ public final class GpxRecorder {
             sb.append(" ").append(m.passes.size()).append(" times: ");
             for (int i = 0; i < m.passes.size(); i++) {
                 if (i > 0) sb.append(", ");
-                sb.append(local(m.passes.get(i)));
+                sb.append(exact(m.passes.get(i)));
             }
         } else {
             long t = m.passes.isEmpty() ? m.arriveMs : m.passes.get(0);
-            sb.append(" ").append(local(t));
+            sb.append(" ").append(exact(t));
+        }
+        // The speed at the pass, for a place gone through rather than stood at. It goes on
+        // its own line so the first line is unchanged, which is the line the statistics read.
+        if (!m.stopped) {
+            float best = Float.NaN;
+            for (int i = m.passSpeeds.size() - 1; i >= 0; i--) {
+                Float v = m.passSpeeds.get(i);
+                if (v != null && !v.isNaN() && v > 0f) {
+                    best = v;
+                    break;
+                }
+            }
+            if (!Float.isNaN(best)) {
+                sb.append("\n").append(String.format(java.util.Locale.UK, "%.1f mph",
+                        best * 2.2369363f));
+            }
         }
         return sb.toString();
+    }
+
+    /** A time to the second, as the event actually happened. */
+    private String exact(long ms) {
+        return new java.text.SimpleDateFormat("dd/MM/yyyy HH:mm:ss", java.util.Locale.UK)
+                .format(new java.util.Date(ms));
     }
 
     private String description() {

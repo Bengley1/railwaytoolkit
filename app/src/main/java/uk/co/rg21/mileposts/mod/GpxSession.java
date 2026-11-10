@@ -222,7 +222,7 @@ public final class GpxSession {
             String key = "junction|" + junction.name + "@"
                     + Math.round(junction.x) + "," + Math.round(junction.y);
             if (enter(key)) {
-                note("junction", junction.name, junction.x, junction.y, timeMs);
+                note("junction", junction.name, junction.x, junction.y, timeMs, speedMps);
             }
         }
         if (junction == null || junctionD > EXIT_MARGIN_JUNCTION) {
@@ -248,7 +248,7 @@ public final class GpxSession {
         }
         if (station != null && stationD > EXIT_MARGIN_STATION && !stationKey.isEmpty()) {
             if (!stationStopped) {
-                note("station", stationName, stationX, stationY, stationSince);
+                note("station", stationName, stationX, stationY, stationSince, speedMps);
             }
             stationKey = "";
         }
@@ -256,7 +256,7 @@ public final class GpxSession {
             // still inside the bubble, nothing to close yet
         } else if (station == null && !stationKey.isEmpty()) {
             if (!stationStopped) {
-                note("station", stationName, stationX, stationY, stationSince);
+                note("station", stationName, stationX, stationY, stationSince, speedMps);
             }
             stationKey = "";
         }
@@ -339,6 +339,12 @@ public final class GpxSession {
 
     /** Note a place; naming and timing only, the caller has decided it is a new visit. */
     private void note(String kind, String name, float gx, float gy, long timeMs) {
+        note(kind, name, gx, gy, timeMs, Float.NaN);
+    }
+
+    /** The same, carrying the speed the train was doing, for the marker's detail line. */
+    private void note(String kind, String name, float gx, float gy, long timeMs,
+                      float speedMps) {
         double[] ll = Projection.toLatLon(data.projection, gx, gy);
         if (ll != null) recorder.noteVisit(kind, name, ll[1], ll[0], timeMs);
     }
