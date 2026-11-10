@@ -3472,7 +3472,12 @@ public class MainActivity extends Activity implements LocationListener {
             sendRec(RecordingService.ACTION_PAUSE);
             nowPaused = true;
         }
-        syncGpxButtons();
+        // The service is told by intent, so its state changes a moment after this returns.
+        // Painting from it now left the button showing the old state until the next press,
+        // which is exactly how the pause button appeared not to change. Show the state that
+        // was asked for at once, then take the service's word for it shortly afterwards.
+        gpxBtn.setState(nowPaused ? RecButton.PAUSED : RecButton.RECORDING);
+        gpxBtn.postDelayed(this::syncGpxButtons, 400L);
         android.widget.Toast.makeText(this, nowPaused ? "Recording paused" : "Recording resumed",
                 android.widget.Toast.LENGTH_SHORT).show();
     }
