@@ -121,6 +121,9 @@ public class MainActivity extends Activity implements LocationListener {
      */
     private static final long PIS_ARRIVAL_DWELL_MS = 5000L;
 
+    /** Set when the network is rebuilt under a route, so it is planned again on the new one. */
+    private boolean routeNeedsRebuild;
+
     /** Synthesised traction whine, only while a simulated run is going. */
     private EngineSound engineSound;
     private boolean simStraight;
@@ -3111,6 +3114,7 @@ public class MainActivity extends Activity implements LocationListener {
         r.endName = dest.line == null || dest.line.isEmpty()
                 ? dest.name : dest.name + " (" + dest.line + ")";
         RouteHolder.route = r;
+        routeNeedsRebuild = false;
         // a new route gets a clean pattern: every stop ticked
         skippedStops.clear();
         routeStopsCache = null;
@@ -3177,7 +3181,20 @@ public class MainActivity extends Activity implements LocationListener {
                         final RouteGraph g = RouteGraph.build(d);
                         RouteHolder.graph = g;
                         runOnUiThread(() -> {
-                            if (RouteHolder.route != null) applyRoute();
+                            // A route is a list of node numbers in the graph that made it.
+                            // Rebuilding the graph - which happens whenever the activity is
+                            // recreated, so on coming back from another app - leaves those
+                            // numbers pointing at different places, and drawing the old
+                            // route against the new graph is what threw lines across the
+                            // map and out to sea. Throw it away and plan it again.
+                            if (RouteHolder.route != null) {
+                                android.util.Log.d("RouteDbg",
+                                        "graph rebuilt: discarding the route drawn against the old one");
+                                RouteHolder.route = null;
+                                routeNeedsRebuild = true;
+                                applyRoute();
+                                if (RouteHolder.hasPos) buildRoute();
+                            }
                         });
                     }, "graph-builder").start();
                 });
@@ -3376,6 +3393,10 @@ public class MainActivity extends Activity implements LocationListener {
         lastFixClockMs = nowMs;
         gpsLost = false;
         applyPosition((float) xy[0], (float) xy[1]);
+        if (routeNeedsRebuild && RouteHolder.destination != null
+                && RouteHolder.route == null) {
+            buildRoute();          // the network was rebuilt under the route
+        }
         // re-arm on the next tunnel on this ELR while we still have a real position
         armedTunnel = tunnelAheadOnLine();
     }
