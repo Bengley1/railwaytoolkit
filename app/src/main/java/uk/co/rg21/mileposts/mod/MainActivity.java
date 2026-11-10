@@ -584,7 +584,10 @@ public class MainActivity extends Activity implements LocationListener {
         int trainSize = (int) (44 * getResources().getDisplayMetrics().density);
         FrameLayout.LayoutParams trainLp = new FrameLayout.LayoutParams(trainSize, trainSize,
                 Gravity.BOTTOM | Gravity.END);
-        trainLp.rightMargin = sp * 3;
+        // Centres line up with the recording controls above: those are 52dp wide with a 16dp
+        // margin, so their centre is 42dp from the edge; this button is 44dp, so a 20dp
+        // margin puts its centre in the same place.
+        trainLp.rightMargin = sp * 2;
         trainLp.bottomMargin = bottomInset;
         root.addView(trainBtn, trainLp);
         trainLengthM = prefs.getFloat("trainLengthM", 0f);
