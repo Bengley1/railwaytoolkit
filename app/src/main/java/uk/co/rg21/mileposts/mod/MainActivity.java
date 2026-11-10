@@ -3524,6 +3524,13 @@ public class MainActivity extends Activity implements LocationListener {
         sub.setPadding(0, (int) (2 * dp), 0, (int) (14 * dp));
         box.addView(sub);
 
+        // Where the recording begins and ends, filled in from what the app worked out and
+        // editable: a place name is the one part of the title only the driver can be sure of.
+        final android.widget.EditText from =
+                gpxField(box, "From", session.startPlaceName());
+        final android.widget.EditText to =
+                gpxField(box, "To", session.endPlaceName());
+
         // A shift can carry more than one headcode: the box can be added to as often as
         // needed, and the recording keeps them all.
         final java.util.ArrayList<android.widget.EditText> heads =
@@ -3564,7 +3571,9 @@ public class MainActivity extends Activity implements LocationListener {
                     }
                     finishGpx(codes.toString(),
                             l1.getText().toString().trim(),
-                            l2.getText().toString().trim());
+                            l2.getText().toString().trim(),
+                            from.getText().toString().trim(),
+                            to.getText().toString().trim());
                 })
                 .setNegativeButton("Discard", (d, w) -> {
                     GpxSession.reset();
@@ -3614,13 +3623,17 @@ public class MainActivity extends Activity implements LocationListener {
         return e;
     }
 
-    private void finishGpx(String headcode, String loco1, String loco2) {
+    private void finishGpx(String headcode, String loco1, String loco2,
+                           String fromPlace, String toPlace) {
         GpxSession session = GpxSession.get();
         session.recorder.headcode = headcode;
         session.recorder.loco1 = loco1;
         session.recorder.loco2 = loco2;
-        session.recorder.startPlace = session.startPlaceName();
-        session.recorder.endPlace = session.endPlaceName();
+        // what the driver confirmed, falling back to what the app worked out
+        session.recorder.startPlace =
+                fromPlace == null || fromPlace.isEmpty() ? session.startPlaceName() : fromPlace;
+        session.recorder.endPlace =
+                toPlace == null || toPlace.isEmpty() ? session.endPlaceName() : toPlace;
 
         String name = gpxFileName(session);
         String base = name.endsWith(".gpx") ? name.substring(0, name.length() - 4) : name;
