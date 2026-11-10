@@ -89,8 +89,12 @@ public class RecordingsActivity extends Activity {
 
         summary.setText(String.format(Locale.UK, "%d recordings in %s",
                 scan.recordings.size(), scan.source));
-        if (scan.recordings.isEmpty()) {
+        if (!scan.note.isEmpty()) {
+            // a stale folder looks exactly like a correct one, so say when the app cannot
+            // promise the list is current
             summary.setText(summary.getText() + "\n\n" + scan.note);
+        }
+        if (scan.recordings.isEmpty()) {
             return;
         }
 

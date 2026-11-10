@@ -111,6 +111,8 @@ public final class GpxLibrary {
         public int listed;
         public int cached, parsed;
         public final List<String> unreadable = new ArrayList<>();
+        /** Files the cache knows about that the folder did not list this time. */
+        public final List<String> missing = new ArrayList<>();
     }
 
     private static java.util.Map<String, Recording> cache = new java.util.HashMap<>();
@@ -172,6 +174,29 @@ public final class GpxLibrary {
                             + "Choose the folder again in Settings.";
                 } else {
                     readTree(ctx, tree, s, 0);
+                    // A cloud provider can answer the first query from a listing it has not
+                    // refreshed yet, so ask again a moment later and take anything new. This
+                    // is cheap: only names and sizes are fetched, and parsed files are cached.
+                    Scan second = new Scan();
+                    try {
+                        Thread.sleep(600L);
+                    } catch (InterruptedException ignored) {
+                    }
+                    readTree(ctx, tree, second, 0);
+                    java.util.Set<String> have = new java.util.HashSet<>();
+                    for (Recording r : s.recordings) have.add(r.file);
+                    int added = 0;
+                    for (Recording r : second.recordings) {
+                        if (have.add(r.file)) {
+                            s.recordings.add(r);
+                            s.cached += 1;
+                            added++;
+                        }
+                    }
+                    s.listed = Math.max(s.listed, second.listed);
+                    if (added > 0) {
+                        Log.d(TAG, "second listing added " + added + " file(s)");
+                    }
                 }
             } catch (Exception e) {
                 s.note = "Could not read that folder: " + e.getMessage();
@@ -184,6 +209,21 @@ public final class GpxLibrary {
         if (s.recordings.isEmpty() && s.note.isEmpty()) {
             s.note = "No .gpx files in " + s.source + " (" + s.folders
                     + " folder" + (s.folders == 1 ? "" : "s") + " searched).";
+        }
+        // Files the cache knows but the folder did not list: either deleted, or the provider
+        // is still serving a stale listing. Saying so is better than showing a list that is
+        // quietly out of date.
+        java.util.Set<String> listed = new java.util.HashSet<>();
+        for (Recording r : s.recordings) listed.add(r.file);
+        for (Recording r : cache.values()) {
+            if (r.file != null && !listed.contains(r.file) && s.missing.size() < 5) {
+                s.missing.add(r.file);
+            }
+        }
+        if (!s.missing.isEmpty() && s.note.isEmpty()) {
+            s.note = "Some recordings known to the app are not in the folder any more. "
+                    + "If one has just been renamed or replaced, the folder may not have "
+                    + "caught up yet - pull to refresh it in the Drive app, then Refresh here.";
         }
         if (!s.unreadable.isEmpty()) {
             // do not keep a summary of a file that could not be read this time
