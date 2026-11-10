@@ -37,6 +37,8 @@ import java.util.TimeZone;
 public final class GpxRecorder {
 
     private static final String TAG = "GpxDbg";
+    /** Two marks with the same name are the same place only within this distance. */
+    private static final float SAME_PLACE_M = 500f;
     private static final float STOPPED_MPS = 1.5f;
     /** Speed is averaged over this window, long enough to be stable at walking pace. */
     private static final long WINDOW_MS = 5000L;
@@ -322,6 +324,12 @@ public final class GpxRecorder {
         for (int i = marks.size() - 1; i >= 0; i--) {
             Mark m = marks.get(i);
             if (!m.kind.equals(kind) || !m.name.equals(name)) continue;
+            // Same name AND the same place. North Stafford Junction exists twice, once near
+            // Crewe and once near Derby; merging on the name alone put both passes on the
+            // first one and left the second with nothing.
+            double apart = Math.hypot((m.lat - lat) * 111320,
+                    (m.lon - lon) * 111320 * Math.cos(Math.toRadians(lat)));
+            if (apart > SAME_PLACE_M) continue;
             m.passes.add(timeMs);
             m.departMs = Math.max(m.departMs, timeMs);
             log.add(kind + " " + name + " again at " + iso(timeMs));

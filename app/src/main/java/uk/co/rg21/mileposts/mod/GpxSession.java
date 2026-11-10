@@ -217,9 +217,10 @@ public final class GpxSession {
         }
 
         if (junction != null) {
-            // Names are unique now that JunctionIndex merges duplicate rows, so the key is
-            // the name: one place, and its marker collects every pass.
-            String key = "junction|" + junction.name;
+            // Name AND position: two junctions can share a name and be miles apart, and
+            // keying by name alone made the second one's entry clear the first one's.
+            String key = "junction|" + junction.name + "@"
+                    + Math.round(junction.x) + "," + Math.round(junction.y);
             if (enter(key)) {
                 note("junction", junction.name, junction.x, junction.y, timeMs);
             }
