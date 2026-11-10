@@ -462,12 +462,15 @@ public final class GpxRecorder {
     private String markDescription(Mark m) {
         StringBuilder sb = new StringBuilder();
         if ("stop".equals(m.kind)) {
-            sb.append(m.name).append(" — stopped");
+            // The times say it stopped, so the word is not needed: a marker has both ends,
+            // one of them at the ends of the recording, or neither.
+            sb.append(m.name);
             if (!m.hideArrive) {
-                sb.append(", arrived ").append(local(m.arriveMs));
+                sb.append(" — arrived ").append(local(m.arriveMs));
             }
             if (!m.hideDepart) {
-                sb.append(", departed ").append(local(m.departMs));
+                sb.append(m.hideArrive ? " — departed " : ", departed ")
+                  .append(local(m.departMs));
             }
             return sb.toString();
         }
