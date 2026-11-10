@@ -2988,12 +2988,27 @@ public class MainActivity extends Activity implements LocationListener {
         final RailData.Wpt dest = RouteHolder.destination;
         final RouteGraph g = RouteHolder.graph;
         if (dest == null) return;
-        if (g == null || data == null) { showMessage("Route network still loading"); return; }
-        if (!RouteHolder.hasPos) { showMessage("Waiting for a GPS fix"); return; }
+        if (g == null || data == null) {
+            RouteHolder.restore();
+            applyRoute();
+            showMessage("Route network still loading");
+            return;
+        }
+        if (!RouteHolder.hasPos) {
+            RouteHolder.restore();
+            applyRoute();
+            showMessage("Waiting for a GPS fix");
+            return;
+        }
         double[] xy = RouteHolder.simulating
                 ? new double[]{RouteHolder.simX, RouteHolder.simY}
                 : Projection.toGrid(data.projection, RouteHolder.lastLon, RouteHolder.lastLat);
-        if (xy == null) { showMessage("Projection not supported for this dataset"); return; }
+        if (xy == null) {
+            RouteHolder.restore();
+            applyRoute();
+            showMessage("Projection not supported for this dataset");
+            return;
+        }
 
         showMessage(RouteHolder.vias.isEmpty()
                 ? "Routing to " + dest.name + "..."
@@ -3065,6 +3080,11 @@ public class MainActivity extends Activity implements LocationListener {
     private void chooseRoute(RouteGraph g, java.util.ArrayList<RailData.Wpt> chain,
                              RouteGraph.Route strict, RouteGraph.Route direct, RailData.Wpt dest) {
         if (strict == null && direct == null) {
+            // Nothing could be planned to the new destination. Leaving the destination
+            // changed while the old route stays drawn is the worst of both: the badges and
+            // the announcements then come from one route and the destination from another.
+            RouteHolder.restore();
+            applyRoute();
             showMessage("No route to " + dest.name);
             return;
         }
@@ -5274,16 +5294,16 @@ public class MainActivity extends Activity implements LocationListener {
             // a different route: forget what was called on the last one
             pisApproachedStop = null;
             pisArrivedStop = null;
-            // Still aboard at the start: standing at the platform, or not long gone from
-            // it. Waiting only for "at a station" lost the welcome when PIS was switched on
-            // and the train set off before the speech engine had finished starting.
-            float alongStart = metresAlongRoute();
-            boolean atOrigin = atStation != null
-                    || (!Float.isNaN(alongStart) && alongStart < 3f * 1609.344f);
-            if (atOrigin && announce(welcomeText(dest))) {
+            // A new route gets a welcome, wherever the train happens to be when it is set:
+            // the route is the thing that changed, and the announcement belongs to it. It
+            // used to require standing at a platform or being within three miles of the
+            // start, which is why setting a route from the far end of one produced no
+            // welcome at all.
+            if (announce(welcomeText(dest))) {
                 // marked only once the engine has accepted it; a refusal is retried on the
                 // next update rather than being lost
                 pisWelcomeRoute = routeKey;
+                android.util.Log.d("PisDbg", "welcome for the new route to " + dest);
             }
         }
 
