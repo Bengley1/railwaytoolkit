@@ -63,6 +63,8 @@ public final class GpxRecorder {
         public long departMs;
         /** True when the train actually stood at this place rather than passing through. */
         public boolean stopped;
+        /** True when the arrival or departure is not worth recording, as at either end. */
+        public boolean hideArrive, hideDepart;
         /** Every pass over this place, in order; one marker, many times. */
         public final ArrayList<Long> passes = new ArrayList<>();
         Mark(String kind, String name, double lat, double lon, long at) {
@@ -249,7 +251,8 @@ public final class GpxRecorder {
             f.hasEle = true;
         }
         fixes.add(f);
-        trackStop(lat, lon, timeMs, measured);
+        // Stops are the session's business now: it knows the place name and counts visits.
+        // This used to add a second, unnamed "Stop" marker for every stand.
     }
 
     /** Where the train came to a stand and moved off again. */
@@ -284,9 +287,16 @@ public final class GpxRecorder {
         Mark m = new Mark("stop", name, lat, lon, arriveMs);
         m.stopped = true;
         m.departMs = departMs;
+        // The recording began here, so there is no arrival to speak of
+        m.hideArrive = arriveMs - startMs < 3000L;
         marks.add(m);
         log.add("stop " + name + " at " + iso(arriveMs));
         return marks.size() - 1;
+    }
+
+    /** A stop that ends the recording has no departure to report. */
+    public void hideDeparture(int index) {
+        if (index >= 0 && index < marks.size()) marks.get(index).hideDepart = true;
     }
 
     /** A station or junction passed or called at. */
@@ -452,8 +462,13 @@ public final class GpxRecorder {
     private String markDescription(Mark m) {
         StringBuilder sb = new StringBuilder();
         if ("stop".equals(m.kind)) {
-            sb.append(m.name).append(" — stopped, arrived ").append(local(m.arriveMs))
-              .append(", departed ").append(local(m.departMs));
+            sb.append(m.name).append(" — stopped");
+            if (!m.hideArrive) {
+                sb.append(", arrived ").append(local(m.arriveMs));
+            }
+            if (!m.hideDepart) {
+                sb.append(", departed ").append(local(m.departMs));
+            }
             return sb.toString();
         }
         sb.append(m.name).append(m.stopped ? " — called" : " — passed");

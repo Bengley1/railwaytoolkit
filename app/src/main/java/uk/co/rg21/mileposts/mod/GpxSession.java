@@ -71,6 +71,8 @@ public final class GpxSession {
     private String stoppedKind, stoppedName;
     private long stoppedSince;
     private boolean inStop;
+    /** True while closing a stop because the recording itself is ending. */
+    private boolean endingRecording;
     private boolean walking;
     private float stopAnchorX, stopAnchorY;
     /** Previous fix, so junction distance is measured to the track, not to a sample. */
@@ -128,8 +130,12 @@ public final class GpxSession {
     }
 
     public void stop() {
+        // A stop that ends the recording has no departure: the train did not leave, the
+        // recording did.
+        endingRecording = true;
         closeStop(System.currentTimeMillis());
         closeSegment(System.currentTimeMillis());
+        endingRecording = false;
         recorder.stop();
         Log.d(TAG, "session stopped: " + recorder.pointCount() + " points, "
                 + recorder.marksView().size() + " marks, " + segments.size() + " segments");
@@ -312,7 +318,8 @@ public final class GpxSession {
         String name = base + " (" + visit + ")";
         double[] ll = Projection.toLatLon(data.projection, stopAnchorX, stopAnchorY);
         if (ll != null) {
-            recorder.addStop(name, ll[1], ll[0], stoppedSince, timeMs);
+            int idx = recorder.addStop(name, ll[1], ll[0], stoppedSince, timeMs);
+            if (endingRecording) recorder.hideDeparture(idx);
         }
     }
 
