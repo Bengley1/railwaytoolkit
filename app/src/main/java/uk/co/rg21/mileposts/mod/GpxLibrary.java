@@ -119,10 +119,12 @@ public final class GpxLibrary {
 
     /** The cached summary of a file, when its size and modification time still match. */
     private static Recording cached(String file, long size, long modified) {
-        Recording r = cache.get(Cache.key(file, size, modified));
-        if (r == null) return null;
-        cache.remove(Cache.key(file, size, modified));   // claimed, so not stale
-        return r;
+        // A cache entry is not consumed by being used. Removing it here meant the second
+        // look at the folder - the one that catches a provider's stale listing - found an
+        // empty cache and parsed every file again, which is exactly what the cache exists to
+        // avoid. Stale entries need no pruning here: the cache is reloaded for each scan and
+        // saved from the files that scan actually found.
+        return cache.get(Cache.key(file, size, modified));
     }
 
     private static java.util.Set<String> stationNames;
