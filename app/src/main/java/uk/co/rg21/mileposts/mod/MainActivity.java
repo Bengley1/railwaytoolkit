@@ -180,10 +180,14 @@ public class MainActivity extends Activity implements LocationListener {
     private static final int NOTIFY_SAVED = 4201;
     /** Being within this many metres of a tunnel feature counts as being in it. */
     private static final float IN_TUNNEL_RADIUS_M = 300f;
-    /** A tunnel this far ahead on our ELR arms the GPS-loss check (miles). */
-    private static final float TUNNEL_ARM_MILES = 3.0f;
-    /** Also stay armed just after passing the marker, where the loss often starts. */
-    private static final float TUNNEL_ARM_BEHIND_MILES = 0.5f;
+    /** A tunnel this far ahead along our ELR arms the short loss check (metres). */
+    private static final float TUNNEL_ARM_AHEAD_M = 1500f;
+    /** Also stay armed after passing the marker, where a long tunnel's fixes often stop. */
+    private static final float TUNNEL_ARM_BEHIND_M = 800f;
+    /** A gap this long, with a tunnel due, means we have gone into it. */
+    private static final long TUNNEL_ENTRY_MS = 4500L;
+    /** Re-arm while the fixes are missing, now and then, as the estimate advances. */
+    private static final long TUNNEL_ARM_REFRESH_MS = 10000L;
     private final android.view.Choreographer.FrameCallback frameTick =
             new android.view.Choreographer.FrameCallback() {
                 @Override
@@ -191,35 +195,50 @@ public class MainActivity extends Activity implements LocationListener {
                     frameScheduled = false;
                     if (pos == null || lineView == null || mapView == null) return;
                     long now = android.os.SystemClock.elapsedRealtime();
-                    gpsLost = lastFixClockMs > 0L && now - lastFixClockMs > GPS_LOST_MS;
+                    long sinceFix = lastFixClockMs > 0L ? now - lastFixClockMs : 0L;
+                    gpsLost = lastFixClockMs > 0L && sinceFix > GPS_LOST_MS;
                     updateGpsIcon();
-                    // Entering a tunnel is judged by the loss itself, but only when a
-                    // tunnel on this line is due: a loss anywhere else is just a loss.
-                    if (!gpsLost) {
+
+                    // A tunnel is judged on two clocks. Fifteen seconds of silence is a loss
+                    // anywhere, and that stays - it is what stopped Crewe being called a
+                    // tunnel. But a tunnel due on this line is a different situation: the
+                    // fixes stop because we have gone into it, so a short gap is enough, and
+                    // waiting the full fifteen seconds meant starting the estimate a third
+                    // of a mile late at line speed.
+                    boolean armedNow = armedTunnel != null || tunnelProximityName() != null;
+                    boolean tunnelEntry = armedNow && lastFixClockMs > 0L
+                            && sinceFix > TUNNEL_ENTRY_MS;
+                    if (!tunnelEntry) {
                         inTunnelName = null;
                     } else if (inTunnelName == null) {
-                        // A tunnel three miles ahead is not a reason to keep moving: the
-                        // estimate is only honest when the train was IN a tunnel when the
-                        // fixes stopped. Losing GPS at Crewe used to run the map through
-                        // the Manchester tunnels, which are nowhere near.
                         String near = tunnelProximityName();
-                        if (near != null && speedMps >= 3f) {
+                        if (near != null) {
                             inTunnelName = near;
+                        } else if (armedTunnel != null) {
+                            // the marker may still be ahead of us: the estimate has to run
+                            // on towards it, or proximity could never become true
+                            inTunnelName = tunnelLabel(armedTunnel);
                         }
                     }
-                    // hold the estimate only for a loss we can explain by a tunnel
-                    // A pause left on by mistake must not cost the journey: the service
+                    if (armedNow && sinceFix > TUNNEL_ARM_REFRESH_MS) {
+                        // keep re-arming while the fixes are missing, since the position is
+                        // advancing and the tunnel we want may be the next one
+                        RailFeatures.Feature again = tunnelAheadOnLine();
+                        if (again != null) armedTunnel = again;
+                    }
+
+                    // a pause left on by mistake must not cost the journey: the service
                     // resumes on movement, and the screen follows it here.
                     if (GpxSession.active() && GpxSession.get().recorder.isPaused()
                             && effectiveSpeedMps() > AUTO_RESUME_MPS) {
                         sendRec(RecordingService.ACTION_RESUME);
                         syncGpxButtons();
                     }
-                    smoother.setGpsLost(gpsLost && inTunnelName != null);
+                    smoother.setGpsLost(tunnelEntry);
                     boolean more = smoother.step(now, renderPos);
                     lineView.setPos(renderPos);
                     mapView.setPos(renderPos);
-                    if (gpsLost) {
+                    if (tunnelEntry) {
                         // Keep the estimate and the header in step with each other: with
                         // no fixes arriving, mileage, wording and the "next" countdown
                         // would otherwise all freeze at the tunnel mouth.
@@ -5186,7 +5205,7 @@ public class MainActivity extends Activity implements LocationListener {
     private RailFeatures.Feature tunnelAheadOnLine() {
         if (features == null || !features.loaded || data == null) return null;
         if (pos == null || !pos.valid || pos.line == null || pos.line.isEmpty()) return null;
-        float reach = TUNNEL_ARM_MILES * 1609.344f + 200f;
+        float reach = TUNNEL_ARM_AHEAD_M + 200f;
         RailFeatures.Feature best = null;
         float bestAhead = Float.MAX_VALUE;
         for (RailFeatures.Feature f : features.items) {
@@ -5196,7 +5215,7 @@ public class MainActivity extends Activity implements LocationListener {
             if (!own.valid || !pos.line.equals(own.line) || own.offset > 30f) continue;
             float ahead = own.dist - pos.dist;
             if (!lastIncreasing) ahead = -ahead;
-            if (ahead > TUNNEL_ARM_MILES || ahead < -TUNNEL_ARM_BEHIND_MILES) continue;
+            if (ahead > TUNNEL_ARM_AHEAD_M || ahead < -TUNNEL_ARM_BEHIND_M) continue;
             if (ahead < bestAhead) {
                 bestAhead = ahead;
                 best = f;
