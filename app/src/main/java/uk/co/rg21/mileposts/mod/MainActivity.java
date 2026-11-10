@@ -3527,9 +3527,9 @@ public class MainActivity extends Activity implements LocationListener {
         // Where the recording begins and ends, filled in from what the app worked out and
         // editable: a place name is the one part of the title only the driver can be sure of.
         final android.widget.EditText from =
-                gpxField(box, "From", session.startPlaceName());
+                gpxField(box, "From", "e.g. Crewe", session.startPlaceName());
         final android.widget.EditText to =
-                gpxField(box, "To", session.endPlaceName());
+                gpxField(box, "To", "e.g. Stafford", session.endPlaceName());
 
         // A shift can carry more than one headcode: the box can be added to as often as
         // needed, and the recording keeps them all.
@@ -3595,6 +3595,18 @@ public class MainActivity extends Activity implements LocationListener {
 
     /** A labelled field on a rounded dark background. */
     private android.widget.EditText gpxField(LinearLayout box, String label, String hint) {
+        return gpxField(box, label, hint, null);
+    }
+
+    /**
+     * A labelled box, optionally holding a value as real text.
+     *
+     * <p>Passing a value as the hint showed it greyed and unselected, which looks like text
+     * already there but is not: it disappears on the first keystroke and cannot be added to.
+     * A value belongs in the field, with the hint behind it.
+     */
+    private android.widget.EditText gpxField(LinearLayout box, String label, String hint,
+                                             String value) {
         float dp = getResources().getDisplayMetrics().density;
 
         android.widget.TextView l = new android.widget.TextView(this);
@@ -3611,6 +3623,10 @@ public class MainActivity extends Activity implements LocationListener {
         e.setSingleLine(true);
         e.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 17f);
         e.setPadding((int) (14 * dp), (int) (10 * dp), (int) (14 * dp), (int) (10 * dp));
+        if (value != null && !value.isEmpty()) {
+            e.setText(value);
+            e.setSelection(value.length());     // cursor at the end, ready to add to it
+        }
 
         android.graphics.drawable.GradientDrawable g =
                 new android.graphics.drawable.GradientDrawable();
