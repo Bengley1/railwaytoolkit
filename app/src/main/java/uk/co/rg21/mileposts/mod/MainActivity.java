@@ -119,10 +119,14 @@ public class MainActivity extends Activity implements LocationListener {
      * the driver sees and it is reliable; it was the waiting afterwards that failed, as a
      * speed reading that flickered above walking pace wiped the timer before it ran out.
      */
-    private static final long PIS_ARRIVAL_DWELL_MS = 5000L;
+    private static final long PIS_ARRIVAL_DWELL_MS = 10000L;
 
     /** Set when the network is rebuilt under a route, so it is planned again on the new one. */
     private boolean routeNeedsRebuild;
+    /** Owe a second welcome, at the first station reached after switching PIS on. */
+    private boolean pisWelcomeAgainAtStop;
+    /** The second welcome is due now and is waiting for the speech engine. */
+    private boolean pisWelcomeAgainPending;
 
     /** Synthesised traction whine, only while a simulated run is going. */
     private EngineSound engineSound;
@@ -5247,6 +5251,15 @@ public class MainActivity extends Activity implements LocationListener {
         }
         String dest = speechName(RouteHolder.destination.name);
 
+        // The welcome owed to a PIS switched on away from a platform: spoken once the train
+        // has stopped at the first station, as the next thing said.
+        if (pisWelcomeAgainPending) {
+            if (announce(welcomeText(dest))) {
+                pisWelcomeAgainPending = false;
+                android.util.Log.d("PisDbg", "welcome repeated at the first station");
+            }
+            return;
+        }
         // 1. aboard, once per route, at the start of it - or straight away when PIS has just
         // been switched on, with wherever the train is now standing treated as the origin
         String routeKey = dest + "|" + Math.round(r.total);
@@ -5392,6 +5405,12 @@ public class MainActivity extends Activity implements LocationListener {
                                 + " after " + ((now - pisArrivalPendingMs) / 1000) + " s");
                         pisArrivedStop = atStationWpt.name;
                         pisArrivalPending = null;
+                        if (pisWelcomeAgainAtStop) {
+                            // switched on away from a platform: the welcome is owed again
+                            // here, and follows this call once the engine is free
+                            pisWelcomeAgainAtStop = false;
+                            pisWelcomeAgainPending = true;
+                        }
                     } else {
                         android.util.Log.d("PisDbg", "arrival call refused at "
                                 + atStationWpt.name + ", will retry");
@@ -6530,6 +6549,11 @@ public class MainActivity extends Activity implements LocationListener {
                 pisWelcomeRoute = null;
                 pisApproachedStop = null;
                 pisArrivedStop = atStationName();   // not the platform we are standing in
+                // Switched on away from a platform: say the welcome now, and say it again
+                // once the train has actually stopped at the first station on the pattern,
+                // since that is the point a passenger would expect to hear it.
+                pisWelcomeAgainAtStop = pisArrivedStop == null;
+                pisWelcomeAgainPending = false;
             } else {
                 pisPendingWelcome = false;
                 if (pis != null) pis.stop();
