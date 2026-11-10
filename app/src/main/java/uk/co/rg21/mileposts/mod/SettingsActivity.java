@@ -58,6 +58,7 @@ public class SettingsActivity extends Activity {
         repairFolderName();
         buildToolsSection(root);
         buildRecordingSection(root);
+        buildBatterySection(root);
 
         Button done = new Button(this);
         done.setText("Done");
@@ -148,6 +149,42 @@ public class SettingsActivity extends Activity {
     }
 
     // ---------------------------------------------------------------- cards
+
+    /** Whether the system is allowed to throttle this app's location updates. */
+    private void buildBatterySection(LinearLayout root) {
+        LinearLayout card = card(root, "Battery",
+                "Power saving can hold back location updates once the screen is off, which "
+                + "leaves gaps in a recording.");
+
+        boolean free = true;
+        android.os.PowerManager pm =
+                (android.os.PowerManager) getSystemService(android.content.Context.POWER_SERVICE);
+        if (pm != null && android.os.Build.VERSION.SDK_INT >= 23) {
+            free = pm.isIgnoringBatteryOptimizations(getPackageName());
+        }
+
+        TextView state = new TextView(this);
+        state.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f);
+        state.setTextColor(free ? 0xFF4DD0E1 : 0xFFFFB74D);
+        state.setText(free ? "Unrestricted - good" : "Restricted - recordings may have gaps");
+        state.setPadding(0, 0, 0, padPx / 2);
+        card.addView(state);
+
+        Button allow = button(card, "Allow unrestricted");
+        allow.setOnClickListener(v -> {
+            try {
+                startActivity(new android.content.Intent(
+                        android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                        android.net.Uri.parse("package:" + getPackageName())));
+            } catch (Exception e) {
+                try {
+                    startActivity(new android.content.Intent(
+                            android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+                } catch (Exception ignored) {
+                }
+            }
+        });
+    }
 
     /** Display and the tools that used to sit in the map's overflow menu. */
     private void buildToolsSection(LinearLayout root) {

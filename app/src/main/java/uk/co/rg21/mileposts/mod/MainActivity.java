@@ -3301,13 +3301,23 @@ public class MainActivity extends Activity implements LocationListener {
     @Override
     protected void onPause() {
         super.onPause();
-        // no fixes arrive while paused, so stop the interpolation frame loop
+        // stop the interpolation frame loop: nothing needs drawing off screen
         cancelFrame();
         // and the simulated whine has no business playing over whatever comes next
         if (engineSound != null) engineSound.stop();
+        // The location updates are deliberately left registered. Releasing the receiver on
+        // every pause made it re-acquire from cold on return - five to twenty seconds of
+        // apparent "no GPS" in open air, where a tracker that keeps its listener never sees
+        // a gap. They are released in onDestroy, when the screen really is going away.
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
         if (lm != null) {
             try {
                 lm.removeUpdates(this);
+                lm.removeUpdates(networkListener);
             } catch (Exception ignored) {
             }
         }
@@ -3484,6 +3494,46 @@ public class MainActivity extends Activity implements LocationListener {
         syncGpxButtons();
         android.widget.Toast.makeText(this, "Recording started",
                 android.widget.Toast.LENGTH_SHORT).show();
+        ensureBatteryExemption();
+    }
+
+    /**
+     * Ask to be left alone by the battery optimiser.
+     *
+     * <p>A foreground location service is the right mechanism, but Samsung's power saving
+     * will still throttle location updates once the screen has been off a while, and the
+     * symptom is a recording with holes in it. The exemption is the documented way to be
+     * treated as a tracker; asked once, in context, when a recording is first started.
+     */
+    private void ensureBatteryExemption() {
+        if (android.os.Build.VERSION.SDK_INT < 23) return;
+        android.os.PowerManager pm = (android.os.PowerManager) getSystemService(POWER_SERVICE);
+        if (pm == null || pm.isIgnoringBatteryOptimizations(getPackageName())) return;
+        if (prefs.getBoolean("batteryPrompted", false)) return;
+        prefs.edit().putBoolean("batteryPrompted", true).apply();
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Keep the recording reliable")
+                .setMessage("Android's power saving can hold back location updates once the "
+                        + "screen has been off for a while, which leaves gaps in a recording."
+                        + "\n\nAllowing unrestricted battery use for this app prevents that.")
+                .setPositiveButton("Allow", (d, w) -> requestBatteryExemption())
+                .setNegativeButton("Not now", null)
+                .show();
+    }
+
+    /** The system dialog for this app, or the list when that dialog is unavailable. */
+    private void requestBatteryExemption() {
+        try {
+            startActivity(new android.content.Intent(
+                    android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    android.net.Uri.parse("package:" + getPackageName())));
+        } catch (Exception e) {
+            try {
+                startActivity(new android.content.Intent(
+                        android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+            } catch (Exception ignored) {
+            }
+        }
     }
 
     private void toggleGpxPause() {
