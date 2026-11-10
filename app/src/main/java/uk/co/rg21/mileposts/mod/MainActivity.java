@@ -1270,6 +1270,9 @@ public class MainActivity extends Activity implements LocationListener {
     /** GPX recording, and the buttons that drive it without opening a menu. */
     private GpxRecorder gpx = GpxSession.get().recorder;
     private RecButton gpxBtn;
+    /** Distance and time of the recording in progress, shown under the buttons. */
+    private android.widget.TextView gpxStats;
+    private boolean gpxStatsTicking;
     private android.widget.Button gpxStopBtn;
     private final java.util.HashSet<String> gpxPlacesSeen = new java.util.HashSet<>();
     private float gpxFirstX = Float.NaN, gpxFirstY = Float.NaN;
@@ -3815,6 +3818,19 @@ public class MainActivity extends Activity implements LocationListener {
         bar.addView(gpxStopBtn, new LinearLayout.LayoutParams(size, size));
         gpxStopBtn.setVisibility(View.GONE);
 
+        gpxStats = new android.widget.TextView(this);
+        gpxStats.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f);
+        gpxStats.setTextColor(0xFFEDEFF2);
+        gpxStats.setGravity(Gravity.CENTER);
+        gpxStats.setShadowLayer(4f, 0f, 1f, 0xAA000000);
+        LinearLayout.LayoutParams statsLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        statsLp.topMargin = (int) (6 * dp);
+        statsLp.gravity = Gravity.CENTER_HORIZONTAL;
+        bar.addView(gpxStats, statsLp);
+        gpxStats.setVisibility(View.GONE);
+
         FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(-2, -2,
                 Gravity.RIGHT | Gravity.BOTTOM);
         blp.rightMargin = (int) (16 * dp);
@@ -3824,6 +3840,24 @@ public class MainActivity extends Activity implements LocationListener {
         gpxBtn.setOnClickListener(v -> startGpx());
         gpxStopBtn.setOnClickListener(v -> stopGpx());
         syncGpxButtons();
+    }
+
+    /** Miles covered and time spent recording, refreshed once a second. */
+    private void updateGpxStats() {
+        if (gpxStats == null) return;
+        GpxSession session = GpxSession.get();
+        if (!session.recorder.isRecording()) {
+            gpxStats.setVisibility(View.GONE);
+            return;
+        }
+        long ms = session.recorder.elapsedMs();
+        long h = ms / 3600000L, m = (ms / 60000L) % 60L, sec = (ms / 1000L) % 60L;
+        String time = h > 0
+                ? String.format(java.util.Locale.UK, "%d:%02d:%02d", h, m, sec)
+                : String.format(java.util.Locale.UK, "%d:%02d", m, sec);
+        gpxStats.setText(String.format(java.util.Locale.UK, "%.1f mi  \u00b7  %s",
+                session.recorder.miles(), time));
+        gpxStats.setVisibility(View.VISIBLE);
     }
 
     /** The record button, drawn in whichever of its three states is current. */
@@ -3893,6 +3927,16 @@ public class MainActivity extends Activity implements LocationListener {
         gpxBtn.setState(!recording ? RecButton.IDLE
                 : paused ? RecButton.PAUSED : RecButton.RECORDING);
         gpxStopBtn.setVisibility(recording ? View.VISIBLE : View.GONE);
+        updateGpxStats();
+        if (recording && !gpxStatsTicking) {
+            // the clock has to be read to advance; one pending tick is enough
+            gpxStatsTicking = true;
+            gpxBtn.postDelayed(() -> {
+                gpxStatsTicking = false;
+                updateGpxStats();
+                syncGpxButtons();
+            }, 1000L);
+        }
     }
 
     private android.widget.Button gpxButton(String label) {

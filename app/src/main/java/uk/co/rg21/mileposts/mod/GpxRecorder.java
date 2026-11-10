@@ -77,6 +77,11 @@ public final class GpxRecorder {
 
     private boolean recording;
     private boolean paused;
+    /** Distance covered since the recording began, in metres. */
+    private double distanceM;
+    /** Time actually recording, pauses excluded. */
+    private long activeMs;
+    private long runningSinceMs;
     private long startMs;
     private long endMs;
     private long pauseStartedMs;
@@ -105,6 +110,20 @@ public final class GpxRecorder {
         return startMs;
     }
 
+    /** Miles covered since the recording began. */
+    public double miles() {
+        return distanceM / 1609.344;
+    }
+
+    /** Time spent recording, with any pauses taken out. */
+    public long elapsedMs() {
+        long total = activeMs;
+        if (recording && !paused && runningSinceMs > 0L) {
+            total += System.currentTimeMillis() - runningSinceMs;
+        }
+        return total;
+    }
+
     public String headcode = "";
     /** Where the run began and ended, in words, for the file name. */
     public String startPlace = "";
@@ -120,6 +139,9 @@ public final class GpxRecorder {
         log.clear();
         recording = true;
         paused = false;
+        distanceM = 0;
+        activeMs = 0;
+        runningSinceMs = System.currentTimeMillis();
         startMs = System.currentTimeMillis();
         endMs = 0L;
         currentStop = null;
@@ -130,6 +152,10 @@ public final class GpxRecorder {
     public void pause() {
         if (!recording || paused) return;
         paused = true;
+        if (runningSinceMs > 0L) {
+            activeMs += System.currentTimeMillis() - runningSinceMs;
+            runningSinceMs = 0L;
+        }
         pauseStartedMs = System.currentTimeMillis();
         closeStop(pauseStartedMs);
         Log.d(TAG, "paused at " + fixes.size() + " points");
@@ -138,11 +164,16 @@ public final class GpxRecorder {
     public void resume() {
         if (!recording || !paused) return;
         paused = false;
+        runningSinceMs = System.currentTimeMillis();
         Log.d(TAG, "resumed");
     }
 
     public void stop() {
         if (!recording) return;
+        if (runningSinceMs > 0L) {
+            activeMs += System.currentTimeMillis() - runningSinceMs;
+            runningSinceMs = 0L;
+        }
         recording = false;
         paused = false;
         endMs = System.currentTimeMillis();
@@ -206,6 +237,12 @@ public final class GpxRecorder {
             if (measured > 90f) measured = 90f;     // faster than any train: a glitch
         }
 
+        if (!fixes.isEmpty()) {
+            Fix prev = fixes.get(fixes.size() - 1);
+            double step = Math.hypot((lat - prev.lat) * 111320,
+                    (lon - prev.lon) * 111320 * Math.cos(Math.toRadians(lat)));
+            if (step < 500) distanceM += step;      // a jump is not distance covered
+        }
         Fix f = new Fix(lat, lon, timeMs, measured);
         if (!Double.isNaN(ele) && ele > -400 && ele < 4000) {
             f.ele = ele;
