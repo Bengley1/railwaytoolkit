@@ -340,7 +340,9 @@ public class MainActivity extends Activity implements LocationListener {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
         dataset = prefs.getString("dataset", "linedata_gb.txt");
-        mapMode = prefs.getBoolean("mapMode", false);
+        // The line view was removed from the menu because the app is a map; a fresh install
+        // that defaulted to the view with no way back was a dead end.
+        mapMode = prefs.getBoolean("mapMode", true);
 
         FrameLayout root = new FrameLayout(this);
         lineView = new LineView(this);
