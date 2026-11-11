@@ -5431,6 +5431,22 @@ public class MainActivity extends Activity implements LocationListener {
      * never disagree. Each call is made once per event: the welcome once per route, the
      * approach once per station, the arrival once per station.
      */
+    /**
+     * Name the individual road the train is on, for the badge above the ELR readout.
+     *
+     * <p>Up and down are separate tracks in the model, so on a plain double line this says
+     * which of them the fix is nearest. Where the fix cannot separate two roads - a station
+     * throat, or two lines converging - the badge is hidden rather than guessing.
+     */
+    private void updateTrackLine() {
+        if (mapView == null) return;
+        if (pos == null || !pos.valid) {
+            mapView.setTrackLine(null);
+            return;
+        }
+        mapView.setTrackLine(mapView.trackNameAt(pos.x, pos.y));
+    }
+
     private void updatePis(RailData.Wpt next, float metresAhead, String atStation) {
         if (!pisEnabled || pis == null) return;
         // Nothing is marked as announced until the engine is actually up. It is built
@@ -6668,6 +6684,7 @@ public class MainActivity extends Activity implements LocationListener {
             }
         }
         updatePis(next, metresAhead, atStation);
+        updateTrackLine();
         // a station we are about to pass without stopping still gets called out
         String notStopping = notStoppingApproach();
         if (notStopping != null) info.add(notStopping);

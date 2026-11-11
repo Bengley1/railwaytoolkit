@@ -19,10 +19,25 @@ import java.io.InputStream;
  */
 public final class TrackDetail {
 
-    /** Receives one decoded polyline in dataset grid metres. */
+    /**
+     * Receives one decoded polyline in dataset grid metres, with the road it belongs to:
+     * a class index for naming it, and a weight for drawing it.
+     */
     public interface Sink {
-        void line(float[] xs, float[] ys, int n);
+        void line(float[] xs, float[] ys, int n, int cls, int weight);
     }
+
+    /** Track classifications, in the order the asset stores them; index 0 is unknown. */
+    public static final String[] CLASS_NAMES = {
+        "Unknown road",
+        "Up Main Fast", "Up Slow", "Up Goods", "Up Single", "Up Loop", "Up Terminal",
+        "Up Crossover", "Up Other", "Up Siding",
+        "Down Main Fast", "Down Slow", "Down Goods", "Down Single", "Down Loop",
+        "Down Terminal", "Down Crossover", "Down Other", "Down Siding",
+        "Reversible Main Fast", "Reversible Slow", "Reversible Goods", "Reversible Single",
+        "Reversible Loop", "Reversible Terminal", "Reversible Crossover",
+        "Reversible Other", "Reversible Siding",
+    };
 
     private byte[] data;
     private int originX, originY;
@@ -36,6 +51,8 @@ public final class TrackDetail {
     private int[] cellStart;   // CSR offsets into cellItems
     private int[] cellItems;
     private int[] seen;        // stamp per polyline, so a track spanning cells is drawn once
+    private byte[] classOf;    // class index per polyline
+    private byte[] weightOf;   // 2 running line, 1 ordinary, 0 siding or yard
     private int stamp;
     private boolean loaded;
 
@@ -110,6 +127,12 @@ public final class TrackDetail {
             if (items < 0 || !have(p, items * 4)) return false;
             cellItems = new int[items];
             for (int i = 0; i < items; i++) cellItems[i] = readInt(p + i * 4);
+            p += items * 4;
+            if (!have(p, count * 2)) return false;
+            classOf = new byte[count];
+            weightOf = new byte[count];
+            System.arraycopy(data, p, classOf, 0, count);
+            System.arraycopy(data, p + count, weightOf, 0, count);
             seen = new int[count];
             stamp = 0;
             loaded = true;
@@ -121,6 +144,18 @@ public final class TrackDetail {
         android.util.Log.d("TrackDetail", "loaded " + count + " tracks, "
                 + (cellStart.length - 1) + " cells, " + cellItems.length + " references");
         return true;
+    }
+
+    /** Temporary: report what the class arrays actually hold. */
+    void debugClasses() {
+        int nonZero = 0;
+        java.util.Map<Integer, Integer> hist = new java.util.TreeMap<>();
+        for (int i = 0; i < count; i++) {
+            int c = classOf[i];
+            if (c != 0) nonZero++;
+            hist.merge(c, 1, Integer::sum);
+        }
+        System.out.println("nonZeroClasses=" + nonZero + " of " + count + " histogram=" + hist);
     }
 
     /** True when the loaded bytes really do extend to this offset and length. */
@@ -164,10 +199,114 @@ public final class TrackDetail {
                     if (originX + bx1 < x0 || originX + bx0 > x1) continue;
                     if (originY + by1 < y0 || originY + by0 > y1) continue;
                     int n = decode(i);
-                    if (n >= 2) sink.line(xs, ys, n);
+                    if (n >= 2) sink.line(xs, ys, n, classOf[i], weightOf[i]);
                 }
             }
         }
+    }
+
+    /**
+     * The road nearest a point: its class name, or null when nothing is close enough to
+     * be sure or when two different roads are too near to tell apart.
+     *
+     * <p>Two tracks on a plain double line are about 3.4 m apart, which is at the edge of
+     * what a phone's fix can resolve. Rather than guess when the choice is marginal, this
+     * returns null and the caller shows nothing.
+     */
+    public String trackNameAt(float x, float y, float maxDist, float margin) {
+        if (!loaded) return null;
+        float bestD = Float.MAX_VALUE;
+        int bestClass = 0;
+        float bestX = 0f, bestY = 0f;
+        int c0 = Math.max(0, (int) ((x - maxDist - originX - gridX0) / cell));
+        int c1 = Math.min(cols - 1, (int) ((x + maxDist - originX - gridX0) / cell));
+        int r0 = Math.max(0, (int) ((y - maxDist - originY - gridY0) / cell));
+        int r1 = Math.min(rows - 1, (int) ((y + maxDist - originY - gridY0) / cell));
+        if (c0 > c1 || r0 > r1) return null;
+        stamp++;
+        if (stamp == Integer.MAX_VALUE) {
+            java.util.Arrays.fill(seen, 0);
+            stamp = 1;
+        }
+        for (int r = r0; r <= r1; r++) {
+            for (int c = c0; c <= c1; c++) {
+                int ci = r * cols + c;
+                for (int k = cellStart[ci]; k < cellStart[ci + 1]; k++) {
+                    int i = cellItems[k];
+                    if (seen[i] == stamp) continue;
+                    seen[i] = stamp;
+                    if (classOf[i] == 0) continue;          // unclassified: cannot name it
+                    int n = decode(i);
+                    float d = distanceTo(x, y, n);
+                    if (d < bestD) {
+                        bestD = d;
+                        bestX = nearestX;
+                        bestY = nearestY;
+                        bestClass = classOf[i];
+                    }
+                }
+            }
+        }
+
+        if (bestD > maxDist) return null;
+        // Refuse when a different road runs almost as close. Records that share an alignment
+        // - the same road recorded twice, up and down drawn on top of one another - do not
+        // count: the test is whether another road, somewhere else, is within the margin.
+        if (ambiguousNear(x, y, maxDist, margin, bestX, bestY, bestD, bestClass)) return null;
+        return CLASS_NAMES[bestClass];
+    }
+
+    /** Shortest distance from a point to the decoded polyline in the shared buffers. */
+    /** True when another road, distinct from the best one, is within the margin. */
+    private boolean ambiguousNear(float x, float y, float maxDist, float margin,
+                                  float bestX, float bestY, float bestD, int bestClass) {
+        float limit = Math.min(maxDist, bestD + margin);
+        int c0 = Math.max(0, (int) ((x - limit - originX - gridX0) / cell));
+        int c1 = Math.min(cols - 1, (int) ((x + limit - originX - gridX0) / cell));
+        int r0 = Math.max(0, (int) ((y - limit - originY - gridY0) / cell));
+        int r1 = Math.min(rows - 1, (int) ((y + limit - originY - gridY0) / cell));
+        if (c0 > c1 || r0 > r1) return false;
+        stamp++;
+        if (stamp == Integer.MAX_VALUE) {
+            java.util.Arrays.fill(seen, 0);
+            stamp = 1;
+        }
+        for (int r = r0; r <= r1; r++) {
+            for (int c = c0; c <= c1; c++) {
+                int ci = r * cols + c;
+                for (int k = cellStart[ci]; k < cellStart[ci + 1]; k++) {
+                    int i = cellItems[k];
+                    if (seen[i] == stamp) continue;
+                    seen[i] = stamp;
+                    if (classOf[i] == 0 || classOf[i] == bestClass) continue;
+                    int n = decode(i);
+                    for (int j = 0; j < n; j++) {
+                        float d = (float) Math.hypot(xs[j] - x, ys[j] - y);
+                        if (d > limit) continue;
+                        // another road in a different place: this is the case to refuse
+                        if ((float) Math.hypot(xs[j] - bestX, ys[j] - bestY) >= 1.0f) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    private float nearestX, nearestY;
+
+    private float distanceTo(float x, float y, int n) {
+        float best = Float.MAX_VALUE;
+        for (int i = 0; i < n; i++) {
+            float d = (float) Math.hypot(xs[i] - x, ys[i] - y);
+            if (d < best) {
+                best = d;
+                nearestX = xs[i];
+                nearestY = ys[i];
+            }
+        }
+        return best;
     }
 
     /** Decode one polyline into the shared buffers; returns the point count. */

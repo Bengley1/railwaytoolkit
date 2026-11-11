@@ -52,6 +52,24 @@ QUANT = 4                 # vertices are stored as whole quarter-metres
 MIN_LENGTH_M = 6.0        # shorter stubs are not worth the bytes
 MIN_POINTS = 2
 
+# TRACK_ID is direction and use packed together: the first digit is up, down or reversible,
+# the rest says what the road is for. The class travels with each track so the app can name
+# the line under the train and set the running lines apart from the sidings.
+TRACK_CLASSES = {
+    1100: ("Up Main Fast", 2), 1200: ("Up Slow", 2), 1300: ("Up Goods", 2),
+    1400: ("Up Single", 2), 1500: ("Up Loop", 1), 1600: ("Up Terminal", 1),
+    1700: ("Up Crossover", 0), 1800: ("Up Other", 0), 1900: ("Up Siding", 0),
+    2100: ("Down Main Fast", 2), 2200: ("Down Slow", 2), 2300: ("Down Goods", 2),
+    2400: ("Down Single", 2), 2500: ("Down Loop", 1), 2600: ("Down Terminal", 1),
+    2700: ("Down Crossover", 0), 2800: ("Down Other", 0), 2900: ("Down Siding", 0),
+    3100: ("Reversible Main Fast", 2), 3200: ("Reversible Slow", 2),
+    3300: ("Reversible Goods", 2), 3400: ("Reversible Single", 2),
+    3500: ("Reversible Loop", 1), 3600: ("Reversible Terminal", 1),
+    3700: ("Reversible Crossover", 0), 3800: ("Reversible Other", 0),
+    3900: ("Reversible Siding", 0),
+}
+CLASS_ORDER = sorted(TRACK_CLASSES)
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 ASSETS = os.path.join(HERE, "..", "app", "src", "main", "assets")
 MAPPING_FILE = os.path.join(HERE, "bng_to_app_grid.txt")
@@ -178,6 +196,18 @@ def read_dbf(path):
 
 # ---------------------------------------------------------------- simplification
 
+def class_of(track_id):
+    """TRACK_ID to (class index, weight). Weight 2 is a running line, 0 is a siding."""
+    try:
+        code = int((track_id or "").strip())
+    except ValueError:
+        return (0, 1)
+    if code not in TRACK_CLASSES:
+        # 4xxx and unknown codes: keep them, unclassified and quiet
+        return (0, 0)
+    return (CLASS_ORDER.index(code) + 1, TRACK_CLASSES[code][1])
+
+
 def douglas_peucker(points, tol):
     if len(points) < 3:
         return list(points)
@@ -232,10 +262,16 @@ def put_varint(out, value):
 # ---------------------------------------------------------------- builders
 
 def build_track_detail(src, dst):
+    rows = read_dbf(os.path.join(src, "NWR_TrackCentreLines.dbf"))
     polylines = []
+    class_codes = []
+    weights = []
     raw_points = 0
+    record_index = 0
     for chunks in iter_records(os.path.join(src, "NWR_TrackCentreLines.shp")):
         for chunk in chunks:
+            row = rows[record_index] if record_index < len(rows) else None
+            record_index += 1
             raw_points += len(chunk)
             if len(chunk) < MIN_POINTS:
                 continue
@@ -246,6 +282,9 @@ def build_track_detail(src, dst):
             if len(simplified) < MIN_POINTS:
                 simplified = [chunk[0], chunk[-1]]
             polylines.append(simplified)
+            code, weight = class_of((row or {}).get("TRACK_ID"))
+            class_codes.append(code)
+            weights.append(weight)
 
     minx = min(p[0][0] for p in polylines)
     miny = min(p[0][1] for p in polylines)
@@ -286,7 +325,7 @@ def build_track_detail(src, dst):
     cell_start[cols * rows] = len(cell_items)
 
     out = bytearray(b"RGTM")
-    out += bytes([1, 0, 0, 0])
+    out += bytes([2, 0, 0, 0])
     out += struct.pack("<i", QUANT)
     out += struct.pack("<ii", origin_x, origin_y)
     out += struct.pack("<i", count)
@@ -301,6 +340,9 @@ def build_track_detail(src, dst):
         out += struct.pack("<i", v)
     for v in cell_items:
         out += struct.pack("<i", v)
+    # one byte per polyline each: which road it is, and how loudly to draw it
+    out += bytes(class_codes)
+    out += bytes(weights)
 
     with open(dst, "wb") as f:
         f.write(out)

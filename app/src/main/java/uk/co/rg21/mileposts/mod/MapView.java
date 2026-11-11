@@ -30,6 +30,9 @@ public class MapView extends View {
     private static final float POSTS_FROM_MPP = 0.55f;
     private static final float NODES_FROM_MPP = 0.40f;
     private final android.graphics.Paint pDetail = new android.graphics.Paint();
+    /** Siding and yard track, drawn faint so the running lines read cleanly. */
+    private final android.graphics.Paint pDetailFaint = new android.graphics.Paint();
+    private final android.graphics.Paint pDetailMid = new android.graphics.Paint();
     private final android.graphics.Paint pPost = new android.graphics.Paint();
     private final android.graphics.Paint pNode = new android.graphics.Paint();
     private final android.graphics.Path detailPath = new android.graphics.Path();
@@ -123,6 +126,8 @@ public class MapView extends View {
     private final Paint pReadout = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint pReadoutBg = new Paint(Paint.ANTI_ALIAS_FLAG);
     private String readout;
+    private String trackLine;
+    private final Paint pTrackLine = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     private final Paint pMark = new Paint(Paint.ANTI_ALIAS_FLAG);
     /** Dark edge around the train arrow, so it reads against bright imagery. */
@@ -148,6 +153,10 @@ public class MapView extends View {
         // The detail sits under the route and under the followed line: it is context, not
         // the subject, and is faded in as the map closes on it.
         pDetail.setColor(0xFFE8E8C8);
+        pDetailMid.setColor(0xFFD8D8B8);
+        pDetailMid.setStyle(Paint.Style.STROKE);
+        pDetailFaint.setColor(0x66E8E8C8);
+        pDetailFaint.setStyle(Paint.Style.STROKE);
         pDetail.setStyle(Paint.Style.STROKE);
         pDetail.setStrokeWidth(2f);
         pPost.setStyle(Paint.Style.STROKE);
@@ -188,6 +197,10 @@ public class MapView extends View {
 
         pReadoutBg.setColor(0xCC202327);
         pReadoutBg.setStyle(Paint.Style.FILL);
+        pTrackLine.setColor(0xFFE8E8C8);
+        pTrackLine.setTextSize(30f);
+        pTrackLine.setTypeface(android.graphics.Typeface.create("sans-serif-medium",
+                android.graphics.Typeface.NORMAL));
         pPlaceHalo.setStrokeJoin(Paint.Join.ROUND);
         pPlaceHalo.setStrokeCap(Paint.Cap.ROUND);
         // the train arrow: red so it stands apart from the pale station dots
@@ -638,7 +651,7 @@ public class MapView extends View {
         pDetail.setAlpha((int) (216 * fade));
         pDetail.setStrokeWidth(mpp < 0.5f ? 2.5f : 1.6f);
 
-        detail.linesIn(minX, minY, maxX, maxY, (xs, ys, n) -> {
+        detail.linesIn(minX, minY, maxX, maxY, (xs, ys, n, cls, weight) -> {
             detailPath.reset();
             boolean started = false;
             for (int i = 0; i < n; i++) {
@@ -655,7 +668,10 @@ public class MapView extends View {
                     detailPath.lineTo(s[0], s[1]);
                 }
             }
-            canvas.drawPath(detailPath, pDetail);
+            // Running lines bright, ordinary track a shade quieter, sidings and yards faint
+            // enough to show the shape of the layout without competing with the road.
+            canvas.drawPath(detailPath, weight >= 2 ? pDetail
+                    : (weight == 1 ? pDetailMid : pDetailFaint));
         });
 
         // Mileage posts: the authoritative mileage, far enough in that they do not clutter
@@ -815,6 +831,19 @@ public class MapView extends View {
     public static float readoutBottomInsetPx(android.content.Context c) {
         return 14f * c.getResources().getDisplayMetrics().density;
     }
+    /** The road under the train, e.g. "Up Main Fast"; null hides the badge. */
+    public void setTrackLine(String s) {
+        if (s == null ? trackLine == null : s.equals(trackLine)) return;
+        trackLine = s;
+        invalidate();
+    }
+
+    /** The road under the train, or null when the fix cannot tell two roads apart. */
+    public String trackNameAt(float x, float y) {
+        if (detail == null || !detail.isLoaded()) return null;
+        return detail.trackNameAt(x, y, 12f, 2.5f);
+    }
+
     /** ELR and mileage line shown at the foot of the map; null hides it. */
     public void setReadout(String s) {
         if (s == null ? readout == null : s.equals(readout)) return;
