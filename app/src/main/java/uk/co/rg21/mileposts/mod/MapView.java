@@ -23,6 +23,7 @@ public class MapView extends View {
     private TrackDetail detail;
     private TrackPoints posts, nodes;
     private boolean detailTried;
+    private long lastDetailLogMs;
     /** Whether the detailed tracks are wanted; on unless switched off. */
     private boolean detailOn = true;
     /** Zoom at which the detail appears, and where posts and nodes follow it. */
@@ -30,6 +31,8 @@ public class MapView extends View {
     private static final float POSTS_FROM_MPP = 0.55f;
     private static final float NODES_FROM_MPP = 0.40f;
     private final android.graphics.Paint pDetail = new android.graphics.Paint();
+    /** Dark edge drawn under each track so it stays visible over pale ballast. */
+    private final android.graphics.Paint pDetailHalo = new android.graphics.Paint();
     /** Siding and yard track, drawn faint so the running lines read cleanly. */
     private final android.graphics.Paint pDetailFaint = new android.graphics.Paint();
     private final android.graphics.Paint pDetailMid = new android.graphics.Paint();
@@ -159,6 +162,13 @@ public class MapView extends View {
         pDetailFaint.setStyle(Paint.Style.STROKE);
         pDetail.setStyle(Paint.Style.STROKE);
         pDetail.setStrokeWidth(2f);
+        // A dark edge under each track. Against pale ballast a thin cream line disappears,
+        // which is why the railway looked absent at the closest zoom even though it was
+        // being drawn; the halo makes the same line read on any background.
+        pDetailHalo.setColor(0xFF101010);
+        pDetailHalo.setStyle(Paint.Style.STROKE);
+        pDetailHalo.setStrokeWidth(2f);
+        pDetailHalo.setAlpha(110);
         pPost.setStyle(Paint.Style.STROKE);
         pPost.setStrokeWidth(1.5f);
         pPost.setColor(0xFF9FB2BE);
@@ -655,18 +665,19 @@ public class MapView extends View {
         if (tiltActive) {
             float px = cx, py = cy + anchorY;
             float u = rx - px, v = ry - py;
-            // past the horizon the division flips sign and the label would be thrown to
-            // the far side of the screen; park it well off-screen instead
-            if (v < tiltSafeV || v > tiltSafeBack) {
+            double th = Math.toRadians(TILT_DEG);
+            float s = (float) Math.sin(th), c = (float) Math.cos(th);
+            // Reject only what is at or behind the eye, where the projection inverts. The
+            // old test allowed a fixed number of pre-tilt pixels ahead, which is 823 px of
+            // screen and therefore only ~120 m of ground at the closest zoom: every track
+            // was cut off just ahead of the train. Ahead the divisor only grows, so the
+            // projection stays well behaved however far the point is.
+            float den = TILT_EYE_PX - s * v;
+            if (den < 8f) {
                 p[0] = -1e6f;
                 p[1] = -1e6f;
                 return;
             }
-            double th = Math.toRadians(TILT_DEG);
-            float s = (float) Math.sin(th), c = (float) Math.cos(th);
-            // same homography applyTilt installs on the canvas
-            float den = TILT_EYE_PX - s * v;
-            if (den < 1f) den = 1f;
             rx = px + TILT_EYE_PX * u / den;
             ry = py + c * TILT_EYE_PX * v / den;
         }
@@ -707,10 +718,15 @@ public class MapView extends View {
 
         float fade = (DETAIL_FROM_MPP - mpp) / (DETAIL_FROM_MPP - 0.5f);
         fade = Math.max(0.3f, Math.min(1f, fade));
-        pDetail.setAlpha((int) (216 * fade));
-        pDetail.setStrokeWidth(mpp < 0.5f ? 2.5f : 1.6f);
+        pDetail.setAlpha((int) (232 * fade));
+        float detailWidth = mpp < 0.3f ? 3.2f : (mpp < 0.5f ? 2.6f : 1.7f);
+        pDetail.setStrokeWidth(detailWidth);
+        pDetailHalo.setStrokeWidth(detailWidth + 2.2f);
+        pDetailHalo.setAlpha((int) (120 * fade));
 
+        final int[] drawnCount = {0};
         detail.linesIn(minX, minY, maxX, maxY, (xs, ys, n, cls, weight) -> {
+            drawnCount[0]++;
             detailPath.reset();
             boolean started = false;
             for (int i = 0; i < n; i++) {
@@ -731,6 +747,7 @@ public class MapView extends View {
             // model numbers its links with instance suffixes that are mostly absent from the
             // published table, so real running lines were drawn as though they were sidings.
             // One weight cannot be wrong in that way.
+            canvas.drawPath(detailPath, pDetailHalo);
             canvas.drawPath(detailPath, pDetail);
         });
 
@@ -755,6 +772,14 @@ public class MapView extends View {
                 if (!projectPoint(s)) continue;
                 canvas.drawCircle(s[0], s[1], 2.5f, pNode);
             }
+        }
+        long nowD = android.os.SystemClock.uptimeMillis();
+        if (nowD - lastDetailLogMs > 2000L) {
+            lastDetailLogMs = nowD;
+            android.util.Log.d("MapDbg", "detail drew " + drawnCount[0] + " tracks, mpp="
+                    + mpp + " box=" + Math.round(maxX - minX) + "x" + Math.round(maxY - minY)
+                    + " centre=" + Math.round(centreX) + "," + Math.round(centreY)
+                    + " stroke=" + pDetail.getStrokeWidth() + " alpha=" + pDetail.getAlpha());
         }
         return true;
     }
