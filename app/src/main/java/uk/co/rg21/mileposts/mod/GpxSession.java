@@ -131,10 +131,14 @@ public final class GpxSession {
 
     public void stop() {
         // A stop that ends the recording has no departure: the train did not leave, the
-        // recording did.
+        // recording did. The stand still happened, though, so it is written with its
+        // arrival and no departure - previously the final stop was lost entirely, because
+        // stops are recorded on the way out and this one never moved off.
+        long now = System.currentTimeMillis();
         endingRecording = true;
-        closeStop(System.currentTimeMillis());
-        closeSegment(System.currentTimeMillis());
+        if (inStop && !walking && now - stoppedSince > 3000L) recordStop(now);
+        closeStop(now);
+        closeSegment(now);
         endingRecording = false;
         recorder.stop();
         Log.d(TAG, "session stopped: " + recorder.pointCount() + " points, "
@@ -524,16 +528,33 @@ public final class GpxSession {
         return placeNameNear(lastX, lastY);
     }
 
+    /**
+     * The nearest railway location: a station or a junction, whichever is closer, and never
+     * a level crossing or other line-side feature. A name from the railway is what belongs
+     * on the file, not the nearest village.
+     */
     private String placeNameNear(float x, float y) {
         if (data == null || Float.isNaN(x) || Float.isNaN(y)) return "";
-        RailData.Wpt best = null;
+        String best = null;
         float bestD = 8000f;
         for (RailData.Wpt w : data.wpts) {
             if (!"G01".equals(w.group)) continue;
             float d = (float) Math.hypot(w.x - x, w.y - y);
-            if (d < bestD) { bestD = d; best = w; }
+            if (d < bestD) {
+                bestD = d;
+                best = clean(w.name);
+            }
         }
-        return best == null ? "" : clean(best.name);
+        if (junctions != null) {
+            for (JunctionIndex.Junction j : junctions) {
+                float d = (float) Math.hypot(j.x - x, j.y - y);
+                if (d < bestD) {
+                    bestD = d;
+                    best = j.name;
+                }
+            }
+        }
+        return best == null ? "" : best;
     }
 
     private static String clean(String s) {
