@@ -197,15 +197,26 @@ def read_dbf(path):
 # ---------------------------------------------------------------- simplification
 
 def class_of(track_id):
-    """TRACK_ID to (class index, weight). Weight 2 is a running line, 0 is a siding."""
+    """TRACK_ID to (class index, weight).
+
+    The published table lists 1900, 2900, 3900 and so on, but the data carries numbered
+    variants of them - 1901, 2902, 3906 - the same kind of road with an instance number
+    appended. Nearly half the records are of that form, so matching only the table's exact
+    codes left 48 per cent of the network unclassified.
+    """
     try:
         code = int((track_id or "").strip())
     except ValueError:
         return (0, 1)
-    if code not in TRACK_CLASSES:
-        # 4xxx and unknown codes: keep them, unclassified and quiet
-        return (0, 0)
-    return (CLASS_ORDER.index(code) + 1, TRACK_CLASSES[code][1])
+    if code in TRACK_CLASSES:
+        return (CLASS_ORDER.index(code) + 1, TRACK_CLASSES[code][1])
+    base = (code // 10) * 10
+    if base in TRACK_CLASSES:
+        return (CLASS_ORDER.index(base) + 1, TRACK_CLASSES[base][1])
+    base = (code // 100) * 100
+    if base in TRACK_CLASSES:
+        return (CLASS_ORDER.index(base) + 1, TRACK_CLASSES[base][1])
+    return (0, 1)
 
 
 def douglas_peucker(points, tol):

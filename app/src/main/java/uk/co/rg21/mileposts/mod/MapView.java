@@ -668,10 +668,11 @@ public class MapView extends View {
                     detailPath.lineTo(s[0], s[1]);
                 }
             }
-            // Running lines bright, ordinary track a shade quieter, sidings and yards faint
-            // enough to show the shape of the layout without competing with the road.
-            canvas.drawPath(detailPath, weight >= 2 ? pDetail
-                    : (weight == 1 ? pDetailMid : pDetailFaint));
+            // Every track the same weight. Grading them by kind was wrong in practice: the
+            // model numbers its links with instance suffixes that are mostly absent from the
+            // published table, so real running lines were drawn as though they were sidings.
+            // One weight cannot be wrong in that way.
+            canvas.drawPath(detailPath, pDetail);
         });
 
         // Mileage posts: the authoritative mileage, far enough in that they do not clutter
