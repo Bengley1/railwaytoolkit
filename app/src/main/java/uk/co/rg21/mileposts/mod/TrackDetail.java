@@ -256,69 +256,176 @@ public final class TrackDetail {
         return CLASS_NAMES[bestClass];
     }
 
-    /**
-     * The nearest point on a running line, and which direction of road it is.
-     *
-     * <p>The app's own line data is one line per ELR - the middle of the corridor. A route
-     * drawn on that runs between the rails rather than on them, and on a double line it
-     * takes no account of which road a train in that direction would use.
-     *
-     * @param dirPref 1 for an up road, 2 for a down road, 0 for either
-     * @return {x, y, direction} or null when no running line is close enough
-     */
-    public float[] snapToRunningLine(float x, float y, float maxDist, int dirPref) {
-        if (!loaded) return null;
-        float bestD = maxDist;
-        int bestDir = 0;
-        float bx = 0f, by = 0f;
-        float bestOther = Float.MAX_VALUE;
-        int c0 = Math.max(0, (int) ((x - maxDist - originX - gridX0) / cell));
-        int c1 = Math.min(cols - 1, (int) ((x + maxDist - originX - gridX0) / cell));
-        int r0 = Math.max(0, (int) ((y - maxDist - originY - gridY0) / cell));
-        int r1 = Math.min(rows - 1, (int) ((y + maxDist - originY - gridY0) / cell));
-        if (c0 > c1 || r0 > r1) return null;
-        stamp++;
-        if (stamp == Integer.MAX_VALUE) {
-            java.util.Arrays.fill(seen, 0);
-            stamp = 1;
+    // ---------------------------------------------------------------- track graph
+    //
+    // The app routes on one line per ELR, which is why a route drawn from that data cuts
+    // across a yard instead of following a road. The model itself is a link-node graph:
+    // every track runs between two points, and pointwork is a node where three or four of
+    // them meet. Building the same graph here means a route can only ever travel along a
+    // track, and can only change track where the model says a point is.
+
+    private int[] endA, endB;      // node at each end of every polyline
+    private float[] nodeX, nodeY;
+    private int nodeCount;
+    private int[] adjStart, adjItems;   // node -> polylines touching it
+    private boolean graphReady;
+
+    /** Build the node graph once: endpoints coincide where tracks meet, so they merge. */
+    private void buildGraph() {
+        if (graphReady) return;
+        graphReady = true;
+        java.util.HashMap<Long, Integer> ids = new java.util.HashMap<>(count * 2);
+        int[] ax = new int[count], bx = new int[count];
+        int nodes = 0;
+        float[] nx = new float[count * 2], ny = new float[count * 2];
+        for (int i = 0; i < count; i++) {
+            int n = decode(i);
+            if (n < 2) {
+                ax[i] = bx[i] = -1;
+                continue;
+            }
+            ax[i] = nodeFor(ids, nx, ny, nodes, xs[0], ys[0]);
+            if (ax[i] == nodes) nodes++;
+            bx[i] = nodeFor(ids, nx, ny, nodes, xs[n - 1], ys[n - 1]);
+            if (bx[i] == nodes) nodes++;
         }
-        for (int r = r0; r <= r1; r++) {
-            for (int c = c0; c <= c1; c++) {
-                int ci = r * cols + c;
-                for (int k = cellStart[ci]; k < cellStart[ci + 1]; k++) {
-                    int i = cellItems[k];
-                    if (seen[i] == stamp) continue;
-                    seen[i] = stamp;
-                    if (weightOf[i] < 2) continue;                 // not a running line
-                    int dir = directionOf(classOf[i]);
-                    if (dirPref != 0 && dir != 0 && dir != dirPref) {
-                        int n0 = decode(i);
-                        float d0 = distanceTo(x, y, n0);
-                        if (d0 < bestOther) bestOther = d0;
-                        continue;
-                    }
-                    int n = decode(i);
-                    float d = distanceTo(x, y, n);
-                    if (d < bestD) {
-                        bestD = d;
-                        bestDir = dir;
-                        bx = nearestX;
-                        by = nearestY;
-                    }
+        endA = ax;
+        endB = bx;
+        nodeCount = nodes;
+        nodeX = java.util.Arrays.copyOf(nx, nodes);
+        nodeY = java.util.Arrays.copyOf(ny, nodes);
+
+        int[] degree = new int[nodes + 1];
+        for (int i = 0; i < count; i++) {
+            if (endA[i] < 0) continue;
+            degree[endA[i]]++;
+            if (endB[i] != endA[i]) degree[endB[i]]++;
+        }
+        adjStart = new int[nodes + 1];
+        for (int i = 0; i < nodes; i++) adjStart[i + 1] = adjStart[i] + degree[i];
+        adjItems = new int[adjStart[nodes]];
+        int[] fill = java.util.Arrays.copyOf(adjStart, nodes);
+        for (int i = 0; i < count; i++) {
+            if (endA[i] < 0) continue;
+            adjItems[fill[endA[i]]++] = i;
+            if (endB[i] != endA[i]) adjItems[fill[endB[i]]++] = i;
+        }
+        android.util.Log.d("TrackDetail", "track graph: " + nodes + " nodes, "
+                + count + " links");
+    }
+
+    private int nodeFor(java.util.HashMap<Long, Integer> ids, float[] nx, float[] ny,
+                        int used, float x, float y) {
+        long key = (((long) Math.round(x / 2f)) << 32) ^ (Math.round(y / 2f) & 0xFFFFFFFFL);
+        Integer id = ids.get(key);
+        if (id != null) return id;
+        int fresh = used;
+        ids.put(key, fresh);
+        if (fresh < nx.length) {
+            nx[fresh] = x;
+            ny[fresh] = y;
+        }
+        return fresh;
+    }
+
+    /** The node nearest a point, within maxDist, or -1. */
+    private int nearestNode(float x, float y, float maxDist) {
+        int best = -1;
+        float bestD = maxDist;
+        for (int i = 0; i < nodeCount; i++) {
+            float d = (float) Math.hypot(nodeX[i] - x, nodeY[i] - y);
+            if (d < bestD) {
+                bestD = d;
+                best = i;
+            }
+        }
+        return best;
+    }
+
+    /**
+     * A path along the tracks from one point to another, crossing only at pointwork.
+     *
+     * @return x,y pairs along the tracks, or null when either end is not near one
+     */
+    public float[] routePath(float sx, float sy, float gx, float gy) {
+        if (!loaded) return null;
+        buildGraph();
+        int start = nearestNode(sx, sy, 250f);
+        int goal = nearestNode(gx, gy, 250f);
+        if (start < 0 || goal < 0 || start == goal) return null;
+
+        int n = nodeCount;
+        float[] best = new float[n];
+        java.util.Arrays.fill(best, Float.MAX_VALUE);
+        int[] cameBy = new int[n];
+        java.util.Arrays.fill(cameBy, -1);
+        boolean[] done = new boolean[n];
+        int[] heapNodes = new int[n + 1];
+        float[] heapCost = new float[n + 1];
+        float heuristic = 1.6f;      // A* over a network: optimistic enough to stay fast
+        best[start] = 0f;
+        int heapSize = 1;
+        heapNodes[0] = start;
+        heapCost[0] = (float) Math.hypot(nodeX[goal] - nodeX[start],
+                nodeY[goal] - nodeY[start]) * heuristic;
+        while (heapSize > 0) {
+            // pop the cheapest
+            int top = 0;
+            for (int i = 1; i < heapSize; i++) if (heapCost[i] < heapCost[top]) top = i;
+            int u = heapNodes[top];
+            heapNodes[top] = heapNodes[--heapSize];
+            heapCost[top] = heapCost[heapSize];
+            if (u == goal) break;
+            if (done[u]) continue;
+            done[u] = true;
+            for (int k = adjStart[u]; k < adjStart[u + 1]; k++) {
+                int link = adjItems[k];
+                int other = endA[link] == u ? endB[link] : endA[link];
+                if (other < 0 || done[other]) continue;
+                float len = (float) Math.hypot(nodeX[other] - nodeX[u],
+                        nodeY[other] - nodeY[u]);
+                if (classOf[link] == 0) len *= 1.5f;      // unclassified: avoid if possible
+                if (weightOf[link] < 2) len *= 1.2f;      // sidings and loops: only if needed
+                float trial = best[u] + len;
+                if (trial < best[other]) {
+                    best[other] = trial;
+                    cameBy[other] = link;
+                    float cost = trial + (float) Math.hypot(nodeX[goal] - nodeX[other],
+                            nodeY[goal] - nodeY[other]) * heuristic;
+                    heapNodes[heapSize] = other;
+                    heapCost[heapSize] = cost;
+                    heapSize++;
                 }
             }
         }
-        if (bestD >= maxDist) return null;
-        float[] out = {bx, by, bestDir};
-        return out;
-    }
+        if (best[goal] == Float.MAX_VALUE) return null;
 
-    /** 1 for an up road, 2 for a down road, 3 for reversible, 0 when unknown. */
-    private static int directionOf(int cls) {
-        if (cls >= 1 && cls <= 9) return 1;
-        if (cls >= 10 && cls <= 18) return 2;
-        if (cls >= 19 && cls <= 27) return 3;
-        return 0;
+        // walk the links back, collecting each one's geometry in the right direction
+        java.util.ArrayList<Integer> links = new java.util.ArrayList<>();
+        int at = goal;
+        while (at != start) {
+            int link = cameBy[at];
+            if (link < 0) return null;
+            links.add(link);
+            at = endA[link] == at ? endB[link] : endA[link];
+        }
+        java.util.Collections.reverse(links);
+
+        java.util.ArrayList<Float> out = new java.util.ArrayList<>();
+        int from = start;
+        for (int link : links) {
+            int nn = decode(link);
+            boolean forward = endA[link] == from;
+            for (int i = 0; i < nn; i++) {
+                int idx = forward ? i : nn - 1 - i;
+                out.add(xs[idx]);
+                out.add(ys[idx]);
+            }
+            from = forward ? endB[link] : endA[link];
+        }
+        float[] result = new float[out.size()];
+        for (int i = 0; i < result.length; i++) result[i] = out.get(i);
+        return result.length >= 4 ? result : null;
     }
 
     /** Shortest distance from a point to the decoded polyline in the shared buffers. */

@@ -409,25 +409,28 @@ public class MapView extends View {
             routeX = null;
             routeY = null;
         } else {
-            routeX = new float[r.nodes.length];
-            routeY = new float[r.nodes.length];
-            // Route nodes come from the ELR line, which runs down the middle of the corridor,
-            // so the highlight sat between the rails. Each is pulled onto the nearest running
-            // line - never a siding - and the direction chosen at the first node is kept, so
-            // the route does not hop from one road to the other at every joint.
-            int routeDir = 0;
-            for (int i = 0; i < r.nodes.length; i++) {
-                float x = g.nodeX(r.nodes[i]);
-                float y = g.nodeY(r.nodes[i]);
-                routeX[i] = x;
-                routeY[i] = y;
-                if (detail != null && detail.isLoaded()) {
-                    float[] snap = detail.snapToRunningLine(x, y, 30f, routeDir);
-                    if (snap != null) {
-                        routeX[i] = snap[0];
-                        routeY[i] = snap[1];
-                        if (routeDir == 0 && snap[2] != 0) routeDir = (int) snap[2];
-                    }
+            // The graph's nodes sit on the ELR line, and joining them with straight lines
+            // cuts across yards. Where the model is available the highlight follows its
+            // tracks instead, crossing only at pointwork; the node chain is the fallback.
+            float[] along = null;
+            if (detail != null && detail.isLoaded() && r.nodes.length > 1) {
+                along = detail.routePath(g.nodeX(r.nodes[0]), g.nodeY(r.nodes[0]),
+                        g.nodeX(r.nodes[r.nodes.length - 1]),
+                        g.nodeY(r.nodes[r.nodes.length - 1]));
+            }
+            if (along != null) {
+                routeX = new float[along.length / 2];
+                routeY = new float[along.length / 2];
+                for (int i = 0; i < routeX.length; i++) {
+                    routeX[i] = along[i * 2];
+                    routeY[i] = along[i * 2 + 1];
+                }
+            } else {
+                routeX = new float[r.nodes.length];
+                routeY = new float[r.nodes.length];
+                for (int i = 0; i < r.nodes.length; i++) {
+                    routeX[i] = g.nodeX(r.nodes[i]);
+                    routeY[i] = g.nodeY(r.nodes[i]);
                 }
             }
         }
