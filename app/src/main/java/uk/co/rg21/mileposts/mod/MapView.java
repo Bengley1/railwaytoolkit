@@ -135,7 +135,7 @@ public class MapView extends View {
 
     public MapView(Context c) {
         super(c);
-        pTrack.setColor(0xFF7FA8C0);   // the same family as the detail, so there is one railway colour
+        pTrack.setColor(0xFFE8E8C8);
         pTrack.setStyle(Paint.Style.STROKE);
         pTrack.setStrokeWidth(2.5f);
         pWpt.setColor(0xFFF2E8A2);
@@ -147,12 +147,12 @@ public class MapView extends View {
         pRoute.setStrokeWidth(7f);
         // The detail sits under the route and under the followed line: it is context, not
         // the subject, and is faded in as the map closes on it.
-        pDetail.setColor(0xFF6E9DB8);
+        pDetail.setColor(0xFFE8E8C8);
         pDetail.setStyle(Paint.Style.STROKE);
         pDetail.setStrokeWidth(2f);
         pPost.setStyle(Paint.Style.STROKE);
         pPost.setStrokeWidth(1.5f);
-        pPost.setColor(0xFFD8B45A);
+        pPost.setColor(0xFF9FB2BE);
         pNode.setStyle(Paint.Style.STROKE);
         pNode.setStrokeWidth(1.5f);
         pNode.setColor(0xFFB26565);
