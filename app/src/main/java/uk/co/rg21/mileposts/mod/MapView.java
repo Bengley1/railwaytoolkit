@@ -23,15 +23,10 @@ public class MapView extends View {
     private TrackDetail detail;
     private TrackPoints posts, nodes;
     private boolean detailTried;
-    /** Polylines the last detail pass actually drew, for the fallback decision. */
-    private int detailTracksDrawn;
-    private long lastDetailLog;
     /** Whether the detailed tracks are wanted; on unless switched off. */
     private boolean detailOn = true;
     /** Zoom at which the detail appears, and where posts and nodes follow it. */
-    private static final float DETAIL_FROM_MPP = 6.0f;
-    /** Never ask for more than this half-width of detail, however far out the tilt reaches. */
-    private static final float DETAIL_MAX_HALF_M = 6000f;
+    private static final float DETAIL_FROM_MPP = 3.0f;
     private static final float POSTS_FROM_MPP = 0.55f;
     private static final float NODES_FROM_MPP = 0.40f;
     private final android.graphics.Paint pDetail = new android.graphics.Paint();
@@ -416,24 +411,9 @@ public class MapView extends View {
         } else {
             routeX = new float[r.nodes.length];
             routeY = new float[r.nodes.length];
-            // The graph's nodes sit on the ELR's centre line, which runs between the rails.
-            // Pull each one onto the nearest running line so the route is drawn on a road
-            // rather than through the middle of the corridor, and keep to the direction of
-            // road chosen at the first node so it does not hop across at every joint.
-            int dir = 0;
             for (int i = 0; i < r.nodes.length; i++) {
-                float x = g.nodeX(r.nodes[i]);
-                float y = g.nodeY(r.nodes[i]);
-                routeX[i] = x;
-                routeY[i] = y;
-                if (detail != null && detail.isLoaded()) {
-                    float[] snap = detail.snapToRunningLine(x, y, 30f, dir);
-                    if (snap != null) {
-                        routeX[i] = snap[0];
-                        routeY[i] = snap[1];
-                        if (dir == 0 && snap[2] != 0) dir = (int) snap[2];
-                    }
-                }
+                routeX[i] = g.nodeX(r.nodes[i]);
+                routeY[i] = g.nodeY(r.nodes[i]);
             }
         }
         invalidate();
@@ -663,13 +643,6 @@ public class MapView extends View {
             }
         }
         if (!detailOn || detail == null || !detail.isLoaded() || mpp > DETAIL_FROM_MPP) {
-            long nowMs = android.os.SystemClock.uptimeMillis();
-            if (nowMs - lastDetailLog > 2000L) {
-                lastDetailLog = nowMs;
-                android.util.Log.d("MapDbg", "detail skipped: on=" + detailOn
-                        + " loaded=" + (detail != null && detail.isLoaded())
-                        + " mpp=" + mpp);
-            }
             return false;
         }
 
@@ -678,18 +651,9 @@ public class MapView extends View {
         pDetail.setAlpha((int) (216 * fade));
         pDetail.setStrokeWidth(mpp < 0.5f ? 2.5f : 1.6f);
 
-        final int[] drawn = {0};
-        // The cull box is widened for tilt, which at wide zooms reaches tens of kilometres.
-        // Detail is only wanted close to the train, so the query is bounded: otherwise the
-        // work per frame grows with the square of the zoom and the map stutters.
-        float qx0 = Math.max(minX, centreX - DETAIL_MAX_HALF_M);
-        float qx1 = Math.min(maxX, centreX + DETAIL_MAX_HALF_M);
-        float qy0 = Math.max(minY, centreY - DETAIL_MAX_HALF_M);
-        float qy1 = Math.min(maxY, centreY + DETAIL_MAX_HALF_M);
-        detail.linesIn(qx0, qy0, qx1, qy1, (xs, ys, n, cls, weight) -> {
+        detail.linesIn(minX, minY, maxX, maxY, (xs, ys, n, cls, weight) -> {
             detailPath.reset();
             boolean started = false;
-            boolean any = false;          // any point of this line reached the screen
             for (int i = 0; i < n; i++) {
                 float[] s = {halfW + (xs[i] - centreX) / mpp,
                         halfH - (ys[i] - centreY) / mpp};
@@ -708,14 +672,7 @@ public class MapView extends View {
             // model numbers its links with instance suffixes that are mostly absent from the
             // published table, so real running lines were drawn as though they were sidings.
             // One weight cannot be wrong in that way.
-            //
-            // Draw if any part of the line reached the screen: testing the last point threw
-            // the whole line away whenever its far end ran past the horizon, which at close
-            // zoom with tilt is most of them - the railway vanished where it was needed.
-            if (any) {
-                canvas.drawPath(detailPath, pDetail);
-                drawn[0]++;
-            }
+            canvas.drawPath(detailPath, pDetail);
         });
 
         // Mileage posts: the authoritative mileage, far enough in that they do not clutter
@@ -740,11 +697,7 @@ public class MapView extends View {
                 canvas.drawCircle(s[0], s[1], 2.5f, pNode);
             }
         }
-        // Only claim the railway was drawn if some of it actually was: a frame that finds no
-        // detail - a view just off the network, or a query that came back empty - must let
-        // the generalised line draw rather than leave the map bare.
-        detailTracksDrawn = drawn[0];
-        return drawn[0] > 0;
+        return true;
     }
 
     /** Turn the detailed tracks on or off; the map redraws on the next frame. */
@@ -1152,7 +1105,7 @@ public class MapView extends View {
             }
             canvas.drawPath(path, pTrack);
         }
-        if (trackPts == 0 && !detailDrawn && pos != null && pos.valid) {
+        if (trackPts == 0 && pos != null && pos.valid) {
             long now2 = android.os.SystemClock.uptimeMillis();
             if (now2 - lastNoTrackMs > 1000L) {
                 lastNoTrackMs = now2;
