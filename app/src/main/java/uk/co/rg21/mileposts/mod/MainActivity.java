@@ -2794,6 +2794,57 @@ public class MainActivity extends Activity implements LocationListener {
         return best;
     }
 
+    // A route that is no longer where the train is has to be replanned, the way a car
+    // sat nav does. The stops are left alone: a diversion only changes the announcements
+    // if the pattern itself changes, which is decided in announcePatternChange().
+    private long lastOffRouteCheckMs;
+    private long lastRecalcMs;
+    private int offRouteHits;
+    private long lastOffRouteLogMs;
+    private static final float OFF_ROUTE_M = 220f;
+    private static final long RECALC_MIN_GAP_MS = 45000L;
+
+    private void checkOffRoute() {
+        if (RouteHolder.route == null || RouteHolder.destination == null) {
+            offRouteHits = 0;
+            return;
+        }
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (now - lastOffRouteCheckMs < 2000L) return;
+        lastOffRouteCheckMs = now;
+        if (data == null || !RouteHolder.hasPos) return;
+        float x, y;
+        if (RouteHolder.simulating) {
+            x = RouteHolder.simX;
+            y = RouteHolder.simY;
+        } else {
+            double[] xy = Projection.toGrid(data.projection, RouteHolder.lastLon,
+                    RouteHolder.lastLat);
+            if (xy == null) return;
+            x = (float) xy[0];
+            y = (float) xy[1];
+        }
+        float away = mapView.distanceToRoute(x, y);
+        if (now - lastOffRouteLogMs > 10000L) {
+            lastOffRouteLogMs = now;
+            android.util.Log.d("RouteDbg", "route check: " + Math.round(away)
+                    + " m from the line, hits=" + offRouteHits);
+        }
+        if (away < 0f || away < OFF_ROUTE_M) {
+            offRouteHits = 0;
+            return;
+        }
+        // Two minutes of fixes have to agree: a single stray one is not a diversion.
+        if (++offRouteHits < 3) return;
+        offRouteHits = 0;
+        if (now - lastRecalcMs < RECALC_MIN_GAP_MS) return;
+        lastRecalcMs = now;
+        android.util.Log.d("RouteDbg", "off route by " + Math.round(away)
+                + " m: recalculating from the train, " + RouteHolder.vias.size() + " via(s)");
+        showMessage("Recalculating route");
+        buildRoute();
+    }
+
     /** List the via points on the live route and let the user drop any of them. */
     private void editRoute() {
         final java.util.ArrayList<RailData.Wpt> vias = RouteHolder.vias;
@@ -6558,6 +6609,10 @@ public class MainActivity extends Activity implements LocationListener {
 
     private void updateHeader() {
         if (mapView != null) mapView.setReadout(null);
+        // Before any early return: a train that has left the network it was routed on is
+        // precisely the case where the position no longer matches a line, and the route
+        // still has to be replanned.
+        checkOffRoute();
         java.util.ArrayList<String> info = new java.util.ArrayList<>();
         if (data == null) {
             info.add("No dataset loaded");

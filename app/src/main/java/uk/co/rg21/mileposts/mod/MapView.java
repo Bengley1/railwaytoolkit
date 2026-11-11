@@ -427,11 +427,22 @@ public class MapView extends View {
                         g.nodeY(r.nodes[r.nodes.length - 1]), dirPref);
             }
             if (along != null) {
-                routeX = new float[along.length / 2];
-                routeY = new float[along.length / 2];
-                for (int i = 0; i < routeX.length; i++) {
-                    routeX[i] = along[i * 2];
-                    routeY[i] = along[i * 2 + 1];
+                int n = along.length / 2;
+                // Begin at the train itself rather than at the nearest node on the network,
+                // so the line starts under the arrow the way a sat nav does. The join is
+                // drawn only when it is short - otherwise the fix is somewhere else.
+                boolean attach = pos != null && pos.valid
+                        && Math.hypot(along[0] - pos.x, along[1] - pos.y) < 400f;
+                int off = attach ? 1 : 0;
+                routeX = new float[n + off];
+                routeY = new float[n + off];
+                if (attach) {
+                    routeX[0] = pos.x;
+                    routeY[0] = pos.y;
+                }
+                for (int i = 0; i < n; i++) {
+                    routeX[i + off] = along[i * 2];
+                    routeY[i + off] = along[i * 2 + 1];
                 }
             } else {
                 routeX = new float[r.nodes.length];
@@ -443,6 +454,28 @@ public class MapView extends View {
             }
         }
         invalidate();
+    }
+
+    /**
+     * How far a point is from the drawn route line, in metres.
+     *
+     * @return the distance, or -1 when there is no route to measure against
+     */
+    public float distanceToRoute(float x, float y) {
+        if (routeX == null || routeX.length < 2) return -1f;
+        float best = Float.MAX_VALUE;
+        for (int i = 1; i < routeX.length; i++) {
+            float ax = routeX[i - 1], ay = routeY[i - 1];
+            float bx = routeX[i], by = routeY[i];
+            float dx = bx - ax, dy = by - ay;
+            float len2 = dx * dx + dy * dy;
+            float t = len2 < 0.01f ? 0f : ((x - ax) * dx + (y - ay) * dy) / len2;
+            t = Math.max(0f, Math.min(1f, t));
+            float px = ax + t * dx, py = ay + t * dy;
+            float d = (float) Math.hypot(x - px, y - py);
+            if (d < best) best = d;
+        }
+        return best;
     }
 
     public void setFilter(String filter) {
