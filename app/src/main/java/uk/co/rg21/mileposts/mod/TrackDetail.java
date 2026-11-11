@@ -44,52 +44,88 @@ public final class TrackDetail {
 
     public boolean load(AssetManager assets, String name) {
         try (InputStream in = assets.open(name)) {
-            data = readAll(in);
+            return load(readAll(in));
         } catch (IOException e) {
             android.util.Log.w("TrackDetail", "no " + name + ": " + e);
             return false;
         }
+    }
+
+    /** Parse an asset already in memory; separate so the format can be tested off-device. */
+    boolean load(byte[] bytes) {
+        data = bytes;
         if (data.length < 32 || data[0] != 'R' || data[1] != 'G' || data[2] != 'T' || data[3] != 'M') {
-            android.util.Log.w("TrackDetail", name + " is not a track detail file");
+            android.util.Log.w("TrackDetail", "not a track detail file");
             return false;
         }
-        int p = 4 + 4;                                   // magic and version
-        unitsPerMetre = readInt(p);                      // vertices are stored in these
-        if (unitsPerMetre <= 0) unitsPerMetre = 1;
-        originX = readInt(p + 4);
-        originY = readInt(p + 8);
-        p += 12;
-        count = readInt(p);
-        p += 4;
-        bbox = new int[count * 4];
-        for (int i = 0; i < count * 4; i++) bbox[i] = readInt(p + i * 4);
-        p += count * 16;
-        offsets = new int[count];
-        for (int i = 0; i < count; i++) offsets[i] = readInt(p + i * 4);
-        p += count * 4;
-        int blobBytes = readInt(p);
-        p += 4;
-        blobStart = p;
-        p += blobBytes;
-        cell = readInt(p);
-        gridX0 = readInt(p + 4);
-        gridY0 = readInt(p + 8);
-        cols = readInt(p + 12);
-        rows = readInt(p + 16);
-        p += 20;
-        int cells = cols * rows;
-        cellStart = new int[cells + 1];
-        for (int i = 0; i <= cells; i++) cellStart[i] = readInt(p + i * 4);
-        p += (cells + 1) * 4;
-        int items = cellStart[cells];
-        cellItems = new int[items];
-        for (int i = 0; i < items; i++) cellItems[i] = readInt(p + i * 4);
-        seen = new int[count];
-        stamp = 0;
-        loaded = true;
-        android.util.Log.d("TrackDetail", "loaded " + name + ": " + count + " tracks, "
-                + cells + " cells, " + items + " references");
+        // Every length in the header is checked against the bytes actually present before
+        // it is used. A half-written or truncated asset is a thing that happens - a cancelled
+        // copy, a corrupt download - and reading past the end of it threw out of the render
+        // call rather than leaving the map without detail.
+        try {
+            int p = 4 + 4;                                   // magic and version
+            if (!have(p, 4)) return false;
+            unitsPerMetre = readInt(p);                      // vertices are stored in these
+            if (unitsPerMetre <= 0) unitsPerMetre = 1;
+            if (!have(p + 4, 8)) return false;
+            originX = readInt(p + 4);
+            originY = readInt(p + 8);
+            p += 12;
+            if (!have(p, 4)) return false;
+            count = readInt(p);
+            p += 4;
+            if (count <= 0 || count > 2_000_000) return false;
+            if (!have(p, count * 16)) return false;
+            bbox = new int[count * 4];
+            for (int i = 0; i < count * 4; i++) bbox[i] = readInt(p + i * 4);
+            p += count * 16;
+            if (!have(p, count * 4)) return false;
+            offsets = new int[count];
+            for (int i = 0; i < count; i++) offsets[i] = readInt(p + i * 4);
+            p += count * 4;
+            if (!have(p, 4)) return false;
+            int blobBytes = readInt(p);
+            p += 4;
+            blobStart = p;
+            if (blobBytes < 0 || !have(p, blobBytes)) return false;
+            p += blobBytes;
+            if (!have(p, 20)) return false;
+            cell = readInt(p);
+            gridX0 = readInt(p + 4);
+            gridY0 = readInt(p + 8);
+            cols = readInt(p + 12);
+            rows = readInt(p + 16);
+            p += 20;
+            if (cell <= 0 || cols <= 0 || rows <= 0 || cols > 100_000 || rows > 100_000) {
+                return false;
+            }
+            long cellsLong = (long) cols * (long) rows;
+            if (cellsLong > 20_000_000L) return false;
+            int cells = (int) cellsLong;
+            if (!have(p, (cells + 1) * 4)) return false;
+            cellStart = new int[cells + 1];
+            for (int i = 0; i <= cells; i++) cellStart[i] = readInt(p + i * 4);
+            p += (cells + 1) * 4;
+            int items = cellStart[cells];
+            if (items < 0 || !have(p, items * 4)) return false;
+            cellItems = new int[items];
+            for (int i = 0; i < items; i++) cellItems[i] = readInt(p + i * 4);
+            seen = new int[count];
+            stamp = 0;
+            loaded = true;
+        } catch (RuntimeException e) {
+            android.util.Log.w("TrackDetail", "asset could not be read: " + e);
+            loaded = false;
+            return false;
+        }
+        android.util.Log.d("TrackDetail", "loaded " + count + " tracks, "
+                + (cellStart.length - 1) + " cells, " + cellItems.length + " references");
         return true;
+    }
+
+    /** True when the loaded bytes really do extend to this offset and length. */
+    private boolean have(int offset, int bytes) {
+        return offset >= 0 && bytes >= 0 && (long) offset + bytes <= data.length;
     }
 
     public boolean isLoaded() {

@@ -27,7 +27,8 @@ public final class TrackPoints {
             if (data.length < 20) return false;
             int originX = readInt(data, 8), originY = readInt(data, 12);
             count = readInt(data, 16);
-            if (count <= 0 || data.length < 20 + count * 13) return false;
+            // long arithmetic: a corrupted count must not overflow into a passing check
+            if (count <= 0 || 20L + (long) count * 13L > data.length) return false;
             x = new float[count];
             y = new float[count];
             value = new float[count];
