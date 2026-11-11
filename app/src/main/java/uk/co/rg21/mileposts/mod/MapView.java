@@ -25,10 +25,13 @@ public class MapView extends View {
     private boolean detailTried;
     /** Polylines the last detail pass actually drew, for the fallback decision. */
     private int detailTracksDrawn;
+    private long lastDetailLog;
     /** Whether the detailed tracks are wanted; on unless switched off. */
     private boolean detailOn = true;
     /** Zoom at which the detail appears, and where posts and nodes follow it. */
-    private static final float DETAIL_FROM_MPP = 3.0f;
+    private static final float DETAIL_FROM_MPP = 6.0f;
+    /** Never ask for more than this half-width of detail, however far out the tilt reaches. */
+    private static final float DETAIL_MAX_HALF_M = 6000f;
     private static final float POSTS_FROM_MPP = 0.55f;
     private static final float NODES_FROM_MPP = 0.40f;
     private final android.graphics.Paint pDetail = new android.graphics.Paint();
@@ -660,6 +663,13 @@ public class MapView extends View {
             }
         }
         if (!detailOn || detail == null || !detail.isLoaded() || mpp > DETAIL_FROM_MPP) {
+            long nowMs = android.os.SystemClock.uptimeMillis();
+            if (nowMs - lastDetailLog > 2000L) {
+                lastDetailLog = nowMs;
+                android.util.Log.d("MapDbg", "detail skipped: on=" + detailOn
+                        + " loaded=" + (detail != null && detail.isLoaded())
+                        + " mpp=" + mpp);
+            }
             return false;
         }
 
@@ -669,7 +679,14 @@ public class MapView extends View {
         pDetail.setStrokeWidth(mpp < 0.5f ? 2.5f : 1.6f);
 
         final int[] drawn = {0};
-        detail.linesIn(minX, minY, maxX, maxY, (xs, ys, n, cls, weight) -> {
+        // The cull box is widened for tilt, which at wide zooms reaches tens of kilometres.
+        // Detail is only wanted close to the train, so the query is bounded: otherwise the
+        // work per frame grows with the square of the zoom and the map stutters.
+        float qx0 = Math.max(minX, centreX - DETAIL_MAX_HALF_M);
+        float qx1 = Math.min(maxX, centreX + DETAIL_MAX_HALF_M);
+        float qy0 = Math.max(minY, centreY - DETAIL_MAX_HALF_M);
+        float qy1 = Math.min(maxY, centreY + DETAIL_MAX_HALF_M);
+        detail.linesIn(qx0, qy0, qx1, qy1, (xs, ys, n, cls, weight) -> {
             detailPath.reset();
             boolean started = false;
             boolean any = false;          // any point of this line reached the screen
