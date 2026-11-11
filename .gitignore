@@ -23,3 +23,6 @@ dist/
 Thumbs.db
 desktop.ini
 .DS_Store
+# python bytecode from the tools
+__pycache__/
+*.pyc
