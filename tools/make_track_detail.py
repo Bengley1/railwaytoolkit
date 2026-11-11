@@ -54,6 +54,63 @@ MIN_POINTS = 2
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ASSETS = os.path.join(HERE, "..", "app", "src", "main", "assets")
+MAPPING_FILE = os.path.join(HERE, "bng_to_app_grid.txt")
+
+
+class Grid:
+    """British National Grid to the grid the app draws in.
+
+    The app's projection is its own, tuned against the dataset's station coordinates rather
+    than being OSGB36 proper: measured station by station the two grids differ by about 180 m,
+    and by more than 300 m in the far north. Geometry laid on the map in plain BNG therefore
+    sits a couple of hundred metres off the imagery. The mapping is a quadratic in position,
+    fitted to 2,589 stations and good to 0.1 m in the median, so the track model lands where
+    the app expects it.
+    """
+
+    def __init__(self):
+        self.x0 = self.y0 = self.sx = self.sy = 0.0
+        self.degree = 0
+        self.cx = self.cy = []
+        self.ok = False
+        if not os.path.exists(MAPPING_FILE):
+            print("WARNING: no bng_to_app_grid.txt; writing raw BNG coordinates")
+            return
+        with open(MAPPING_FILE, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith("#"):
+                    continue
+                key, rest = line.split(None, 1)
+                if key == "degree":
+                    self.degree = int(rest)
+                elif key == "origin":
+                    self.x0, self.y0 = (float(v) for v in rest.split())
+                elif key == "scale":
+                    self.sx, self.sy = (float(v) for v in rest.split())
+                elif key == "x":
+                    self.cx = [float(v) for v in rest.split()]
+                elif key == "y":
+                    self.cy = [float(v) for v in rest.split()]
+        self.ok = (self.degree > 0 and self.sx > 0 and self.sy > 0
+                   and len(self.cx) == len(self.cy) > 0)
+        if not self.ok:
+            print("WARNING: bng_to_app_grid.txt not understood; writing raw BNG")
+
+    def __call__(self, x, y):
+        if not self.ok:
+            return (x, y)
+        u = (x - self.x0) / self.sx
+        v = (y - self.y0) / self.sy
+        b = []
+        for i in range(self.degree + 1):
+            for j in range(self.degree + 1 - i):
+                b.append((u ** i) * (v ** j))
+        return (sum(b[i] * self.cx[i] for i in range(len(b))),
+                sum(b[i] * self.cy[i] for i in range(len(b))))
+
+
+GRID = Grid()
 
 
 # ---------------------------------------------------------------- shapefile input
@@ -180,7 +237,10 @@ def build_track_detail(src, dst):
     for chunks in iter_records(os.path.join(src, "NWR_TrackCentreLines.shp")):
         for chunk in chunks:
             raw_points += len(chunk)
-            if len(chunk) < MIN_POINTS or polyline_length(chunk) < MIN_LENGTH_M:
+            if len(chunk) < MIN_POINTS:
+                continue
+            chunk = [GRID(x, y) for (x, y) in chunk]
+            if polyline_length(chunk) < MIN_LENGTH_M:
                 continue
             simplified = douglas_peucker(chunk, SIMPLIFY_M)
             if len(simplified) < MIN_POINTS:
@@ -249,6 +309,7 @@ def build_track_detail(src, dst):
 
 
 def write_points(items, magic, dst):
+    items = [(GRID(x, y)[0], GRID(x, y)[1], v, f) for (x, y, v, f) in items]
     ox = int(math.floor(min(p[0] for p in items) / 1000.0) * 1000)
     oy = int(math.floor(min(p[1] for p in items) / 1000.0) * 1000)
     out = bytearray(magic.encode("ascii"))
@@ -256,7 +317,8 @@ def write_points(items, magic, dst):
     out += struct.pack("<ii", ox, oy)
     out += struct.pack("<i", len(items))
     for (x, y, value, flag) in items:
-        out += struct.pack("<iifB", int(round(x)) - ox, int(round(y)) - oy, value, flag)
+        gx, gy = GRID(x, y)
+        out += struct.pack("<iifB", int(round(gx)) - ox, int(round(gy)) - oy, value, flag)
     with open(dst, "wb") as f:
         f.write(out)
     print("%s: %d points, %.2f MB" % (os.path.basename(dst), len(items),
