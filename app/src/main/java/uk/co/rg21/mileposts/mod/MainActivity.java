@@ -3783,8 +3783,12 @@ public class MainActivity extends Activity implements LocationListener {
                 new java.text.SimpleDateFormat("yyyyMMdd HHmm", java.util.Locale.UK);
         String when = df.format(new java.util.Date(session.recorder.startMs()));
 
-        String from = session.startPlaceName();
-        String to = session.endPlaceName();
+        // What the driver confirmed in the finish dialog wins over what the app guessed:
+        // reading the guessed names here is why an edited place never reached the title.
+        String from = session.recorder.startPlace;
+        if (from == null || from.isEmpty()) from = session.startPlaceName();
+        String to = session.recorder.endPlace;
+        if (to == null || to.isEmpty()) to = session.endPlaceName();
         if (from.isEmpty()) from = "Start";
         if (to.isEmpty()) to = "End";
 

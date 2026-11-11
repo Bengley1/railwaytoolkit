@@ -434,8 +434,13 @@ public final class GpxSession {
         sb.append("Headcode,").append(csv(recorder.headcode)).append('\n');
         sb.append("Locomotive 1,").append(csv(recorder.loco1)).append('\n');
         sb.append("Locomotive 2,").append(csv(recorder.loco2)).append('\n');
-        sb.append("Start location,").append(csv(startPlaceName())).append('\n');
-        sb.append("End location,").append(csv(endPlaceName())).append('\n');
+        // the names the driver confirmed, falling back to the ones the app worked out
+        String startPlace = recorder.startPlace == null || recorder.startPlace.isEmpty()
+                ? startPlaceName() : recorder.startPlace;
+        String endPlace = recorder.endPlace == null || recorder.endPlace.isEmpty()
+                ? endPlaceName() : recorder.endPlace;
+        sb.append("Start location,").append(csv(startPlace)).append('\n');
+        sb.append("End location,").append(csv(endPlace)).append('\n');
         sb.append("Track points,").append(recorder.pointCount()).append('\n');
         sb.append('\n');
 
