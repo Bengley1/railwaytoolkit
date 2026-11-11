@@ -405,6 +405,14 @@ public class MapView extends View {
 
     /** Highlight the planned route (world coordinates pulled from the graph). */
     public void setRoute(RouteGraph g, RouteGraph.Route r) {
+        setRoute(g, r, 0);
+    }
+
+    /**
+     * @param dirPref 1 travelling up (mileage falling), 2 travelling down (mileage rising),
+     *                0 when the direction is not known
+     */
+    public void setRoute(RouteGraph g, RouteGraph.Route r, int dirPref) {
         if (g == null || r == null) {
             routeX = null;
             routeY = null;
@@ -416,7 +424,7 @@ public class MapView extends View {
             if (detail != null && detail.isLoaded() && r.nodes.length > 1) {
                 along = detail.routePath(g.nodeX(r.nodes[0]), g.nodeY(r.nodes[0]),
                         g.nodeX(r.nodes[r.nodes.length - 1]),
-                        g.nodeY(r.nodes[r.nodes.length - 1]));
+                        g.nodeY(r.nodes[r.nodes.length - 1]), dirPref);
             }
             if (along != null) {
                 routeX = new float[along.length / 2];

@@ -328,6 +328,24 @@ public final class TrackDetail {
         return fresh;
     }
 
+    /** 1 for an up road, 2 for a down road, 3 for reversible, 0 when unknown. */
+    private static int directionOf(int cls) {
+        if (cls >= 1 && cls <= 9) return 1;
+        if (cls >= 10 && cls <= 18) return 2;
+        if (cls >= 19 && cls <= 27) return 3;
+        return 0;
+    }
+
+    /** How far the nearest node is, whatever the answer. */
+    private float nearestNodeDistance(float x, float y) {
+        float best = Float.MAX_VALUE;
+        for (int i = 0; i < nodeCount; i++) {
+            float d = (float) Math.hypot(nodeX[i] - x, nodeY[i] - y);
+            if (d < best) best = d;
+        }
+        return best == Float.MAX_VALUE ? -1f : best;
+    }
+
     /** The node nearest a point, within maxDist, or -1. */
     private int nearestNode(float x, float y, float maxDist) {
         int best = -1;
@@ -348,11 +366,44 @@ public final class TrackDetail {
      * @return x,y pairs along the tracks, or null when either end is not near one
      */
     public float[] routePath(float sx, float sy, float gx, float gy) {
+        return routePath(sx, sy, gx, gy, 0);
+    }
+
+    /**
+     * A path along the tracks from one point to another, crossing only at pointwork.
+     *
+     * @param dirPref 1 to prefer up roads, 2 to prefer down roads, 0 for either. A road
+     *                against the direction of travel is used only if nothing else connects.
+     */
+    public float[] routePath(float sx, float sy, float gx, float gy, int dirPref) {
         if (!loaded) return null;
         buildGraph();
-        int start = nearestNode(sx, sy, 250f);
-        int goal = nearestNode(gx, gy, 250f);
-        if (start < 0 || goal < 0 || start == goal) return null;
+        // Any node near the destination will do. Aiming at one particular node took the
+        // route past the platform it should have ended at, out to the junction beyond, and
+        // back in again to reach the node that happened to be closest.
+        boolean[] isGoal = new boolean[nodeCount];
+        boolean anyGoal = false;
+        for (float reach : new float[]{120f, 200f, 400f}) {
+            for (int i = 0; i < nodeCount; i++) {
+                if (Math.hypot(nodeX[i] - gx, nodeY[i] - gy) <= reach) {
+                    isGoal[i] = true;
+                    anyGoal = true;
+                }
+            }
+            if (anyGoal) break;      // tight enough to stop at the platform, not beyond it
+        }
+        if (!anyGoal) return null;
+
+        // The route can start from a fix that is well off the line, so the window has to
+        // be generous; it is only used to find the track to draw from.
+        int start = nearestNode(sx, sy, 1000f);
+        if (start < 0 || isGoal[start]) {
+            android.util.Log.d("TrackDetail", "route: no start near (" + Math.round(sx) + ","
+                    + Math.round(sy) + ") nearest=" + Math.round(nearestNodeDistance(sx, sy))
+                    + " m");
+            return null;
+        }
+        int goal = -1;
 
         int n = nodeCount;
         float[] best = new float[n];
@@ -366,8 +417,7 @@ public final class TrackDetail {
         best[start] = 0f;
         int heapSize = 1;
         heapNodes[0] = start;
-        heapCost[0] = (float) Math.hypot(nodeX[goal] - nodeX[start],
-                nodeY[goal] - nodeY[start]) * heuristic;
+        heapCost[0] = (float) Math.hypot(nodeX[start] - gx, nodeY[start] - gy);
         while (heapSize > 0) {
             // pop the cheapest
             int top = 0;
@@ -375,7 +425,10 @@ public final class TrackDetail {
             int u = heapNodes[top];
             heapNodes[top] = heapNodes[--heapSize];
             heapCost[top] = heapCost[heapSize];
-            if (u == goal) break;
+            if (isGoal[u]) {
+                goal = u;            // the first point on the destination: stop here
+                break;
+            }
             if (done[u]) continue;
             done[u] = true;
             for (int k = adjStart[u]; k < adjStart[u + 1]; k++) {
@@ -386,19 +439,26 @@ public final class TrackDetail {
                         nodeY[other] - nodeY[u]);
                 if (classOf[link] == 0) len *= 1.5f;      // unclassified: avoid if possible
                 if (weightOf[link] < 2) len *= 1.2f;      // sidings and loops: only if needed
+                // A road against the direction of travel is wrong even where the track goes
+                // the right way, so it costs several times more and is only used when there
+                // is no other way through.
+                if (dirPref != 0) {
+                    int dir = directionOf(classOf[link]);
+                    if (dir != 0 && dir != 3 && dir != dirPref) len *= 4f;
+                }
                 float trial = best[u] + len;
                 if (trial < best[other]) {
                     best[other] = trial;
                     cameBy[other] = link;
-                    float cost = trial + (float) Math.hypot(nodeX[goal] - nodeX[other],
-                            nodeY[goal] - nodeY[other]) * heuristic;
+                    float cost = trial + (float) Math.hypot(nodeX[other] - gx,
+                            nodeY[other] - gy) * heuristic;
                     heapNodes[heapSize] = other;
                     heapCost[heapSize] = cost;
                     heapSize++;
                 }
             }
         }
-        if (best[goal] == Float.MAX_VALUE) return null;
+        if (goal < 0 || best[goal] == Float.MAX_VALUE) return null;
 
         // walk the links back, collecting each one's geometry in the right direction
         java.util.ArrayList<Integer> links = new java.util.ArrayList<>();
@@ -425,7 +485,29 @@ public final class TrackDetail {
         }
         float[] result = new float[out.size()];
         for (int i = 0; i < result.length; i++) result[i] = out.get(i);
-        return result.length >= 4 ? result : null;
+        if (result.length < 4) return null;
+
+        // what the drawn path actually is, so the choice can be checked rather than assumed
+        int up = 0, down = 0, rev = 0, other = 0;
+        float metres = 0f;
+        for (int link : links) {
+            switch (directionOf(classOf[link])) {
+                case 1: up++; break;
+                case 2: down++; break;
+                case 3: rev++; break;
+                default: other++; break;
+            }
+            int nn = decode(link);
+            for (int i = 1; i < nn; i++) {
+                metres += (float) Math.hypot(xs[i] - xs[i - 1], ys[i] - ys[i - 1]);
+            }
+        }
+        android.util.Log.d("TrackDetail", "route: " + links.size() + " links, "
+                + Math.round(metres) + " m, up=" + up + " down=" + down + " rev=" + rev
+                + " other=" + other + " pref=" + dirPref
+                + " end=(" + Math.round(result[result.length - 2]) + ","
+                + Math.round(result[result.length - 1]) + ")");
+        return result;
     }
 
     /** Shortest distance from a point to the decoded polyline in the shared buffers. */

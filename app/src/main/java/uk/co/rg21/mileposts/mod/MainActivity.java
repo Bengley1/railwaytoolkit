@@ -3297,7 +3297,9 @@ public class MainActivity extends Activity implements LocationListener {
 
     /** Draw the planned route and put the map in front of it. */
     private void applyRoute() {
-        mapView.setRoute(RouteHolder.graph, RouteHolder.route);
+        // Up is falling mileage, down is rising: the route should keep to roads in the
+        // direction it is going rather than the first track that happens to fit.
+        mapView.setRoute(RouteHolder.graph, RouteHolder.route, lastIncreasing ? 2 : 1);
         if (RouteHolder.route != null && !mapMode) {
             mapMode = true;
             prefs.edit().putBoolean("mapMode", true).apply();
