@@ -672,6 +672,7 @@ public class MapView extends View {
         detail.linesIn(minX, minY, maxX, maxY, (xs, ys, n, cls, weight) -> {
             detailPath.reset();
             boolean started = false;
+            boolean any = false;          // any point of this line reached the screen
             for (int i = 0; i < n; i++) {
                 float[] s = {halfW + (xs[i] - centreX) / mpp,
                         halfH - (ys[i] - centreY) / mpp};
@@ -690,7 +691,11 @@ public class MapView extends View {
             // model numbers its links with instance suffixes that are mostly absent from the
             // published table, so real running lines were drawn as though they were sidings.
             // One weight cannot be wrong in that way.
-            if (started) {
+            //
+            // Draw if any part of the line reached the screen: testing the last point threw
+            // the whole line away whenever its far end ran past the horizon, which at close
+            // zoom with tilt is most of them - the railway vanished where it was needed.
+            if (any) {
                 canvas.drawPath(detailPath, pDetail);
                 drawn[0]++;
             }
@@ -1130,7 +1135,7 @@ public class MapView extends View {
             }
             canvas.drawPath(path, pTrack);
         }
-        if (trackPts == 0 && pos != null && pos.valid) {
+        if (trackPts == 0 && !detailDrawn && pos != null && pos.valid) {
             long now2 = android.os.SystemClock.uptimeMillis();
             if (now2 - lastNoTrackMs > 1000L) {
                 lastNoTrackMs = now2;
