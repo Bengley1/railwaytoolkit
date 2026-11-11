@@ -19,6 +19,18 @@ public class MapView extends View {
 
     private float centreX, centreY;
     private TileLayer tiles;
+    /** Detailed per-track geometry, drawn only when zoomed in far enough to see it. */
+    private TrackDetail detail;
+    private TrackPoints posts, nodes;
+    private boolean detailTried;
+    /** Zoom at which the detail appears, and where posts and nodes follow it. */
+    private static final float DETAIL_FROM_MPP = 3.0f;
+    private static final float POSTS_FROM_MPP = 0.55f;
+    private static final float NODES_FROM_MPP = 0.40f;
+    private final android.graphics.Paint pDetail = new android.graphics.Paint();
+    private final android.graphics.Paint pPost = new android.graphics.Paint();
+    private final android.graphics.Paint pNode = new android.graphics.Paint();
+    private final android.graphics.Path detailPath = new android.graphics.Path();
     private boolean satellite = false;
     private float mpp = 2.0f;          // metres per pixel
     private boolean haveCentre;
@@ -131,6 +143,17 @@ public class MapView extends View {
         pRoute.setColor(0xFF4FC3F7);
         pRoute.setStyle(Paint.Style.STROKE);
         pRoute.setStrokeWidth(7f);
+        // The detail sits under the route and under the followed line: it is context, not
+        // the subject, and is faded in as the map closes on it.
+        pDetail.setColor(0xFF6E9DB8);
+        pDetail.setStyle(Paint.Style.STROKE);
+        pDetail.setStrokeWidth(2f);
+        pPost.setStyle(Paint.Style.STROKE);
+        pPost.setStrokeWidth(1.5f);
+        pPost.setColor(0xFFD8B45A);
+        pNode.setStyle(Paint.Style.STROKE);
+        pNode.setStrokeWidth(1.5f);
+        pNode.setColor(0xFFB26565);
         pText.setColor(0xFFEDEDED);
         pText.setTextSize(34f);
         // Roboto Medium: heavier than regular without the bulk of a full bold, which
@@ -583,6 +606,78 @@ public class MapView extends View {
      * them under the perspective meant a stroke near the horizon was scaled without limit
      * and filled the screen with track colour.
      */
+    /**
+     * The detailed track model, drawn beneath everything else when the map is close enough
+     * for individual tracks to be told apart.
+     *
+     * <p>The extra tracks are context - loops, sidings, the other roads through a station -
+     * so they are dimmed and fade in as the map closes, rather than appearing all at once
+     * as a change of appearance.
+     */
+    private void drawTrackDetail(Canvas canvas, float halfW, float halfH,
+                                 float minX, float minY, float maxX, float maxY) {
+        if (!detailTried) {
+            detailTried = true;
+            TrackDetail d = new TrackDetail();
+            if (d.load(getContext().getAssets(), "trackdetail_gb.bin")) {
+                detail = d;
+                TrackPoints p = new TrackPoints();
+                if (p.load(getContext().getAssets(), "mileageposts_gb.bin")) posts = p;
+                TrackPoints n = new TrackPoints();
+                if (n.load(getContext().getAssets(), "tracknodes_gb.bin")) nodes = n;
+            }
+        }
+        if (detail == null || !detail.isLoaded() || mpp > DETAIL_FROM_MPP) return;
+
+        float fade = (DETAIL_FROM_MPP - mpp) / (DETAIL_FROM_MPP - 0.5f);
+        fade = Math.max(0.3f, Math.min(1f, fade));
+        pDetail.setAlpha((int) (216 * fade));
+        pDetail.setStrokeWidth(mpp < 0.5f ? 2.5f : 1.6f);
+
+        detail.linesIn(minX, minY, maxX, maxY, (xs, ys, n) -> {
+            detailPath.reset();
+            boolean started = false;
+            for (int i = 0; i < n; i++) {
+                float[] s = {halfW + (xs[i] - centreX) / mpp,
+                        halfH - (ys[i] - centreY) / mpp};
+                if (!projectPoint(s)) {
+                    started = false;
+                    continue;
+                }
+                if (!started) {
+                    detailPath.moveTo(s[0], s[1]);
+                    started = true;
+                } else {
+                    detailPath.lineTo(s[0], s[1]);
+                }
+            }
+            canvas.drawPath(detailPath, pDetail);
+        });
+
+        // Mileage posts: the authoritative mileage, far enough in that they do not clutter
+        if (posts != null && mpp <= POSTS_FROM_MPP) {
+            pPost.setAlpha((int) (200 * Math.min(1f, (POSTS_FROM_MPP - mpp) / 0.25f + 0.4f)));
+            for (int i = 0, n = posts.count(); i < n; i++) {
+                float px = posts.x(i), py = posts.y(i);
+                if (px < minX || px > maxX || py < minY || py > maxY) continue;
+                float[] s = {halfW + (px - centreX) / mpp, halfH - (py - centreY) / mpp};
+                if (!projectPoint(s)) continue;
+                canvas.drawLine(s[0] - 3f, s[1], s[0] + 3f, s[1], pPost);
+            }
+        }
+        // Pointwork: where tracks meet, sized by how many do
+        if (nodes != null && mpp <= NODES_FROM_MPP) {
+            pNode.setAlpha((int) (170 * Math.min(1f, (NODES_FROM_MPP - mpp) / 0.2f + 0.4f)));
+            for (int i = 0, n = nodes.count(); i < n; i++) {
+                float px = nodes.x(i), py = nodes.y(i);
+                if (px < minX || px > maxX || py < minY || py > maxY) continue;
+                float[] s = {halfW + (px - centreX) / mpp, halfH - (py - centreY) / mpp};
+                if (!projectPoint(s)) continue;
+                canvas.drawCircle(s[0], s[1], 2.5f, pNode);
+            }
+        }
+    }
+
     private boolean projectPoint(float[] p) {
         screenPoint(p);
         // A NaN or infinite coordinate poisons the whole Path, so one bad point used to
@@ -947,6 +1042,7 @@ public class MapView extends View {
         // painted the whole screen in track colour at some zoom levels.
         canvas.save();
         canvas.setMatrix(null);
+        drawTrackDetail(canvas, halfW, halfH, minX, minY, maxX, maxY);
         int trackPts = 0;
         for (RailData.Part p : data.parts) {
             if (p.maxX < minX || p.minX > maxX || p.maxY < minY || p.minY > maxY) continue;
