@@ -23,6 +23,8 @@ public class MapView extends View {
     private TrackDetail detail;
     private TrackPoints posts, nodes;
     private boolean detailTried;
+    /** Polylines the last detail pass actually drew, for the fallback decision. */
+    private int detailTracksDrawn;
     /** Whether the detailed tracks are wanted; on unless switched off. */
     private boolean detailOn = true;
     /** Zoom at which the detail appears, and where posts and nodes follow it. */
@@ -411,9 +413,24 @@ public class MapView extends View {
         } else {
             routeX = new float[r.nodes.length];
             routeY = new float[r.nodes.length];
+            // The graph's nodes sit on the ELR's centre line, which runs between the rails.
+            // Pull each one onto the nearest running line so the route is drawn on a road
+            // rather than through the middle of the corridor, and keep to the direction of
+            // road chosen at the first node so it does not hop across at every joint.
+            int dir = 0;
             for (int i = 0; i < r.nodes.length; i++) {
-                routeX[i] = g.nodeX(r.nodes[i]);
-                routeY[i] = g.nodeY(r.nodes[i]);
+                float x = g.nodeX(r.nodes[i]);
+                float y = g.nodeY(r.nodes[i]);
+                routeX[i] = x;
+                routeY[i] = y;
+                if (detail != null && detail.isLoaded()) {
+                    float[] snap = detail.snapToRunningLine(x, y, 30f, dir);
+                    if (snap != null) {
+                        routeX[i] = snap[0];
+                        routeY[i] = snap[1];
+                        if (dir == 0 && snap[2] != 0) dir = (int) snap[2];
+                    }
+                }
             }
         }
         invalidate();
@@ -651,6 +668,7 @@ public class MapView extends View {
         pDetail.setAlpha((int) (216 * fade));
         pDetail.setStrokeWidth(mpp < 0.5f ? 2.5f : 1.6f);
 
+        final int[] drawn = {0};
         detail.linesIn(minX, minY, maxX, maxY, (xs, ys, n, cls, weight) -> {
             detailPath.reset();
             boolean started = false;
@@ -672,7 +690,10 @@ public class MapView extends View {
             // model numbers its links with instance suffixes that are mostly absent from the
             // published table, so real running lines were drawn as though they were sidings.
             // One weight cannot be wrong in that way.
-            canvas.drawPath(detailPath, pDetail);
+            if (started) {
+                canvas.drawPath(detailPath, pDetail);
+                drawn[0]++;
+            }
         });
 
         // Mileage posts: the authoritative mileage, far enough in that they do not clutter
@@ -697,7 +718,11 @@ public class MapView extends View {
                 canvas.drawCircle(s[0], s[1], 2.5f, pNode);
             }
         }
-        return true;
+        // Only claim the railway was drawn if some of it actually was: a frame that finds no
+        // detail - a view just off the network, or a query that came back empty - must let
+        // the generalised line draw rather than leave the map bare.
+        detailTracksDrawn = drawn[0];
+        return drawn[0] > 0;
     }
 
     /** Turn the detailed tracks on or off; the map redraws on the next frame. */

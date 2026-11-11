@@ -256,6 +256,71 @@ public final class TrackDetail {
         return CLASS_NAMES[bestClass];
     }
 
+    /**
+     * The nearest point on a running line, and which direction of road it is.
+     *
+     * <p>The app's own line data is one line per ELR - the middle of the corridor. A route
+     * drawn on that runs between the rails rather than on them, and on a double line it
+     * takes no account of which road a train in that direction would use.
+     *
+     * @param dirPref 1 for an up road, 2 for a down road, 0 for either
+     * @return {x, y, direction} or null when no running line is close enough
+     */
+    public float[] snapToRunningLine(float x, float y, float maxDist, int dirPref) {
+        if (!loaded) return null;
+        float bestD = maxDist;
+        int bestDir = 0;
+        float bx = 0f, by = 0f;
+        float bestOther = Float.MAX_VALUE;
+        int c0 = Math.max(0, (int) ((x - maxDist - originX - gridX0) / cell));
+        int c1 = Math.min(cols - 1, (int) ((x + maxDist - originX - gridX0) / cell));
+        int r0 = Math.max(0, (int) ((y - maxDist - originY - gridY0) / cell));
+        int r1 = Math.min(rows - 1, (int) ((y + maxDist - originY - gridY0) / cell));
+        if (c0 > c1 || r0 > r1) return null;
+        stamp++;
+        if (stamp == Integer.MAX_VALUE) {
+            java.util.Arrays.fill(seen, 0);
+            stamp = 1;
+        }
+        for (int r = r0; r <= r1; r++) {
+            for (int c = c0; c <= c1; c++) {
+                int ci = r * cols + c;
+                for (int k = cellStart[ci]; k < cellStart[ci + 1]; k++) {
+                    int i = cellItems[k];
+                    if (seen[i] == stamp) continue;
+                    seen[i] = stamp;
+                    if (weightOf[i] < 2) continue;                 // not a running line
+                    int dir = directionOf(classOf[i]);
+                    if (dirPref != 0 && dir != 0 && dir != dirPref) {
+                        int n0 = decode(i);
+                        float d0 = distanceTo(x, y, n0);
+                        if (d0 < bestOther) bestOther = d0;
+                        continue;
+                    }
+                    int n = decode(i);
+                    float d = distanceTo(x, y, n);
+                    if (d < bestD) {
+                        bestD = d;
+                        bestDir = dir;
+                        bx = nearestX;
+                        by = nearestY;
+                    }
+                }
+            }
+        }
+        if (bestD >= maxDist) return null;
+        float[] out = {bx, by, bestDir};
+        return out;
+    }
+
+    /** 1 for an up road, 2 for a down road, 3 for reversible, 0 when unknown. */
+    private static int directionOf(int cls) {
+        if (cls >= 1 && cls <= 9) return 1;
+        if (cls >= 10 && cls <= 18) return 2;
+        if (cls >= 19 && cls <= 27) return 3;
+        return 0;
+    }
+
     /** Shortest distance from a point to the decoded polyline in the shared buffers. */
     /** True when another road, distinct from the best one, is within the margin. */
     private boolean ambiguousNear(float x, float y, float maxDist, float margin,
