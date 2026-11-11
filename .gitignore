@@ -26,3 +26,5 @@ desktop.ini
 # python bytecode from the tools
 __pycache__/
 *.pyc
+# compiled output from the off-device decoder check
+tools/jvm-check/out/
