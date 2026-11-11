@@ -346,7 +346,9 @@ public final class GpxSession {
     private void note(String kind, String name, float gx, float gy, long timeMs,
                       float speedMps) {
         double[] ll = Projection.toLatLon(data.projection, gx, gy);
-        if (ll != null) recorder.noteVisit(kind, name, ll[1], ll[0], timeMs);
+        // The speed has to be handed on, not merely accepted: dropping it here left every
+        // marker with no speed and the detail line permanently absent.
+        if (ll != null) recorder.noteVisit(kind, name, ll[1], ll[0], timeMs, speedMps);
     }
 
     /** Nearest named thing to a stop: station, junction, then town or village. */
