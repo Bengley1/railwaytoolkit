@@ -135,7 +135,7 @@ public class MapView extends View {
 
     public MapView(Context c) {
         super(c);
-        pTrack.setColor(0xFFE8E8C8);
+        pTrack.setColor(0xFF7FA8C0);   // the same family as the detail, so there is one railway colour
         pTrack.setStyle(Paint.Style.STROKE);
         pTrack.setStrokeWidth(2.5f);
         pWpt.setColor(0xFFF2E8A2);
@@ -616,8 +616,8 @@ public class MapView extends View {
      * so they are dimmed and fade in as the map closes, rather than appearing all at once
      * as a change of appearance.
      */
-    private void drawTrackDetail(Canvas canvas, float halfW, float halfH,
-                                 float minX, float minY, float maxX, float maxY) {
+    private boolean drawTrackDetail(Canvas canvas, float halfW, float halfH,
+                                    float minX, float minY, float maxX, float maxY) {
         if (!detailTried) {
             detailTried = true;
             TrackDetail d = new TrackDetail();
@@ -629,7 +629,9 @@ public class MapView extends View {
                 if (n.load(getContext().getAssets(), "tracknodes_gb.bin")) nodes = n;
             }
         }
-        if (!detailOn || detail == null || !detail.isLoaded() || mpp > DETAIL_FROM_MPP) return;
+        if (!detailOn || detail == null || !detail.isLoaded() || mpp > DETAIL_FROM_MPP) {
+            return false;
+        }
 
         float fade = (DETAIL_FROM_MPP - mpp) / (DETAIL_FROM_MPP - 0.5f);
         fade = Math.max(0.3f, Math.min(1f, fade));
@@ -678,6 +680,7 @@ public class MapView extends View {
                 canvas.drawCircle(s[0], s[1], 2.5f, pNode);
             }
         }
+        return true;
     }
 
     /** Turn the detailed tracks on or off; the map redraws on the next frame. */
@@ -1050,9 +1053,13 @@ public class MapView extends View {
         // painted the whole screen in track colour at some zoom levels.
         canvas.save();
         canvas.setMatrix(null);
-        drawTrackDetail(canvas, halfW, halfH, minX, minY, maxX, maxY);
+        // When the detailed tracks are drawn, they are the railway. The single line per ELR
+        // was a stand-in for them, and drawing both left a second line running alongside the
+        // real ones.
+        boolean detailDrawn = drawTrackDetail(canvas, halfW, halfH, minX, minY, maxX, maxY);
         int trackPts = 0;
-        for (RailData.Part p : data.parts) {
+        for (RailData.Part p : detailDrawn ? java.util.Collections.<RailData.Part>emptyList()
+                : data.parts) {
             if (p.maxX < minX || p.minX > maxX || p.maxY < minY || p.minY > maxY) continue;
             path.reset();
             boolean started = false;
