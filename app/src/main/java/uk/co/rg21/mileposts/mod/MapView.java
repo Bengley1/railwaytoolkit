@@ -411,9 +411,24 @@ public class MapView extends View {
         } else {
             routeX = new float[r.nodes.length];
             routeY = new float[r.nodes.length];
+            // Route nodes come from the ELR line, which runs down the middle of the corridor,
+            // so the highlight sat between the rails. Each is pulled onto the nearest running
+            // line - never a siding - and the direction chosen at the first node is kept, so
+            // the route does not hop from one road to the other at every joint.
+            int routeDir = 0;
             for (int i = 0; i < r.nodes.length; i++) {
-                routeX[i] = g.nodeX(r.nodes[i]);
-                routeY[i] = g.nodeY(r.nodes[i]);
+                float x = g.nodeX(r.nodes[i]);
+                float y = g.nodeY(r.nodes[i]);
+                routeX[i] = x;
+                routeY[i] = y;
+                if (detail != null && detail.isLoaded()) {
+                    float[] snap = detail.snapToRunningLine(x, y, 30f, routeDir);
+                    if (snap != null) {
+                        routeX[i] = snap[0];
+                        routeY[i] = snap[1];
+                        if (routeDir == 0 && snap[2] != 0) routeDir = (int) snap[2];
+                    }
+                }
             }
         }
         invalidate();
