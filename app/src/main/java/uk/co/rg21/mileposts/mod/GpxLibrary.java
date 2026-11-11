@@ -1011,6 +1011,13 @@ public final class GpxLibrary {
             String fresh = writeNew(ctx, prefs, target, out);
             if (fresh == null) throw new Exception("could not write " + target);
             delete(ctx, r);
+            // The CSV written beside it carries the same name; renaming only the GPX left a
+            // pair of files disagreeing about what the recording is called.
+            String oldBase = r.file != null && r.file.endsWith(".gpx")
+                    ? r.file.substring(0, r.file.length() - 4) : r.file;
+            if (oldBase != null && !oldBase.isEmpty()) {
+                renameCsv(ctx, prefs, oldBase, base);
+            }
             Log.d(TAG, "retitled " + r.file + " -> " + target);
         } else {
             try (java.io.OutputStream os =
@@ -1031,6 +1038,67 @@ public final class GpxLibrary {
     private static String esc(String s) {
         return (s == null ? "" : s).replace("&", "&amp;").replace("<", "&lt;")
                 .replace(">", "&gt;").replace("\"", "&quot;");
+    }
+
+    /**
+     * Rename the CSV that belongs to a recording, so retitling does not leave the second
+     * file under the old name. Looks in app storage and in the chosen CSV folder.
+     */
+    private static void renameCsv(Context ctx, SharedPreferences prefs,
+                                  String fromBase, String toBase) {
+        File dir = ctx.getFilesDir();
+        File old = new File(dir, fromBase + ".csv");
+        if (old.exists()) {
+            File dest = new File(dir, toBase + ".csv");
+            if (!old.renameTo(dest)) Log.w(TAG, "could not rename " + old.getName());
+        }
+        try {
+            String tree = prefs.getString("csvFolderUri", "");
+            if (tree == null || tree.isEmpty()) return;
+            Uri treeUri = Uri.parse(tree);
+            String treeDoc = DocumentsContract.getTreeDocumentId(treeUri);
+            ContentResolver cr = ctx.getContentResolver();
+            Uri oldDoc = null;
+            try (Cursor c = cr.query(
+                    DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, treeDoc),
+                    new String[]{DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                            DocumentsContract.Document.COLUMN_DISPLAY_NAME},
+                    null, null, null)) {
+                if (c != null) {
+                    while (c.moveToNext()) {
+                        String n = c.getString(1);
+                        if (n != null && n.equalsIgnoreCase(fromBase + ".csv")) {
+                            oldDoc = DocumentsContract.buildDocumentUriUsingTree(
+                                    treeUri, c.getString(0));
+                            break;
+                        }
+                    }
+                }
+            }
+            if (oldDoc == null) return;
+            byte[] bytes;
+            try (InputStream in = cr.openInputStream(oldDoc)) {
+                if (in == null) return;
+                java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+                byte[] buf = new byte[16384];
+                int n;
+                while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+                bytes = bos.toByteArray();
+            }
+            Uri parent = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDoc);
+            Uri created = DocumentsContract.createDocument(cr, parent, "text/csv", toBase + ".csv");
+            if (created == null) return;
+            try (java.io.OutputStream os = cr.openOutputStream(created)) {
+                if (os == null) return;
+                os.write(bytes);
+            }
+            try {
+                DocumentsContract.deleteDocument(cr, oldDoc);
+            } catch (Exception ignored) {
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "could not rename the csv: " + e);
+        }
     }
 
     static String safeName(String s) {
