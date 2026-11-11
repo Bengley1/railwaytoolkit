@@ -23,6 +23,8 @@ public class MapView extends View {
     private TrackDetail detail;
     private TrackPoints posts, nodes;
     private boolean detailTried;
+    /** Whether the detailed tracks are wanted; on unless switched off. */
+    private boolean detailOn = true;
     /** Zoom at which the detail appears, and where posts and nodes follow it. */
     private static final float DETAIL_FROM_MPP = 3.0f;
     private static final float POSTS_FROM_MPP = 0.55f;
@@ -627,7 +629,7 @@ public class MapView extends View {
                 if (n.load(getContext().getAssets(), "tracknodes_gb.bin")) nodes = n;
             }
         }
-        if (detail == null || !detail.isLoaded() || mpp > DETAIL_FROM_MPP) return;
+        if (!detailOn || detail == null || !detail.isLoaded() || mpp > DETAIL_FROM_MPP) return;
 
         float fade = (DETAIL_FROM_MPP - mpp) / (DETAIL_FROM_MPP - 0.5f);
         fade = Math.max(0.3f, Math.min(1f, fade));
@@ -676,6 +678,12 @@ public class MapView extends View {
                 canvas.drawCircle(s[0], s[1], 2.5f, pNode);
             }
         }
+    }
+
+    /** Turn the detailed tracks on or off; the map redraws on the next frame. */
+    public void setTrackDetail(boolean on) {
+        detailOn = on;
+        invalidate();
     }
 
     private boolean projectPoint(float[] p) {

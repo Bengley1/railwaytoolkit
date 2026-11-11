@@ -345,6 +345,7 @@ public class MainActivity extends Activity implements LocationListener {
         FrameLayout root = new FrameLayout(this);
         lineView = new LineView(this);
         mapView = new MapView(this);
+        mapView.setTrackDetail(prefs.getBoolean("trackDetail", true));
         mapView.setSatellite(prefs.getBoolean("satellite", true));  // satelliteRestored
         root.addView(lineView, new FrameLayout.LayoutParams(-1, -1));
         root.addView(mapView, new FrameLayout.LayoutParams(-1, -1));
@@ -6706,6 +6707,8 @@ public class MainActivity extends Activity implements LocationListener {
                 .setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM);
         if (mapMode) menu.add(0, 10, 2, mapView != null && mapView.isHeadingUp()
                 ? "North up" : "Heading up");
+        menu.add(0, 22, 6, prefs.getBoolean("trackDetail", true)
+                ? "Track detail: on" : "Track detail: off");
         if (mapMode) menu.add(0, 12, 3, mapView != null && mapView.isSatellite()
                 ? "Satellite off" : "Satellite imagery");
         menu.add(0, 20, 4, pisEnabled ? "PIS: on" : "PIS: off")
@@ -6728,6 +6731,13 @@ public class MainActivity extends Activity implements LocationListener {
             prefs.edit().putBoolean("mapMode", mapMode).apply();
             invalidateOptionsMenu();
             applyOptions();
+            return true;
+        }
+        if (item.getItemId() == 22) {
+            boolean on = !prefs.getBoolean("trackDetail", true);
+            prefs.edit().putBoolean("trackDetail", on).apply();
+            if (mapView != null) mapView.setTrackDetail(on);
+            invalidateOptionsMenu();
             return true;
         }
         if (item.getItemId() == 21) {
