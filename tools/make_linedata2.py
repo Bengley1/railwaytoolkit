@@ -36,7 +36,9 @@ from make_track_detail import GRID, iter_records, read_dbf, douglas_peucker  # n
 TOLERANCE_M = 5.0
 LENGTH_TOLERANCE = 0.02
 LENGTH_SLACK_M = 250.0
-ANCHOR_NEAR_M = 250.0   # a station must lie this close to its line
+ANCHOR_NEAR_M = 250.0
+FIT_NEAR_M = 120.0        # an anchor this close to the line fits the mileage
+FIT_WORST_M = 250.0       # and the fit must then explain every anchor this well   # a station must lie this close to its line
 NODE_M = 8.0              # endpoints this close are one node
 END_TOLERANCE_MI = 0.35   # a built line may stop where the model stops, this close to the ELR's ends
 SIDING_COST = 400.0       # metres of "cost" added for each non-running segment
@@ -268,6 +270,64 @@ def seg_distance(px, py, a, b):
     return math.hypot(px - (a[0] + t * dx), py - (a[1] + t * dy))
 
 
+def project_onto(path, px, py):
+    """Arc length along the path at the nearest point to (px, py), and that distance."""
+    best_d, best_s = 1e18, 0.0
+    cum = 0.0
+    for i in range(1, len(path)):
+        ax, ay = path[i - 1]
+        bx, by = path[i]
+        dx, dy = bx - ax, by - ay
+        l2 = dx * dx + dy * dy
+        seg = math.sqrt(l2)
+        if seg <= 0:
+            continue
+        u = ((px - ax) * dx + (py - ay) * dy) / l2
+        u = max(0.0, min(1.0, u))
+        qx, qy = ax + u * dx, ay + u * dy
+        d = math.hypot(px - qx, py - qy)
+        if d < best_d:
+            best_d, best_s = d, cum + u * seg
+        cum += seg
+    return best_s, best_d
+
+
+def fit_mileage(path, anchors):
+    """Mileage as a straight-line fit against distance along the path.
+
+    The app interpolates chainage linearly along a part, so the honest mapping is a straight
+    line - and every anchored place on the ELR is one observation of it. That also decides the
+    part's declared start and end: the fit evaluated at the two ends of the geometry. A built
+    line's chainage then agrees with the places on it, which is exactly what a mileage span
+    copied from the model's own segments did not.
+
+    Returns (slope miles/metre, intercept miles, worst residual in metres, points used).
+    """
+    pairs = []
+    for (dist, ax, ay) in anchors:
+        if ax is None:
+            continue
+        s, d = project_onto(path, ax, ay)
+        if d <= FIT_NEAR_M:
+            pairs.append((s, dist))
+    if len(pairs) < 2:
+        return None
+    n = float(len(pairs))
+    sx = sum(p[0] for p in pairs)
+    sy = sum(p[1] for p in pairs)
+    sxx = sum(p[0] * p[0] for p in pairs)
+    sxy = sum(p[0] * p[1] for p in pairs)
+    denom = n * sxx - sx * sx
+    if abs(denom) < 1e-9:
+        return None
+    slope = (n * sxy - sx * sy) / denom
+    intercept = (sy - slope * sx) / n
+    worst = 0.0
+    for (s, dist) in pairs:
+        worst = max(worst, abs((slope * s + intercept - dist) * 1609.344))
+    return slope, intercept, worst, len(pairs)
+
+
 def build(src, tol):
     segments = load_segments(src)
     elrs = load_elrs(src)
@@ -302,29 +362,13 @@ def build(src, tol):
             rejected.append(elr)
             why["collapsed"] = why.get("collapsed", 0) + 1
             continue
-        length = sum(math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1])
-                     for i in range(1, len(pts)))
-        span = abs(route["end"] - route["start"]) * 1609.344
-        if span < 50:
-            rejected.append(elr)
-            why["too short to be a line"] = why.get("too short to be a line", 0) + 1
-            continue
-        if abs(length - span) > max(LENGTH_SLACK_M, span * LENGTH_TOLERANCE):
-            rejected.append(elr)
-            why["length does not match mileage"] = why.get("length does not match mileage", 0) + 1
-            continue
-        # The model can stop short of the mileage the ELR claims. Carry the line on to the
-        # outermost anchored place, provided the shortfall is small, so no station is dragged
-        # to the end of the line; a bigger shortfall means this is not the right geometry.
-        mine = [a[0] for a in anchors.get(elr, ())]
         # The line must actually pass the places anchored on it. A mile apart in mileage but
         # in the wrong county is what a path through the wrong segments looks like.
         far = []
         for (dist, ax, ay) in anchors.get(elr, ()):
             if ax is None:
                 continue
-            best = min(seg_distance(ax, ay, pts[i - 1], pts[i])
-                       for i in range(1, len(pts)))
+            best = min(seg_distance(ax, ay, pts[i - 1], pts[i]) for i in range(1, len(pts)))
             if best > ANCHOR_NEAR_M:
                 far.append((best, dist))
         if far:
@@ -332,33 +376,53 @@ def build(src, tol):
             why["a line that misses its own stations"] = \
                 why.get("a line that misses its own stations", 0) + 1
             continue
-        need_lo = min([route["start"]] + [d for d in mine if d < route["start"]])
-        need_hi = max([route["end"]] + [d for d in mine if d > route["end"]])
-        if (route["start"] - need_lo) > END_TOLERANCE_MI or \
-                (need_hi - route["end"]) > END_TOLERANCE_MI:
+
+        # Chainage comes from the places on the line, not from a mileage span copied from the
+        # segments. Each anchored place is projected onto the geometry and mileage is fitted
+        # against distance along it; the part's range is that fit at its two ends.
+        fit = fit_mileage(pts, anchors.get(elr, []))
+        if fit is not None and fit[0] < 0:
+            pts = list(reversed(pts))
+            fit = fit_mileage(pts, anchors.get(elr, []))
+        if fit is None:
+            # No places to fit against - a freight line, a yard connection. The mileage span
+            # of the ELR's own segments in the path is the only evidence there is, and it is
+            # what this used before, so fall back to it rather than keeping the shipped line.
+            slope = intercept = worst = None
+            used = 0
+        else:
+            slope, intercept, worst, used = fit
+        if fit is not None and worst > FIT_WORST_M:
             rejected.append(elr)
-            why["an anchored place lies beyond the modelled range"] = \
-                why.get("an anchored place lies beyond the modelled range", 0) + 1
+            why["the mileage does not fit the places on the line"] = \
+                why.get("the mileage does not fit the places on the line", 0) + 1
             continue
-        if need_lo < route["start"]:
-            pts = extend_to(pts, (route["start"] - need_lo) * 1609.344, True)
-            route["start"] = need_lo
-            length = sum(math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1])
-                         for i in range(1, len(pts)))
-            span = abs(route["end"] - route["start"]) * 1609.344
-        if need_hi > route["end"]:
-            pts = extend_to(pts, (need_hi - route["end"]) * 1609.344, False)
-            route["end"] = need_hi
-            length = sum(math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1])
-                         for i in range(1, len(pts)))
-            span = abs(route["end"] - route["start"]) * 1609.344
+
+        length = sum(math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1])
+                     for i in range(1, len(pts)))
+        if fit is not None:
+            fitted_lo = intercept
+            fitted_hi = slope * length + intercept
+            route["start"] = min(fitted_lo, fitted_hi)
+            route["end"] = max(fitted_lo, fitted_hi)
+        span = abs(route["end"] - route["start"]) * 1609.344
+        if span < 50:
+            rejected.append(elr)
+            why["too short to be a line"] = why.get("too short to be a line", 0) + 1
+            continue
+        if abs(length - span) > max(LENGTH_SLACK_M, span * LENGTH_TOLERANCE):
+            rejected.append(elr)
+            why["length does not match the fitted mileage"] = \
+                why.get("length does not match the fitted mileage", 0) + 1
+            continue
         if route["foreign"] > max(6, len(route["chain"]) // 4):
             rejected.append(elr)
             why["borrowed too much of another ELR"] = \
                 why.get("borrowed too much of another ELR", 0) + 1
             continue
         built[elr] = {"start": route["start"], "end": route["end"], "pts": pts,
-                      "length": length, "span": span, "segments": len(route["chain"])}
+                      "length": length, "span": span, "segments": len(route["chain"]),
+                      "fit": worst if worst is not None else -1.0, "anchors": used}
 
     total = sum(len(v["pts"]) for v in built.values())
     print("built %d ELRs, %d points" % (len(built), total))
