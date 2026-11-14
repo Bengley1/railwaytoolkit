@@ -34,7 +34,7 @@ sys.path.insert(0, HERE)
 from make_track_detail import GRID, iter_records, read_dbf, douglas_peucker  # noqa: E402
 
 TOLERANCE_M = 5.0
-LENGTH_TOLERANCE = 0.02
+LENGTH_TOLERANCE = 0.01
 LENGTH_SLACK_M = 250.0
 ANCHOR_NEAR_M = 120.0
 FIT_NEAR_M = 120.0        # an anchor this close to the line fits the mileage
@@ -42,6 +42,8 @@ FIT_WORST_M = 250.0       # and the fit must then explain every anchor this well
 NODE_M = 8.0              # endpoints this close are one node
 END_TOLERANCE_MI = 0.35   # a built line may stop where the model stops, this close to the ELR's ends
 SIDING_COST = 400.0       # metres of "cost" added for each non-running segment
+SHIPPED_NEAR_M = 40.0        # a rebuilt part must stay this close to the shipped railway
+FOREIGN_CAP_M = 150.0       # a leg may use this much of another ELR, no more
 FOREIGN_FACTOR = 6.0      # a metre of another ELR's track costs this many
 SECTION_GAP_MI = 0.5      # a mileage jump this big means another railway
 SIDING_COST_WALK = 400.0  # cost of a segment that is not a running line
@@ -446,6 +448,13 @@ def build_route_guided(elr, section, adj, nodes, lo, hi, anchors):
         leg = route_between(adj, elr, cur, goal_set)
         if leg is None:
             return None
+        # A joining piece at pointwork is metres; a hundred metres of another ELR's track is
+        # the walk taking a different route, and that shows up later as geometry longer than
+        # the mileage it claims to cover, which moves every place on the line.
+        leg_len = sum(s["_len"] for (_, _, s) in leg)
+        foreign = sum(s["_len"] for (_, _, s) in leg if s["elr"] != elr)
+        if leg_len > 0 and foreign > max(FOREIGN_CAP_M, 0.03 * leg_len):
+            return None
         chain.extend(leg)
         if target is None:
             cur = chain[-1][1] if chain else cur
@@ -462,10 +471,64 @@ def build_route_guided(elr, section, adj, nodes, lo, hi, anchors):
             "foreign": sum(1 for (_, _, s) in chain if s["elr"] != elr)}
 
 
+def load_shipped():
+    """The line data that ships, by ELR code, as lists of points."""
+    out = {}
+    path = os.path.join(ASSETS, "linedata_gb.txt")
+    if not os.path.exists(path):
+        return out
+    cur = None
+    for line in open(path, encoding="latin-1"):
+        line = line.rstrip("\n")
+        if line.startswith("PLINE"):
+            f = line.split()
+            cur = {"start": float(f[2]), "end": float(f[3]), "pts": []}
+            out.setdefault(f[1].split("_")[0], []).append(cur)
+            continue
+        if cur is None or not line.strip() or line.startswith("#"):
+            continue
+        try:
+            x, y = [float(v) for v in line.split(",")]
+        except ValueError:
+            continue
+        cur["pts"].append((x, y))
+    return out
+
+
+def near_shipped(pts, shipped, limit):
+    """How far the built line strays from the railway that ships today.
+
+    Replacing a line is only safe if it is the same railway: same corridor, better geometry.
+    Where the builder chose a different road - MLN1 went thirty kilometres astray - the part is
+    not a refinement, it is a different route, and every place on it would move with it.
+    """
+    if not shipped:
+        return 1e9, None
+    worst = 0.0
+    best_part = None
+    for (x, y) in pts[::2]:
+        best = 1e18
+        best_here = None
+        for part in shipped:
+            for i in range(1, len(part["pts"])):
+                d = seg_distance(x, y, part["pts"][i - 1], part["pts"][i])
+                if d < best:
+                    best, best_here = d, part
+            if best < worst:
+                break
+        if best < 1e18 and (best_part is None or best < worst):
+            best_part = best_here
+        worst = max(worst, best)
+        if worst > limit * 3:
+            return worst, best_part
+    return worst, best_part
+
+
 def build(src, tol):
     segments = load_segments(src)
     elrs = load_elrs(src)
     anchors = load_anchors()
+    shipped = load_shipped()
 
     print("segments %d   ELR records %d" % (len(segments), len(elrs)))
     by_elr = {}
@@ -537,12 +600,7 @@ def build(src, tol):
             # With the walk forced through the stations, the mileage they carry can be trusted
             # to describe this geometry: the part's range is the fit at its two ends, and the
             # check is that the same fit explains every anchor to within FIT_WORST_M.
-            if fit is not None:
-                a = intercept
-                b = slope * length + intercept
-                start_mi, end_mi = min(a, b), max(a, b)
-            else:
-                start_mi, end_mi = lo, hi
+            start_mi, end_mi = lo, hi
             span = abs(end_mi - start_mi) * 1609.344
             if span < 50:
                 failed = "too short to be a line"
@@ -551,10 +609,21 @@ def build(src, tol):
             # comparing the fitted span against the geometry's length double-counts it, and
             # rejected lines that the places agreed with. It is still the only check available
             # where there are no places to fit against.
-            if fit is None and abs(length - span) > max(LENGTH_SLACK_M,
-                                                         span * LENGTH_TOLERANCE):
-                failed = "length does not match the mileage"
+            # The check the shipped data passes: a part's geometry must be as long as its
+            # mileage span says, or its places do not sit where their mileage puts them.
+            if abs(length - span) > max(LENGTH_SLACK_M, span * LENGTH_TOLERANCE):
+                failed = "geometry is not the length its mileage says"
                 break
+            stray, ship_part = near_shipped(pts, shipped.get(elr, []), SHIPPED_NEAR_M)
+            if stray > SHIPPED_NEAR_M or ship_part is None:
+                failed = "a different route from the one that ships"
+                break
+            # Same railway, so keep the mileage range it ships with. Recomputing it - from the
+            # section's own span, or from a fit against the anchors - moved places by hundreds
+            # of metres even where the geometry was identical, because the mapping changed
+            # under them. Refining the geometry must not move the chainage.
+            start_mi, end_mi = ship_part["start"], ship_part["end"]
+            span = abs(end_mi - start_mi) * 1609.344
             parts.append({"start": start_mi, "end": end_mi, "pts": pts,
                           "length": length, "span": span,
                           "segments": len(route["chain"]),
