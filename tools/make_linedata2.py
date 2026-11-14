@@ -36,7 +36,7 @@ from make_track_detail import GRID, iter_records, read_dbf, douglas_peucker  # n
 TOLERANCE_M = 5.0
 LENGTH_TOLERANCE = 0.02
 LENGTH_SLACK_M = 250.0
-ANCHOR_NEAR_M = 250.0
+ANCHOR_NEAR_M = 120.0
 FIT_NEAR_M = 120.0        # an anchor this close to the line fits the mileage
 FIT_WORST_M = 250.0       # and the fit must then explain every anchor this well   # a station must lie this close to its line
 NODE_M = 8.0              # endpoints this close are one node
@@ -360,6 +360,108 @@ def sections_of(segments, gap_mi=SECTION_GAP_MI):
     return out
 
 
+def node_near(nodes, section, px, py):
+    """The section endpoint nearest a place: a station snapped onto the track it stands on."""
+    best, best_node = 1e18, None
+    for s in section:
+        for node in (s["_a"], s["_b"]):
+            x, y = nodes.xy[node]
+            d = math.hypot(x - px, y - py)
+            if d < best:
+                best, best_node = d, node
+    return best_node
+
+
+def route_between(adj, elr, start_node, goal_nodes):
+    """Shortest sensible path from one node to any of several, preferring this ELR's track."""
+    if start_node in goal_nodes:
+        return []
+    best = {start_node: 0.0}
+    prev = {}
+    pq = [(0.0, start_node)]
+    heapq.heapify(pq)
+    reached = None
+    while pq:
+        cost, node = heapq.heappop(pq)
+        if cost > best.get(node, 1e18):
+            continue
+        if node in goal_nodes:
+            reached = node
+            break
+        for (other, s) in adj.get(node, ()):
+            step = s["_len"] * (1.0 if s["elr"] == elr else FOREIGN_FACTOR)
+            if not is_running(s["track"]):
+                step += SIDING_COST_WALK
+            nc = cost + step
+            if nc < best.get(other, 1e18):
+                best[other] = nc
+                prev[other] = (node, s)
+                heapq.heappush(pq, (nc, other))
+    if reached is None:
+        return None
+    chain = []
+    node = reached
+    while node in prev:
+        parent, s = prev[node]
+        chain.append((parent, node, s))
+        node = parent
+    chain.reverse()
+    return chain
+
+
+def build_route_guided(elr, section, adj, nodes, lo, hi, anchors):
+    """Walk the ELR through its own stations, in mileage order.
+
+    A shortest-path walk answers "how do I get from one end of this ELR to the other", and in
+    a model that holds every road - Up, Down, loops, goods - it will happily answer with a
+    different corridor that happens to be shorter. MLN1 came out 30 km from Bristol Temple
+    Meads that way. The railway is the path that serves its stations, so the stations are used
+    as waypoints: the walk is forced through each one in turn, and only the legs between them
+    are left to the graph.
+    """
+    ends = []
+    for s in section:
+        low, high = min(s["a"], s["b"]), max(s["a"], s["b"])
+        node_lo = s["_a"] if s["a"] <= s["b"] else s["_b"]
+        node_hi = s["_b"] if s["b"] >= s["a"] else s["_a"]
+        ends.append((node_lo, node_hi, low, high, s))
+
+    seeds = [e[0] for e in ends if abs(e[2] - lo) <= END_TOLERANCE_MI]
+    goals = {e[1] for e in ends if abs(e[3] - hi) <= END_TOLERANCE_MI}
+    if not seeds or not goals:
+        return None
+
+    stops = []
+    for (dist, ax, ay) in sorted(anchors, key=lambda a: a[0]):
+        if ax is None or not (lo - 0.01 <= dist <= hi + 0.01):
+            continue
+        node = node_near(nodes, section, ax, ay)
+        if node is not None:
+            stops.append(node)
+
+    cur = seeds[0]
+    chain = []
+    for target in stops + [None]:
+        goal_set = goals if target is None else {target}
+        leg = route_between(adj, elr, cur, goal_set)
+        if leg is None:
+            return None
+        chain.extend(leg)
+        if target is None:
+            cur = chain[-1][1] if chain else cur
+        else:
+            cur = target
+    if not chain:
+        return None
+    own_spans = [s for (_, _, s) in chain if s["elr"] == elr]
+    if not own_spans:
+        return None
+    return {"chain": chain,
+            "start": min(min(s["a"], s["b"]) for s in own_spans),
+            "end": max(max(s["a"], s["b"]) for s in own_spans),
+            "foreign": sum(1 for (_, _, s) in chain if s["elr"] != elr)}
+
+
 def build(src, tol):
     segments = load_segments(src)
     elrs = load_elrs(src)
@@ -387,7 +489,10 @@ def build(src, tol):
         for section in sections_of(segs):
             lo = min(min(s["a"], s["b"]) for s in section)
             hi = max(max(s["a"], s["b"]) for s in section)
-            route = build_route(elr, section, adj, nodes, lo, hi)
+            route = build_route_guided(elr, section, adj, nodes, lo, hi,
+                                       anchors.get(elr, []))
+            if route is None:
+                route = build_route(elr, section, adj, nodes, lo, hi)
             if route is None:
                 failed = "no connected path"
                 break
@@ -429,27 +534,26 @@ def build(src, tol):
 
             length = sum(math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1])
                          for i in range(1, len(pts)))
-            # The declared range is the section's own mileage, because that is what the model
-            # says this stretch of railway covers. The places on it then have to agree with
-            # that mapping: a place at mile X must sit at distance (X - start) of the line.
-            start_mi, end_mi = lo, hi
-            if length > 0:
-                for (dist, ax, ay) in mine:
-                    s, d = project_onto(pts, ax, ay)
-                    if d > FIT_NEAR_M:
-                        continue
-                    predicted = start_mi + (end_mi - start_mi) * (s / length)
-                    if abs(predicted - dist) * 1609.344 > FIT_WORST_M:
-                        failed = "the places do not agree with the mileage"
-                        break
-                if failed:
-                    break
+            # With the walk forced through the stations, the mileage they carry can be trusted
+            # to describe this geometry: the part's range is the fit at its two ends, and the
+            # check is that the same fit explains every anchor to within FIT_WORST_M.
+            if fit is not None:
+                a = intercept
+                b = slope * length + intercept
+                start_mi, end_mi = min(a, b), max(a, b)
+            else:
+                start_mi, end_mi = lo, hi
             span = abs(end_mi - start_mi) * 1609.344
             if span < 50:
                 failed = "too short to be a line"
                 break
-            if abs(length - span) > max(LENGTH_SLACK_M, span * LENGTH_TOLERANCE):
-                failed = "length does not match the fitted mileage"
+            # With anchored places the residual check above is the real test of the mapping:
+            # comparing the fitted span against the geometry's length double-counts it, and
+            # rejected lines that the places agreed with. It is still the only check available
+            # where there are no places to fit against.
+            if fit is None and abs(length - span) > max(LENGTH_SLACK_M,
+                                                         span * LENGTH_TOLERANCE):
+                failed = "length does not match the mileage"
                 break
             parts.append({"start": start_mi, "end": end_mi, "pts": pts,
                           "length": length, "span": span,
