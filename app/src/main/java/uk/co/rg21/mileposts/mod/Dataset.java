@@ -27,6 +27,8 @@ public final class Dataset {
             "linedata_gb.txt", "waypoints_gb.txt", "features_gb.txt", "places_gb.txt",
             "speeds_gb.txt", "maxspeed_gb.txt", "lineruns_gb.txt",
             "tiploc_junctions_gb.txt",
+            // the track model is data too: a change to it must invalidate the same caches
+            "trackdetail_gb.bin", "tracknodes_gb.bin", "mileageposts_gb.bin",
     };
 
     /** Where the fingerprint of the last run is kept. */
