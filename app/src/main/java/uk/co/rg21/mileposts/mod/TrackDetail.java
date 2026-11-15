@@ -359,7 +359,7 @@ public final class TrackDetail {
      * saves more than it costs.
      */
     private void stitchLooseEnds() {
-        final float reach = 35f;
+        final float reach = 100f;      // see the alignment test below: long joins must be exact
         java.util.HashMap<Integer, Integer> onlyLink = new java.util.HashMap<>();
         java.util.HashMap<Integer, Integer> hits = new java.util.HashMap<>();
         for (int i = 0; i < count; i++) {
@@ -408,8 +408,13 @@ public final class TrackDetail {
                 if (l2 < 0.5f) continue;
                 ox2 /= l2;
                 oy2 /= l2;
-                // facing each other, and pointing the same way along the railway
-                if (ox * ox2 + oy * oy2 > -0.5f) continue;
+                // Facing each other and pointing the same way along the railway. A short gap
+                // can be joined when the ends are roughly aligned; a longer one only when they
+                // are all but exactly in line, because at Derby there are eleven loose ends
+                // inside 300 m of London Road Junction and three pairs 60-90 m apart. Joining
+                // the wrong two of those would put a route across the wrong tracks.
+                float facing = ox * ox2 + oy * oy2;
+                if (d <= 35f ? facing > -0.5f : facing > -0.85f) continue;
                 float along = Math.abs((dx * ox + dy * oy));
                 if (along < d * 0.5f) continue;      // not in line with the track
                 pairs.add(new float[]{node, other, d});

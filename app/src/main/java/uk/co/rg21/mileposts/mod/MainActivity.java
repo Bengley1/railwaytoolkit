@@ -4683,9 +4683,19 @@ public class MainActivity extends Activity implements LocationListener {
     }
 
     /** Names for the simulation type-ahead: stations, junctions and added locations. */
+    /**
+     * Suggestions for the simulation dialog, each with the line it is on and its mileage.
+     *
+     * <p>A station name is not unique: it can sit on two ELRs, one either side of a junction, and
+     * the simulation needs the one on the right line. Showing only the name meant only one of
+     * them could ever be picked. Every copy is listed now, labelled with its ELR and mileage, and
+     * the label chosen is remembered so the exact place is used rather than the first match by
+     * name.
+     */
     private java.util.ArrayList<String> nameSuggestions(String q) {
         java.util.ArrayList<String> out = new java.util.ArrayList<>();
         String needle = q == null ? "" : q.trim().toLowerCase();
+        suggestionPicks.clear();
         if (data == null || needle.isEmpty()) return out;
         java.util.ArrayList<String> exact = new java.util.ArrayList<>();
         java.util.ArrayList<String> byCode = new java.util.ArrayList<>();
@@ -4696,19 +4706,23 @@ public class MainActivity extends Activity implements LocationListener {
             String lower = w.name.toLowerCase();
             String crs = crsOf(w).toLowerCase();
             boolean nameHit = lower.contains(needle);
-            boolean codeHit = !crs.isEmpty()
-                    && (crs.equals(needle) || crs.startsWith(needle));
+            boolean codeHit = !crs.isEmpty() && (crs.equals(needle) || crs.startsWith(needle));
             if (!nameHit && !codeHit) continue;
-            if (crs.equals(needle)) exact.add(w.name);
-            else if (codeHit) byCode.add(w.name);
-            else if (lower.startsWith(needle)) byName.add(w.name);
-            else loose.add(w.name);
+            String label = w.name;
+            if (w.line != null && !w.line.isEmpty()) {
+                label = label + "  \u00b7  " + w.line + " " + mileageShort(w.dist);
+            }
+            suggestionPicks.put(label, w);
+            if (crs.equals(needle)) exact.add(label);
+            else if (codeHit) byCode.add(label);
+            else if (lower.startsWith(needle)) byName.add(label);
+            else loose.add(label);
         }
         for (java.util.ArrayList<String> group : java.util.Arrays.asList(
                 exact, byCode, byName, loose)) {
             for (String label : group) {
                 if (!out.contains(label)) out.add(label);
-                if (out.size() >= 8) return out;
+                if (out.size() >= 20) return out;
             }
         }
         if (features != null && features.loaded) {
@@ -4716,12 +4730,32 @@ public class MainActivity extends Activity implements LocationListener {
                 if (f.name.isEmpty()) continue;
                 if (f.type != RailFeatures.JUNCTION && f.type != RailFeatures.SIGNAL_BOX) continue;
                 if (!f.name.toLowerCase().contains(needle)) continue;
-                if (!out.contains(f.name)) out.add(f.name);
-                if (out.size() >= 8) return out;
+                String label = f.name + "  \u00b7  "
+                        + (f.type == RailFeatures.JUNCTION ? "junction" : "signal box");
+                RailData.Wpt fw = new RailData.Wpt();
+                fw.name = f.name;
+                fw.x = f.x;
+                fw.y = f.y;
+                fw.group = "G02";
+                Locator.Pos lp = Locator.locateXY(data, f.x, f.y);
+                fw.line = lp.valid ? lp.line : "";
+                fw.dist = lp.valid ? lp.dist : 0f;
+                suggestionPicks.put(label, fw);
+                if (!out.contains(label)) out.add(label);
+                if (out.size() >= 20) return out;
             }
         }
         return out;
     }
+
+    /** Mileage for a suggestion label, kept short: 15.32 rather than 15.3200001. */
+    private static String mileageShort(float dist) {
+        return String.format(java.util.Locale.UK, "%.2f", dist);
+    }
+
+    /** The waypoint behind each suggestion label currently on offer. */
+    private final java.util.HashMap<String, RailData.Wpt> suggestionPicks =
+            new java.util.HashMap<>();
 
     /** "Tamworth [TAM]" -> "Tamworth" so the lookup matches by name. */
     private static String plainName(String s) {
@@ -4731,7 +4765,10 @@ public class MainActivity extends Activity implements LocationListener {
         return v;
     }
 
-    /** Simulation setup: speed, from/to, and whether to plan a route. */
+    /** The places chosen for a simulation, kept as places rather than as text. */
+    private RailData.Wpt simFromWpt, simToWpt;
+
+    /** Simulation setup: from, to, and whether to plan a route. */
     private void showSimulationDialog() {
         final float dp = getResources().getDisplayMetrics().density;
         int pad = (int) (16 * dp);
@@ -4740,41 +4777,23 @@ public class MainActivity extends Activity implements LocationListener {
         box.setOrientation(android.widget.LinearLayout.VERTICAL);
         box.setPadding(pad, pad, pad, pad);
 
-        final android.widget.AutoCompleteTextView fromBox =
-                new android.widget.AutoCompleteTextView(this);
-        fromBox.setHint("From (blank = your position)");
-        fromBox.setThreshold(2);
-        final android.widget.ArrayAdapter<String> fromAd =
-                new NoFilterAdapter(this, new java.util.ArrayList<String>());
-        fromBox.setAdapter(fromAd);
-        fromBox.addTextChangedListener(new android.text.TextWatcher() {
-            public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
-            public void onTextChanged(CharSequence s, int a, int b, int c) {
-                fromAd.clear();
-                fromAd.addAll(nameSuggestions(s.toString()));
-                fromAd.notifyDataSetChanged();
-            }
-            public void afterTextChanged(android.text.Editable s) { }
-        });
-        box.addView(fromBox);
+        final android.widget.Button fromBtn = new android.widget.Button(this);
+        fromBtn.setAllCaps(false);
+        fromBtn.setText("From: your position");
+        fromBtn.setOnClickListener(v -> showPlacePicker("Start from", w -> {
+            simFromWpt = w;
+            fromBtn.setText("From: " + placeLabel(w));
+        }));
+        box.addView(fromBtn);
 
-        final android.widget.AutoCompleteTextView toBox =
-                new android.widget.AutoCompleteTextView(this);
-        toBox.setHint("To (start typing a station or junction)");
-        toBox.setThreshold(2);
-        final android.widget.ArrayAdapter<String> toAd =
-                new NoFilterAdapter(this, new java.util.ArrayList<String>());
-        toBox.setAdapter(toAd);
-        toBox.addTextChangedListener(new android.text.TextWatcher() {
-            public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
-            public void onTextChanged(CharSequence s, int a, int b, int c) {
-                toAd.clear();
-                toAd.addAll(nameSuggestions(s.toString()));
-                toAd.notifyDataSetChanged();
-            }
-            public void afterTextChanged(android.text.Editable s) { }
-        });
-        box.addView(toBox);
+        final android.widget.Button toBtn = new android.widget.Button(this);
+        toBtn.setAllCaps(false);
+        toBtn.setText("To: choose a place");
+        toBtn.setOnClickListener(v -> showPlacePicker("Go to", w -> {
+            simToWpt = w;
+            toBtn.setText("To: " + placeLabel(w));
+        }));
+        box.addView(toBtn);
 
         final android.widget.CheckBox planBox = new android.widget.CheckBox(this);
         planBox.setText("Plan a route for the simulation");
@@ -4785,12 +4804,160 @@ public class MainActivity extends Activity implements LocationListener {
                 .setTitle("Simulate run")
                 .setView(box)
                 .setPositiveButton("Start", (d, w) -> {
-                    // always from a stand: the power/brake lever does the rest
-                    beginSimulation(plainName(fromBox.getText().toString()),
-                            plainName(toBox.getText().toString()), 0f, planBox.isChecked());
+                    if (simToWpt == null) {
+                        showMessage("Choose where to finish");
+                        return;
+                    }
+                    beginSimulation(simFromWpt, simToWpt, 0f, planBox.isChecked());
                 })
                 .setNegativeButton("Cancel", null)
                 .show();
+    }
+
+    /** "Crewe [CRE]  ·  LEC5 36.42" — enough to tell two copies of a name apart. */
+    private String placeLabel(RailData.Wpt w) {
+        StringBuilder sb = new StringBuilder(w.name);
+        if (w.line != null && !w.line.isEmpty()) {
+            sb.append("  \u00b7  ").append(w.line).append(' ').append(mileageShort(w.dist));
+        }
+        return sb.toString();
+    }
+
+    /**
+     * A searchable list of places, each with the line and mileage it is on.
+     *
+     * <p>A name alone is not enough: Crewe exists on several ELRs, and the simulation has to
+     * start from the right one. Every copy is listed with its line and mileage, so the choice
+     * is made by the person rather than guessed from the name.
+     */
+    private void showPlacePicker(String title, java.util.function.Consumer<RailData.Wpt> onPick) {
+        final float dp = getResources().getDisplayMetrics().density;
+        int pad = (int) (14 * dp);
+
+        android.widget.LinearLayout box = new android.widget.LinearLayout(this);
+        box.setOrientation(android.widget.LinearLayout.VERTICAL);
+        box.setPadding(pad, pad, pad, 0);
+
+        final android.widget.EditText search = new android.widget.EditText(this);
+        search.setHint("Type a station, junction or code");
+        search.setSingleLine(true);
+        box.addView(search);
+
+        final android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        final android.widget.LinearLayout list = new android.widget.LinearLayout(this);
+        list.setOrientation(android.widget.LinearLayout.VERTICAL);
+        scroll.addView(list);
+        android.widget.LinearLayout.LayoutParams slp = new android.widget.LinearLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT, (int) (360 * dp));
+        box.addView(scroll, slp);
+
+        final android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this)
+                .setTitle(title)
+                .setView(box)
+                .setNegativeButton("Cancel", null)
+                .create();
+
+        final Runnable fill = new Runnable() {
+            @Override
+            public void run() {
+                String q = search.getText().toString().trim().toLowerCase();
+                list.removeAllViews();
+                if (q.isEmpty()) {
+                    android.widget.TextView hint = new android.widget.TextView(MainActivity.this);
+                    hint.setText("Type to search. Each place is listed with the line it is on.");
+                    hint.setTextColor(0xFF9AA1A8);
+                    hint.setPadding(0, (int) (10 * dp), 0, 0);
+                    list.addView(hint);
+                    return;
+                }
+                if (data == null) return;
+                int shown = 0;
+                for (RailData.Wpt w : data.wpts) {
+                    if (w.name == null || w.name.isEmpty()) continue;
+                    String lower = w.name.toLowerCase();
+                    String crs = crsOf(w).toLowerCase();
+                    if (!lower.contains(q) && !crs.startsWith(q)) continue;
+                    list.addView(pickRow(w, dialog, onPick));
+                    if (++shown >= 60) break;
+                }
+                if (features != null && features.loaded) {
+                    for (RailFeatures.Feature ft : features.items) {
+                        if (ft.name.isEmpty() || shown >= 60) continue;
+                        if (ft.type != RailFeatures.JUNCTION
+                                && ft.type != RailFeatures.SIGNAL_BOX) continue;
+                        if (!ft.name.toLowerCase().contains(q)) continue;
+                        RailData.Wpt fw = new RailData.Wpt();
+                        fw.name = ft.name;
+                        fw.x = ft.x;
+                        fw.y = ft.y;
+                        fw.group = "G02";
+                        Locator.Pos lp = Locator.locateXY(data, ft.x, ft.y);
+                        fw.line = lp.valid ? lp.line : "";
+                        fw.dist = lp.valid ? lp.dist : 0f;
+                        list.addView(pickRow(fw, dialog, onPick));
+                        shown++;
+                    }
+                }
+                if (shown == 0) {
+                    android.widget.TextView none = new android.widget.TextView(MainActivity.this);
+                    none.setText("Nothing matches");
+                    none.setTextColor(0xFF9AA1A8);
+                    none.setPadding(0, (int) (10 * dp), 0, 0);
+                    list.addView(none);
+                }
+            }
+        };
+        search.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            public void onTextChanged(CharSequence s, int a, int b, int c) { fill.run(); }
+            public void afterTextChanged(android.text.Editable s) { }
+        });
+        dialog.setOnShowListener(d -> {
+            fill.run();
+            search.requestFocus();
+        });
+        dialog.show();
+    }
+
+    /** One tappable row of the picker: the name, then the line, mileage and kind beneath it. */
+    private android.view.View pickRow(RailData.Wpt w, android.app.AlertDialog dialog,
+                                      java.util.function.Consumer<RailData.Wpt> onPick) {
+        final float dp = getResources().getDisplayMetrics().density;
+        android.widget.LinearLayout row = new android.widget.LinearLayout(this);
+        row.setOrientation(android.widget.LinearLayout.VERTICAL);
+        row.setPadding(0, (int) (8 * dp), 0, (int) (8 * dp));
+
+        android.widget.TextView name = new android.widget.TextView(this);
+        name.setText(w.name);
+        name.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 15f);
+        name.setTextColor(0xFFEDEFF2);
+        row.addView(name);
+
+        android.widget.TextView detail = new android.widget.TextView(this);
+        StringBuilder sb = new StringBuilder();
+        if (w.line != null && !w.line.isEmpty()) {
+            sb.append(w.line).append("   ").append(mileageShort(w.dist));
+        } else {
+            sb.append("no line");
+        }
+        if (w.group != null && !w.group.isEmpty()) sb.append("   ").append(groupName(w.group));
+        detail.setText(sb.toString());
+        detail.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f);
+        detail.setTextColor(0xFF6B7178);
+        row.addView(detail);
+
+        row.setOnClickListener(v -> {
+            onPick.accept(w);
+            dialog.dismiss();
+        });
+        return row;
+    }
+
+    private static String groupName(String g) {
+        if ("G01".equals(g)) return "station";
+        if ("G02".equals(g)) return "junction";
+        if ("G03".equals(g)) return "marker";
+        return g;
     }
 
     /** Interpolate a point at a chainage on one line, or null if unavailable. */
@@ -4894,7 +5061,8 @@ public class MainActivity extends Activity implements LocationListener {
         return new float[]{simPX[simPX.length - 1], simPY[simPY.length - 1]};
     }
 
-    private void beginSimulation(String fromText, String toText, float mph, boolean planRoute) {
+    private void beginSimulation(RailData.Wpt fromWpt, RailData.Wpt toWpt, float mph,
+                                 boolean planRoute) {
         if (data == null || RouteHolder.graph == null) {
             android.widget.Toast.makeText(this, "Network still loading",
                     android.widget.Toast.LENGTH_SHORT).show();
@@ -4906,16 +5074,10 @@ public class MainActivity extends Activity implements LocationListener {
             return;
         }
 
-        RailData.Wpt from = findStop(fromText);
-        if (!fromText.isEmpty() && from == null) {
-            android.widget.Toast.makeText(this, "Start not found: " + fromText,
-                    android.widget.Toast.LENGTH_SHORT).show();
-            return;
-        }
-        RailData.Wpt to = findStop(toText);
+        RailData.Wpt from = fromWpt;
+        RailData.Wpt to = toWpt;
         if (to == null) {
-            android.widget.Toast.makeText(this, "Destination not found: " + toText,
-                    android.widget.Toast.LENGTH_SHORT).show();
+            showMessage("No destination chosen");
             return;
         }
 
