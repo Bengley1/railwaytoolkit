@@ -451,7 +451,22 @@ public class MapView extends View {
             // tracks instead, crossing only at pointwork; the node chain is the fallback.
             float[] along = null;
             if (detail != null && detail.isLoaded() && r.nodes.length > 1) {
-                along = detail.routePath(g.nodeX(r.nodes[0]), g.nodeY(r.nodes[0]),
+                // The detailed route may start from the train, or from the first few nodes of
+                // the plan: the plan's node can be far from any modelled track, and starting
+                // there lost the detail for the whole route.
+                int extra = Math.min(6, r.nodes.length);
+                int base = pos != null && pos.valid ? 2 : 0;
+                float[] starts = new float[(extra + (base > 0 ? 1 : 0)) * 2];
+                int n = 0;
+                if (base > 0) {
+                    starts[n++] = pos.x;
+                    starts[n++] = pos.y;
+                }
+                for (int i = 0; i < extra; i++) {
+                    starts[n++] = g.nodeX(r.nodes[i]);
+                    starts[n++] = g.nodeY(r.nodes[i]);
+                }
+                along = detail.routePath(starts,
                         g.nodeX(r.nodes[r.nodes.length - 1]),
                         g.nodeY(r.nodes[r.nodes.length - 1]), dirPref, classPref);
             }

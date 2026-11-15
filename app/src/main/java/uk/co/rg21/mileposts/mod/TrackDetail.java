@@ -545,6 +545,67 @@ public final class TrackDetail {
      * @param classPref a road class from {@link #CLASS_NAMES}, or 0 for any
      */
     public float[] routePath(float sx, float sy, float gx, float gy, int dirPref, int classPref) {
+        return routePath(new float[]{sx, sy}, gx, gy, dirPref, classPref);
+    }
+
+    /**
+     * The same, allowed to start from any of several points.
+     *
+     * <p>The plan's first node is on the ELR network, which is not the same thing as being on
+     * the detailed tracks: at Crewe it was 5.6 km from any of them, so the drawing gave up and
+     * fell back to the centre line for the whole route. Several candidates are offered instead -
+     * the train's own position first, then the first few nodes of the plan - and the search may
+     * start at whichever of them is actually on a track.
+     *
+     * @param starts x,y pairs
+     */
+    /**
+     * The two nodes of the track nearest a point, or null.
+     *
+     * <p>Looking for the nearest node was the wrong question: a point in the middle of a long
+     * track is hundreds of metres from either of its ends, and the route then reported no start
+     * and fell back to the centre line. The nearest track is found first, and its ends are what
+     * the search is given.
+     */
+    private int[] nearestTrackEnds(float x, float y, float reach) {
+        if (!loaded || endA == null) return null;
+        int c0 = Math.max(0, (int) ((x - reach - originX - gridX0) / cell));
+        int c1 = Math.min(cols - 1, (int) ((x + reach - originX - gridX0) / cell));
+        int r0 = Math.max(0, (int) ((y - reach - originY - gridY0) / cell));
+        int r1 = Math.min(rows - 1, (int) ((y + reach - originY - gridY0) / cell));
+        if (c0 > c1 || r0 > r1) return null;
+        float best = reach;
+        int bestLink = -1;
+        for (int r = r0; r <= r1; r++) {
+            int rowBase = r * cols;
+            for (int c = c0; c <= c1; c++) {
+                int ci = rowBase + c;
+                for (int k = cellStart[ci]; k < cellStart[ci + 1]; k++) {
+                    int i = cellItems[k];
+                    int n = decode(i);
+                    if (n < 2) continue;
+                    for (int j = 1; j < n; j++) {
+                        float ax = xs[j - 1], ay = ys[j - 1];
+                        float bx = xs[j], by = ys[j];
+                        float dx = bx - ax, dy = by - ay;
+                        float l2 = dx * dx + dy * dy;
+                        float t = l2 <= 0 ? 0f
+                                : ((x - ax) * dx + (y - ay) * dy) / l2;
+                        t = Math.max(0f, Math.min(1f, t));
+                        float d = (float) Math.hypot(x - (ax + t * dx), y - (ay + t * dy));
+                        if (d < best) {
+                            best = d;
+                            bestLink = i;
+                        }
+                    }
+                }
+            }
+        }
+        if (bestLink < 0) return null;
+        return new int[]{endA[bestLink], endB[bestLink]};
+    }
+
+    public float[] routePath(float[] starts, float gx, float gy, int dirPref, int classPref) {
         if (!loaded) return null;
         buildGraph();
         // Any node near the destination will do. Aiming at one particular node took the
@@ -552,24 +613,43 @@ public final class TrackDetail {
         // back in again to reach the node that happened to be closest.
         boolean[] isGoal = new boolean[nodeCount];
         boolean anyGoal = false;
-        for (float reach : new float[]{120f, 200f, 400f}) {
-            for (int i = 0; i < nodeCount; i++) {
-                if (Math.hypot(nodeX[i] - gx, nodeY[i] - gy) <= reach) {
+        // The destination can be in the middle of a track as easily as at the end of one, so
+        // the nearest track's ends are the target, not nearby nodes.
+        int[] goalEnds = nearestTrackEnds(gx, gy, 400f);
+        if (goalEnds != null) {
+            for (int i : goalEnds) {
+                if (i >= 0) {
                     isGoal[i] = true;
                     anyGoal = true;
                 }
             }
-            if (anyGoal) break;      // tight enough to stop at the platform, not beyond it
+        }
+        if (!anyGoal) {
+            for (float reach : new float[]{120f, 200f, 400f}) {
+                for (int i = 0; i < nodeCount; i++) {
+                    if (Math.hypot(nodeX[i] - gx, nodeY[i] - gy) <= reach) {
+                        isGoal[i] = true;
+                        anyGoal = true;
+                    }
+                }
+                if (anyGoal) break;
+            }
         }
         if (!anyGoal) return null;
 
         // The route can start from a fix that is well off the line, so the window has to
         // be generous; it is only used to find the track to draw from.
-        int start = nearestNode(sx, sy, 1000f);
-        if (start < 0 || isGoal[start]) {
-            android.util.Log.d("TrackDetail", "route: no start near (" + Math.round(sx) + ","
-                    + Math.round(sy) + ") nearest=" + Math.round(nearestNodeDistance(sx, sy))
-                    + " m");
+        java.util.ArrayList<Integer> seeds = new java.util.ArrayList<>();
+        for (int i = 0; i + 1 < starts.length; i += 2) {
+            int[] ends = nearestTrackEnds(starts[i], starts[i + 1], 400f);
+            if (ends == null) continue;
+            for (int s : ends) {
+                if (s >= 0 && !isGoal[s] && !seeds.contains(s)) seeds.add(s);
+            }
+        }
+        if (seeds.isEmpty()) {
+            android.util.Log.d("TrackDetail", "route: no track within reach of any of "
+                    + (starts.length / 2) + " start points");
             return null;
         }
         int goal = -1;
@@ -583,10 +663,13 @@ public final class TrackDetail {
         int[] heapNodes = new int[n + 1];
         float[] heapCost = new float[n + 1];
         float heuristic = 1.6f;      // A* over a network: optimistic enough to stay fast
-        best[start] = 0f;
-        int heapSize = 1;
-        heapNodes[0] = start;
-        heapCost[0] = (float) Math.hypot(nodeX[start] - gx, nodeY[start] - gy);
+        int heapSize = 0;
+        for (int s : seeds) {
+            best[s] = 0f;
+            heapNodes[heapSize] = s;
+            heapCost[heapSize] = (float) Math.hypot(nodeX[s] - gx, nodeY[s] - gy);
+            heapSize++;
+        }
         while (heapSize > 0) {
             // pop the cheapest
             int top = 0;
@@ -668,7 +751,7 @@ public final class TrackDetail {
         // the caller falls back to the plain node chain.
         java.util.HashSet<Integer> seen = new java.util.HashSet<>();
         int guard = 0;
-        while (at != start) {
+        while (cameBy[at] != -1) {
             if (!seen.add(at) || ++guard > nodeCount * 2) {
                 android.util.Log.w("TrackDetail", "route reconstruction looped at node " + at);
                 return null;
@@ -693,7 +776,7 @@ public final class TrackDetail {
         }
 
         java.util.ArrayList<Float> out = new java.util.ArrayList<>();
-        int from = start;
+        int from = at;
         for (int link : links) {
             if (link < -1) {
                 // the gap itself, drawn as a straight step between the two ends
