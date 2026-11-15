@@ -427,6 +427,20 @@ public class MapView extends View {
 
     private float[] routeX, routeY;
 
+    /** Where the drawn route begins and ends, in metres from the train and the destination. */
+    private void logRouteEnds(RouteGraph g, RouteGraph.Route r) {
+        if (routeX == null || routeX.length < 2 || g == null || r == null) return;
+        int n = r.nodes.length;
+        float trainX = pos != null && pos.valid ? pos.x : g.nodeX(r.nodes[0]);
+        float trainY = pos != null && pos.valid ? pos.y : g.nodeY(r.nodes[0]);
+        double start = Math.hypot(routeX[0] - trainX, routeY[0] - trainY);
+        double end = Math.hypot(routeX[routeX.length - 1] - g.nodeX(r.nodes[n - 1]),
+                routeY[routeY.length - 1] - g.nodeY(r.nodes[n - 1]));
+        android.util.Log.d("TrackDetail", "route drawn: begins " + Math.round(start)
+                + " m from the train, ends " + Math.round(end) + " m from the destination, "
+                + routeX.length + " points");
+    }
+
     /** Highlight the planned route (world coordinates pulled from the graph). */
     public void setRoute(RouteGraph g, RouteGraph.Route r) {
         setRoute(g, r, 0);
@@ -496,6 +510,7 @@ public class MapView extends View {
                     routeY[i] = g.nodeY(r.nodes[i]);
                 }
             }
+            logRouteEnds(g, r);
         }
         invalidate();
     }

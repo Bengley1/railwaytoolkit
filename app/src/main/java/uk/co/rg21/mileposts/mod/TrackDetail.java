@@ -312,16 +312,22 @@ public final class TrackDetail {
         nodeX = java.util.Arrays.copyOf(nx, nodes);
         nodeY = java.util.Arrays.copyOf(ny, nodes);
 
-        int[] degree = new int[nodes + 1];
+        // Ends that stop a few metres apart and face each other are the same piece of railway:
+        // at Derby a running line stops and resumes 5.2 m further on with 0.1 m of sideways
+        // error, and without this the graph has a hole there and the route goes round. Ends
+        // merely alongside each other are left alone, so yard stubs stay stubs.
+        mergeAlignedEnds();
+
+        int[] degree = new int[nodeCount + 1];
         for (int i = 0; i < count; i++) {
             if (endA[i] < 0) continue;
             degree[endA[i]]++;
             if (endB[i] != endA[i]) degree[endB[i]]++;
         }
-        adjStart = new int[nodes + 1];
-        for (int i = 0; i < nodes; i++) adjStart[i + 1] = adjStart[i] + degree[i];
-        adjItems = new int[adjStart[nodes]];
-        int[] fill = java.util.Arrays.copyOf(adjStart, nodes);
+        adjStart = new int[nodeCount + 1];
+        for (int i = 0; i < nodeCount; i++) adjStart[i + 1] = adjStart[i] + degree[i];
+        adjItems = new int[adjStart[nodeCount]];
+        int[] fill = java.util.Arrays.copyOf(adjStart, nodeCount);
         for (int i = 0; i < count; i++) {
             if (endA[i] < 0) continue;
             adjItems[fill[endA[i]]++] = i;
@@ -345,8 +351,9 @@ public final class TrackDetail {
             android.util.Log.w("TrackDetail", "loose ends not joined: " + e);
         }
 
-        android.util.Log.d("TrackDetail", "track graph: " + nodes + " nodes, "
-                + count + " links, " + stitchCount + " joins across loose ends");
+        android.util.Log.d("TrackDetail", "track graph: " + nodeCount + " nodes, "
+                + count + " links, " + mergedEnds + " ends merged, "
+                + stitchCount + " joins across loose ends");
     }
 
     /** Joins between track ends that nearly meet, so a route can step across a small gap. */
@@ -354,6 +361,137 @@ public final class TrackDetail {
     private int[] stitchStart, stitchItems;
     private float[] stitchLen;
     private int stitchCount;
+
+    /** How many pairs of ends were treated as the same place. */
+    private int mergedEnds;
+
+    /**
+     * Merge track ends that stop a few metres apart, face each other and lie in line.
+     *
+     * <p>Not the same as joining whatever is nearest: two running lines three metres apart are
+     * parallel, not one line, and yard stubs end beside a track without being part of it. The
+     * test is that the two ends point at each other, that the gap is almost entirely along the
+     * track rather than across it, and that it is short.
+     */
+    private void mergeAlignedEnds() {
+        int n = nodeCount;
+        int[] parent = new int[n];
+        for (int i = 0; i < n; i++) parent[i] = i;
+
+        // degree, and the one link at each loose end
+        int[] deg = new int[n];
+        int[] only = new int[n];
+        java.util.Arrays.fill(only, -1);
+        for (int i = 0; i < count; i++) {
+            if (endA[i] < 0) continue;
+            deg[endA[i]]++;
+            only[endA[i]] = only[endA[i]] < 0 ? i : -2;
+            if (endB[i] != endA[i]) {
+                deg[endB[i]]++;
+                only[endB[i]] = only[endB[i]] < 0 ? i : -2;
+            }
+        }
+        // bucket loose ends on a 10 m grid and compare neighbouring cells
+        java.util.HashMap<Long, java.util.ArrayList<Integer>> grid = new java.util.HashMap<>();
+        for (int i = 0; i < n; i++) {
+            if (deg[i] != 1 || only[i] < 0) continue;
+            long key = ((long) Math.round(nodeX[i] / 10f) << 32)
+                    ^ (Math.round(nodeY[i] / 10f) & 0xFFFFFFFFL);
+            grid.computeIfAbsent(key, k -> new java.util.ArrayList<>()).add(i);
+        }
+        final float reach = 9f, sideways = 2.0f;
+        for (java.util.Map.Entry<Long, java.util.ArrayList<Integer>> e : grid.entrySet()) {
+            long key = e.getKey();
+            int gx = (int) (key >> 32), gy = (int) (key & 0xFFFFFFFFL);
+            for (int dx = -1; dx <= 1; dx++) {
+                for (int dy = -1; dy <= 1; dy++) {
+                    java.util.ArrayList<Integer> other =
+                            grid.get((((long) (gx + dx)) << 32) ^ ((gy + dy) & 0xFFFFFFFFL));
+                    if (other == null) continue;
+                    for (int a : e.getValue()) {
+                        float ax, ay;
+                        int la = only[a];
+                        int na = decode(la);
+                        if (na < 2) continue;
+                        if (endA[la] == a) {
+                            ax = xs[0] - xs[1];
+                            ay = ys[0] - ys[1];
+                        } else {
+                            ax = xs[na - 1] - xs[na - 2];
+                            ay = ys[na - 1] - ys[na - 2];
+                        }
+                        float al = (float) Math.hypot(ax, ay);
+                        if (al < 0.5f) continue;
+                        ax /= al;
+                        ay /= al;
+                        for (int b : other) {
+                            if (b <= a) continue;
+                            float ddx = nodeX[b] - nodeX[a], ddy = nodeY[b] - nodeY[a];
+                            float d = (float) Math.hypot(ddx, ddy);
+                            if (d > reach || d < 0.3f) continue;
+                            int lb = only[b];
+                            int nb = decode(lb);
+                            if (nb < 2) continue;
+                            float bx, by;
+                            if (endA[lb] == b) {
+                                bx = xs[0] - xs[1];
+                                by = ys[0] - ys[1];
+                            } else {
+                                bx = xs[nb - 1] - xs[nb - 2];
+                                by = ys[nb - 1] - ys[nb - 2];
+                            }
+                            float bl = (float) Math.hypot(bx, by);
+                            if (bl < 0.5f) continue;
+                            bx /= bl;
+                            by /= bl;
+                            // facing each other
+                            if (ax * bx + ay * by > -0.5f) continue;
+                            // and in line: the gap is along the track, not across it
+                            float along = Math.abs(ddx * ax + ddy * ay);
+                            float side = Math.abs(ddx * -ay + ddy * ax);
+                            if (side > sideways || along < d - sideways) continue;
+                            int ra = find(parent, a), rb = find(parent, b);
+                            if (ra != rb) {
+                                parent[ra] = rb;
+                                mergedEnds++;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (mergedEnds == 0) return;
+
+        // renumber: merged nodes take the lowest id, and the arrays are rebuilt
+        int[] remap = new int[n];
+        java.util.Arrays.fill(remap, -1);
+        int next = 0;
+        for (int i = 0; i < n; i++) {
+            int r = find(parent, i);
+            if (remap[r] < 0) {
+                remap[r] = next;
+                nodeX[next] = nodeX[r];
+                nodeY[next] = nodeY[r];
+                next++;
+            }
+            remap[i] = remap[r];
+        }
+        for (int i = 0; i < count; i++) {
+            if (endA[i] < 0) continue;
+            endA[i] = remap[endA[i]];
+            if (endB[i] != endA[i]) endB[i] = remap[endB[i]];
+            else endB[i] = endA[i];
+        }
+        nodeCount = next;
+    }
+
+    private static int find(int[] parent, int i) {
+        while (parent[i] != i) {
+            parent[i] = parent[parent[i]];
+            i = parent[i];
+        }
+        return i;
+    }
 
     /**
      * Join the ends of tracks that stop a few metres apart and face the same way.
@@ -602,7 +740,51 @@ public final class TrackDetail {
             }
         }
         if (bestLink < 0) return null;
-        return new int[]{endA[bestLink], endB[bestLink]};
+        return new int[]{endA[bestLink], endB[bestLink], bestLink};
+    }
+
+    /** The projection of a point onto a link, as {x, y}. */
+    private float[] projectOn(int link, float x, float y) {
+        int n = decode(link);
+        if (n < 2) return null;
+        float bestD = Float.MAX_VALUE, bestX = x, bestY = y;
+        for (int j = 1; j < n; j++) {
+            float ax = xs[j - 1], ay = ys[j - 1], bx = xs[j], by = ys[j];
+            float dx = bx - ax, dy = by - ay;
+            float l2 = dx * dx + dy * dy;
+            float tt = l2 <= 0 ? 0f : ((x - ax) * dx + (y - ay) * dy) / l2;
+            tt = Math.max(0f, Math.min(1f, tt));
+            float px = ax + tt * dx, py = ay + tt * dy;
+            float d = (float) Math.hypot(x - px, y - py);
+            if (d < bestD) {
+                bestD = d;
+                bestX = px;
+                bestY = py;
+            }
+        }
+        return new float[]{bestX, bestY};
+    }
+
+    /** Points of a link from a projection towards one of its ends. */
+    private void emitPartial(int link, float px, float py, boolean toFirst,
+                             java.util.ArrayList<Float> out) {
+        int n = decode(link);
+        if (n < 2) return;
+        out.add(px);
+        out.add(py);
+        if (toFirst) {
+            for (int j = n - 1; j >= 0; j--) {
+                if (Math.hypot(xs[j] - px, ys[j] - py) < 0.5f) continue;
+                out.add(xs[j]);
+                out.add(ys[j]);
+            }
+        } else {
+            for (int j = 0; j < n; j++) {
+                if (Math.hypot(xs[j] - px, ys[j] - py) < 0.5f) continue;
+                out.add(xs[j]);
+                out.add(ys[j]);
+            }
+        }
     }
 
     public float[] routePath(float[] starts, float gx, float gy, int dirPref, int classPref) {
@@ -616,13 +798,15 @@ public final class TrackDetail {
         // The destination can be in the middle of a track as easily as at the end of one, so
         // the nearest track's ends are the target, not nearby nodes.
         int[] goalEnds = nearestTrackEnds(gx, gy, 400f);
+        float[] goalPoint = null;
         if (goalEnds != null) {
-            for (int i : goalEnds) {
-                if (i >= 0) {
-                    isGoal[i] = true;
+            for (int i = 0; i < 2; i++) {
+                if (goalEnds[i] >= 0) {
+                    isGoal[goalEnds[i]] = true;
                     anyGoal = true;
                 }
             }
+            goalPoint = projectOn(goalEnds[2], gx, gy);
         }
         if (!anyGoal) {
             for (float reach : new float[]{120f, 200f, 400f}) {
@@ -640,11 +824,48 @@ public final class TrackDetail {
         // The route can start from a fix that is well off the line, so the window has to
         // be generous; it is only used to find the track to draw from.
         java.util.ArrayList<Integer> seeds = new java.util.ArrayList<>();
+        java.util.ArrayList<Float> seedCost = new java.util.ArrayList<>();
+        java.util.ArrayList<Integer> seedLink = new java.util.ArrayList<>();
+        java.util.ArrayList<float[]> seedPoint = new java.util.ArrayList<>();
         for (int i = 0; i + 1 < starts.length; i += 2) {
             int[] ends = nearestTrackEnds(starts[i], starts[i + 1], 400f);
             if (ends == null) continue;
-            for (int s : ends) {
-                if (s >= 0 && !isGoal[s] && !seeds.contains(s)) seeds.add(s);
+            // Only the end nearest the point asked for. Offering both let the search start at
+            // the far end of the track, so a route from Atherstone began miles up the line
+            // towards Tamworth and ran in from there.
+            // The end that lies ahead of the start, on the way to the destination. Taking the
+            // nearest end instead had a route from Atherstone begin at Nuneaton and run back.
+            int pick = -1;
+            float bestAhead = -Float.MAX_VALUE;
+            float gdx = gx - starts[i], gdy = gy - starts[i + 1];
+            float gl = (float) Math.hypot(gdx, gdy);
+            if (gl > 1f) {
+                gdx /= gl;
+                gdy /= gl;
+            }
+            for (int k = 0; k < 2; k++) {
+                int s = ends[k];
+                if (s < 0 || isGoal[s]) continue;
+                float dx = nodeX[s] - starts[i], dy = nodeY[s] - starts[i + 1];
+                float l = (float) Math.hypot(dx, dy);
+                float ahead = l <= 0.5f ? 0f : (dx * gdx + dy * gdy) / l;
+                if (ahead > bestAhead) {
+                    bestAhead = ahead;
+                    pick = s;
+                }
+            }
+            if (pick < 0) continue;
+            float bestD = (float) Math.hypot(nodeX[pick] - starts[i], nodeY[pick] - starts[i + 1]);
+            int at = seeds.indexOf(pick);
+            if (at < 0) {
+                seeds.add(pick);
+                seedCost.add(bestD * 0.5f);      // a nudge: prefer the closer start
+                seedLink.add(ends[2]);
+                seedPoint.add(projectOn(ends[2], starts[i], starts[i + 1]));
+            } else if (bestD * 0.5f < seedCost.get(at)) {
+                seedCost.set(at, bestD * 0.5f);
+                seedLink.set(at, ends[2]);
+                seedPoint.set(at, projectOn(ends[2], starts[i], starts[i + 1]));
             }
         }
         if (seeds.isEmpty()) {
@@ -664,10 +885,11 @@ public final class TrackDetail {
         float[] heapCost = new float[n + 1];
         float heuristic = 1.6f;      // A* over a network: optimistic enough to stay fast
         int heapSize = 0;
-        for (int s : seeds) {
-            best[s] = 0f;
+        for (int i = 0; i < seeds.size(); i++) {
+            int s = seeds.get(i);
+            if (best[s] > seedCost.get(i)) best[s] = seedCost.get(i);
             heapNodes[heapSize] = s;
-            heapCost[heapSize] = (float) Math.hypot(nodeX[s] - gx, nodeY[s] - gy);
+            heapCost[heapSize] = best[s] + (float) Math.hypot(nodeX[s] - gx, nodeY[s] - gy);
             heapSize++;
         }
         while (heapSize > 0) {
@@ -776,6 +998,19 @@ public final class TrackDetail {
         }
 
         java.util.ArrayList<Float> out = new java.util.ArrayList<>();
+
+        // Start at the point asked for rather than at the end of the track it lies on: seeded at
+        // an end, a route from Atherstone began at Nuneaton, the nearer end of the same track.
+        if (!seedLink.isEmpty() && seedLink.get(0) != null && seedPoint.get(0) != null) {
+            java.util.ArrayList<Float> pre = new java.util.ArrayList<>();
+            emitPartial(seedLink.get(0), seedPoint.get(0)[0], seedPoint.get(0)[1],
+                    endA[seedLink.get(0)] == seeds.get(0), pre);
+            // in the order the train travels: the projection first, then on to the end
+            for (int i = 0; i < pre.size() - 2; i += 2) {
+                out.add(pre.get(i));
+                out.add(pre.get(i + 1));
+            }
+        }
         int from = at;
         for (int link : links) {
             if (link < -1) {
@@ -797,6 +1032,17 @@ public final class TrackDetail {
                 out.add(ys[idx]);
             }
             from = forward ? endB[link] : endA[link];
+        }
+        // finish at the point asked for, not at the end of the track it is on
+        if (goalEnds != null && goalPoint != null) {
+            java.util.ArrayList<Float> post = new java.util.ArrayList<>();
+            emitPartial(goalEnds[2], goalPoint[0], goalPoint[1],
+                    endA[goalEnds[2]] == goal, post);
+            // post runs projection -> end, so walk it backwards from the end
+            for (int i = post.size() - 2; i >= 2; i -= 2) {
+                out.add(post.get(i));
+                out.add(post.get(i + 1));
+            }
         }
         float[] result = new float[out.size()];
         for (int i = 0; i < result.length; i++) result[i] = out.get(i);
