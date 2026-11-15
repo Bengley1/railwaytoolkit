@@ -176,6 +176,8 @@ public class MainActivity extends Activity implements LocationListener {
     private static final long GPS_LOST_MS = 15000L;
     /** Movement above this resumes a paused recording by itself (7 mph). */
     private static final float AUTO_RESUME_MPS = 3.13f;
+    /** How many recent road answers are weighed against each other. */
+    private static final int ROAD_VOTES = 15;
     /** Notification id for the "recording saved" note. */
     private static final int NOTIFY_SAVED = 4201;
     /** Being within this many metres of a tunnel feature counts as being in it. */
@@ -238,6 +240,7 @@ public class MainActivity extends Activity implements LocationListener {
                     boolean more = smoother.step(now, renderPos);
                     lineView.setPos(renderPos);
                     mapView.setPos(renderPos);
+                    stepMarkerOffset();
                     if (tunnelEntry) {
                         // Keep the estimate and the header in step with each other: with
                         // no fixes arriving, mileage, wording and the "next" countdown
@@ -291,6 +294,11 @@ public class MainActivity extends Activity implements LocationListener {
     private android.widget.TextView offsetText;
     /** Plain offset readout, along the bottom edge under the TL button. */
     private android.widget.TextView offsetFoot;
+    /** The last few answers for which road we are on: one fix is noisy, a run of them is not. */
+    private final java.util.ArrayDeque<String> roadVotes = new java.util.ArrayDeque<>();
+    private String roadNow;
+    /** Where the named road runs, relative to the position, and where the marker is heading. */
+    private float roadOffX, roadOffY, markerOffX, markerOffY;
     /** Red satellite, shown above the TL button when no fix has arrived for a while. */
     private android.widget.ImageView gpsLostIcon;
     /** When the activity started, so the icon does not appear before a first fix can. */
@@ -5497,9 +5505,68 @@ public class MainActivity extends Activity implements LocationListener {
         if (mapView == null) return;
         if (pos == null || !pos.valid) {
             mapView.setTrackLine(null);
+            roadNow = null;
+            roadOffX = roadOffY = 0f;
             return;
         }
-        mapView.setTrackLine(mapView.trackNameAt(pos.x, pos.y));
+
+        // The search radius follows the fix's own accuracy: a three-metre fix can be asked a
+        // tight question, a twenty-five metre one cannot be asked anything useful at all.
+        float radius = 14f;
+        if (lastFix != null && lastFix.hasAccuracy()) {
+            radius = Math.max(10f, Math.min(28f, lastFix.getAccuracy() * 1.5f));
+        }
+        float[] onRoad = new float[2];
+        String name = mapView.trackNameUnder(pos.x, pos.y, radius, onRoad);
+
+        if (name != null) {
+            roadVotes.addLast(name);
+            while (roadVotes.size() > ROAD_VOTES) roadVotes.removeFirst();
+        } else if (!roadVotes.isEmpty() && roadVotes.size() > 3) {
+            roadVotes.removeFirst();        // let a stale answer age out while we are unsure
+        }
+
+        // The road to show is the one the recent fixes agree on.
+        String winner = null;
+        int best = 0;
+        java.util.HashMap<String, Integer> counts = new java.util.HashMap<>();
+        for (String v : roadVotes) {
+            Integer n = counts.get(v);
+            n = n == null ? 1 : n + 1;
+            counts.put(v, n);
+            if (n > best) {
+                best = n;
+                winner = v;
+            }
+        }
+        if (winner != null && best < 3) winner = null;   // not yet a majority
+        mapView.setTrackLine(winner);
+        roadNow = winner;
+
+        if (name != null && name.equals(winner)) {
+            // metres from the position to the track it is really on; the marker is drawn there
+            roadOffX = onRoad[0] - pos.x;
+            roadOffY = onRoad[1] - pos.y;
+            float d = (float) Math.hypot(roadOffX, roadOffY);
+            if (d > 12f) {                  // too far to be a nudge between rails
+                roadOffX = roadOffY = 0f;
+            }
+        } else if (winner == null) {
+            // no road is agreed on: put the marker back on the line rather than leave it
+            // offset towards a track we can no longer name
+            roadOffX = roadOffY = 0f;
+        }
+    }
+
+    /** Ease the drawn marker towards the track, so it does not jump when the road changes. */
+    private void stepMarkerOffset() {
+        if (mapView == null) return;
+        float k = 0.18f;
+        markerOffX += (roadOffX - markerOffX) * k;
+        markerOffY += (roadOffY - markerOffY) * k;
+        if (Math.abs(markerOffX - roadOffX) < 0.2f) markerOffX = roadOffX;
+        if (Math.abs(markerOffY - roadOffY) < 0.2f) markerOffY = roadOffY;
+        mapView.setMarkerOffset(markerOffX, markerOffY);
     }
 
     private void updatePis(RailData.Wpt next, float metresAhead, String atStation) {

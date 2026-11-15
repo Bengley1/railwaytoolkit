@@ -214,6 +214,19 @@ public final class TrackDetail {
      * returns null and the caller shows nothing.
      */
     public String trackNameAt(float x, float y, float maxDist, float margin) {
+        return trackUnder(x, y, maxDist, margin, null);
+    }
+
+    /**
+     * The road under a point, and where that road actually is.
+     *
+     * @param outXY receives the nearest point on the named road, in dataset grid metres, so
+     *              the marker can be put on the track it is really on rather than on the
+     *              centre line the app routes by
+     * @return the road's name, or null when nothing is close enough or two roads are too
+     *         near each other to tell apart
+     */
+    public String trackUnder(float x, float y, float maxDist, float margin, float[] outXY) {
         if (!loaded) return null;
         float bestD = Float.MAX_VALUE;
         int bestClass = 0;
@@ -253,6 +266,10 @@ public final class TrackDetail {
         // - the same road recorded twice, up and down drawn on top of one another - do not
         // count: the test is whether another road, somewhere else, is within the margin.
         if (ambiguousNear(x, y, maxDist, margin, bestX, bestY, bestD, bestClass)) return null;
+        if (outXY != null && outXY.length >= 2) {
+            outXY[0] = bestX;
+            outXY[1] = bestY;
+        }
         return CLASS_NAMES[bestClass];
     }
 

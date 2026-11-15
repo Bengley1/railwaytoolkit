@@ -136,6 +136,8 @@ public class MapView extends View {
     /** Dark edge around the train arrow, so it reads against bright imagery. */
     private final Paint pTrainEdge = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path trainPath = new Path();
+    /** Sideways nudge of the drawn marker onto its own track, in metres. */
+    private float markerDx, markerDy;
     private final Path path = new Path();
 
     private final GestureDetector gesture;
@@ -925,8 +927,32 @@ public class MapView extends View {
 
     /** The road under the train, or null when the fix cannot tell two roads apart. */
     public String trackNameAt(float x, float y) {
+        return trackNameUnder(x, y, null);
+    }
+
+    /** The same, also returning where that road runs, so the marker can be put on it. */
+    public String trackNameUnder(float x, float y, float[] outXY) {
+        return trackNameUnder(x, y, 14f, outXY);
+    }
+
+    /** The same, with the search radius set by how good the fix is. */
+    public String trackNameUnder(float x, float y, float radius, float[] outXY) {
         if (detail == null || !detail.isLoaded()) return null;
-        return detail.trackNameAt(x, y, 12f, 2.5f);
+        return detail.trackUnder(x, y, radius, 2.0f, outXY);
+    }
+
+    /**
+     * Nudge the marker sideways onto the track it is really on.
+     *
+     * <p>The line the app routes by is one polyline per ELR - a centre line - so the arrow sits
+     * between the rails of a two-track railway. This offset moves only the drawn marker: the
+     * position, the chainage and the route are untouched.
+     */
+    public void setMarkerOffset(float dx, float dy) {
+        if (dx == markerDx && dy == markerDy) return;
+        markerDx = dx;
+        markerDy = dy;
+        invalidate();
     }
 
     /** ELR and mileage line shown at the foot of the map; null hides it. */
@@ -1366,8 +1392,8 @@ public class MapView extends View {
         }
 
         if (pos != null && pos.valid) {
-            float sx = halfW + (pos.x - centreX) / mpp;
-            float sy = halfH - (pos.y - centreY) / mpp;
+            float sx = halfW + (pos.x - centreX) / mpp + markerDx / mpp;
+            float sy = halfH - (pos.y - centreY) / mpp - markerDy / mpp;
             // Arrow, tip pointing along the direction of travel. The canvas is already
             // rotated by -bearing in heading-up, so rotating the arrow by +bearing points
             // it up the screen there and along the track in north-up.
