@@ -327,7 +327,17 @@ public final class TrackDetail {
             adjItems[fill[endA[i]]++] = i;
             if (endB[i] != endA[i]) adjItems[fill[endB[i]]++] = i;
         }
-        stitchLooseEnds();
+        // A refinement of the graph must never be able to bring the app down: if the
+        // stitching fails for any reason, the route simply goes without it.
+        try {
+            stitchLooseEnds();
+        } catch (Throwable e) {
+            stitchStart = null;
+            stitchItems = null;
+            stitchLen = null;
+            stitchCount = 0;
+            android.util.Log.w("TrackDetail", "loose ends not joined: " + e);
+        }
 
         android.util.Log.d("TrackDetail", "track graph: " + nodes + " nodes, "
                 + count + " links, " + stitchCount + " joins across loose ends");
@@ -361,6 +371,7 @@ public final class TrackDetail {
         for (java.util.Map.Entry<Integer, Integer> e : onlyLink.entrySet()) {
             int node = e.getKey();
             int link = e.getValue();
+            if (link < 0) continue;             // more than one link: not a loose end
             int n = decode(link);
             if (n < 2) continue;
             float ox, oy;
@@ -378,6 +389,7 @@ public final class TrackDetail {
             for (java.util.Map.Entry<Integer, Integer> f : onlyLink.entrySet()) {
                 int other = f.getKey();
                 if (other <= node) continue;
+                if (f.getValue() < 0) continue;     // not a loose end either
                 float dx = nodeX[other] - nodeX[node];
                 float dy = nodeY[other] - nodeY[node];
                 float d = (float) Math.hypot(dx, dy);
