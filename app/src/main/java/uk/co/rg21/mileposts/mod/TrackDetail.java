@@ -655,7 +655,17 @@ public final class TrackDetail {
         java.util.ArrayList<Integer> links = new java.util.ArrayList<>();
         int at = goal;
         int used = 0;
+        // A stitch is a step between two nodes that are not joined by a track, and a chain of
+        // them can revisit a node. Walking that chain without noticing ran the list up until
+        // the app was out of memory, so a repeat means this path cannot be reconstructed and
+        // the caller falls back to the plain node chain.
+        java.util.HashSet<Integer> seen = new java.util.HashSet<>();
+        int guard = 0;
         while (at != start) {
+            if (!seen.add(at) || ++guard > nodeCount * 2) {
+                android.util.Log.w("TrackDetail", "route reconstruction looped at node " + at);
+                return null;
+            }
             int came = cameBy[at];
             if (came < -1) {
                 // a step across a loose end: remembered as -(index + 2)
