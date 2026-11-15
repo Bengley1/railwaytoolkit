@@ -460,55 +460,19 @@ public class MapView extends View {
             routeX = null;
             routeY = null;
         } else {
-            // The graph's nodes sit on the ELR line, and joining them with straight lines
-            // cuts across yards. Where the model is available the highlight follows its
-            // tracks instead, crossing only at pointwork; the node chain is the fallback.
-            float[] along = null;
-            if (detail != null && detail.isLoaded() && r.nodes.length > 1) {
-                // The detailed route may start from the train, or from the first few nodes of
-                // the plan: the plan's node can be far from any modelled track, and starting
-                // there lost the detail for the whole route.
-                int extra = Math.min(6, r.nodes.length);
-                int base = pos != null && pos.valid ? 2 : 0;
-                float[] starts = new float[(extra + (base > 0 ? 1 : 0)) * 2];
-                int n = 0;
-                if (base > 0) {
-                    starts[n++] = pos.x;
-                    starts[n++] = pos.y;
-                }
-                for (int i = 0; i < extra; i++) {
-                    starts[n++] = g.nodeX(r.nodes[i]);
-                    starts[n++] = g.nodeY(r.nodes[i]);
-                }
-                along = detail.routePath(starts,
-                        g.nodeX(r.nodes[r.nodes.length - 1]),
-                        g.nodeY(r.nodes[r.nodes.length - 1]), dirPref, classPref);
-            }
-            if (along != null) {
-                int n = along.length / 2;
-                // Begin at the train itself rather than at the nearest node on the network,
-                // so the line starts under the arrow the way a sat nav does. The join is
-                // drawn only when it is short - otherwise the fix is somewhere else.
-                boolean attach = pos != null && pos.valid
-                        && Math.hypot(along[0] - pos.x, along[1] - pos.y) < 400f;
-                int off = attach ? 1 : 0;
-                routeX = new float[n + off];
-                routeY = new float[n + off];
-                if (attach) {
-                    routeX[0] = pos.x;
-                    routeY[0] = pos.y;
-                }
-                for (int i = 0; i < n; i++) {
-                    routeX[i + off] = along[i * 2];
-                    routeY[i + off] = along[i * 2 + 1];
-                }
-            } else {
-                routeX = new float[r.nodes.length];
-                routeY = new float[r.nodes.length];
-                for (int i = 0; i < r.nodes.length; i++) {
-                    routeX[i] = g.nodeX(r.nodes[i]);
-                    routeY[i] = g.nodeY(r.nodes[i]);
-                }
+            // The route is drawn along the ELR line: the graph's own nodes, joined up.
+            //
+            // Drawing it along the detailed track model was tried and withdrawn. It put the line
+            // on the correct individual track where it worked, but the model's tracks are pieces
+            // that do not always meet, and every attempt to start or finish the drawn path at a
+            // point rather than at a track end either began the line kilometres away from the
+            // train, ran it back on itself, or drew it twice. A single line on the centre of the
+            // route is worth more than an occasionally precise one that is sometimes wrong.
+            routeX = new float[r.nodes.length];
+            routeY = new float[r.nodes.length];
+            for (int i = 0; i < r.nodes.length; i++) {
+                routeX[i] = g.nodeX(r.nodes[i]);
+                routeY[i] = g.nodeY(r.nodes[i]);
             }
             logRouteEnds(g, r);
         }
