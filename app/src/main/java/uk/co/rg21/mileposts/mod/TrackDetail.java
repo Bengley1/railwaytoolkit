@@ -329,8 +329,14 @@ public final class TrackDetail {
         }
         // A refinement of the graph must never be able to bring the app down: if the
         // stitching fails for any reason, the route simply goes without it.
+        // Off, deliberately. Joining loose ends let a route cross the gap at London Road
+        // Junction, but a chain of those joins can revisit a node, and the walk back from the
+        // destination then loops until the guard stops it - which discards the whole detailed
+        // path and draws the route on the ELR centre line instead. Keeping the right-hand road
+        // is worth more than bridging that gap, and the Derby route is fixed by the
+        // direction-of-travel penalty in the plan, not by this.
         try {
-            stitchLooseEnds();
+            if (STITCH_LOOSE_ENDS) stitchLooseEnds();
         } catch (Throwable e) {
             stitchStart = null;
             stitchItems = null;
@@ -344,6 +350,7 @@ public final class TrackDetail {
     }
 
     /** Joins between track ends that nearly meet, so a route can step across a small gap. */
+    private static final boolean STITCH_LOOSE_ENDS = false;
     private int[] stitchStart, stitchItems;
     private float[] stitchLen;
     private int stitchCount;
