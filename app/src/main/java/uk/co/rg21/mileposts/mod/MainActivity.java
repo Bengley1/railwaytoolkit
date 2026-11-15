@@ -5540,6 +5540,11 @@ public class MainActivity extends Activity implements LocationListener {
             }
         }
         if (winner != null && best < 3) winner = null;   // not yet a majority
+        if (winner == null ? roadNow != null : !winner.equals(roadNow)) {
+            android.util.Log.d("RoadDbg", "road " + winner
+                    + " (" + best + "/" + roadVotes.size() + " votes, fix asked "
+                    + Math.round(radius) + " m)");
+        }
         mapView.setTrackLine(winner);
         roadNow = winner;
 
@@ -5550,6 +5555,11 @@ public class MainActivity extends Activity implements LocationListener {
             float d = (float) Math.hypot(roadOffX, roadOffY);
             if (d > 12f) {                  // too far to be a nudge between rails
                 roadOffX = roadOffY = 0f;
+            }
+            if (d >= 0.8f) {
+                android.util.Log.d("RoadDbg", "nudge " + Math.round(roadOffX) + ","
+                        + Math.round(roadOffY) + " m onto " + name
+                        + " (" + Math.round(d) + " m from the line)");
             }
         } else if (winner == null) {
             // no road is agreed on: put the marker back on the line rather than leave it
