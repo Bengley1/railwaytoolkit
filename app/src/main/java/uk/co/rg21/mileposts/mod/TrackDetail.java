@@ -346,6 +346,20 @@ public final class TrackDetail {
     }
 
     /** 1 for an up road, 2 for a down road, 3 for reversible, 0 when unknown. */
+    /** The class index for a road name, or 0. */
+    public static int classNamed(String name) {
+        if (name == null) return 0;
+        for (int i = 1; i < CLASS_NAMES.length; i++) {
+            if (CLASS_NAMES[i].equals(name)) return i;
+        }
+        return 0;
+    }
+
+    /** 1 for an Up road, 2 for a Down road, 3 reversible, 0 unknown. */
+    public static int directionOfClass(int cls) {
+        return directionOf(cls);
+    }
+
     private static int directionOf(int cls) {
         if (cls >= 1 && cls <= 9) return 1;
         if (cls >= 10 && cls <= 18) return 2;
@@ -393,6 +407,21 @@ public final class TrackDetail {
      *                against the direction of travel is used only if nothing else connects.
      */
     public float[] routePath(float sx, float sy, float gx, float gy, int dirPref) {
+        return routePath(sx, sy, gx, gy, dirPref, 0);
+    }
+
+    /**
+     * The same, and preferring one particular road.
+     *
+     * <p>On a four-track railway the direction only narrows it to two roads - Up Fast and Up
+     * Slow. The train is on one of them, and the other is a few metres across the formation, so
+     * the road it is actually on is preferred over the other of the same direction. That keeps
+     * the highlight on the third line across when the train is there, rather than pulling it to
+     * whichever of the pair is shorter.
+     *
+     * @param classPref a road class from {@link #CLASS_NAMES}, or 0 for any
+     */
+    public float[] routePath(float sx, float sy, float gx, float gy, int dirPref, int classPref) {
         if (!loaded) return null;
         buildGraph();
         // Any node near the destination will do. Aiming at one particular node took the
@@ -463,6 +492,7 @@ public final class TrackDetail {
                     int dir = directionOf(classOf[link]);
                     if (dir != 0 && dir != 3 && dir != dirPref) len *= 4f;
                 }
+                if (classPref != 0 && classOf[link] != classPref) len *= 1.8f;
                 float trial = best[u] + len;
                 if (trial < best[other]) {
                     best[other] = trial;

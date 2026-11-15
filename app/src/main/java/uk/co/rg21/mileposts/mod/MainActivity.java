@@ -3405,7 +3405,15 @@ public class MainActivity extends Activity implements LocationListener {
     private void applyRoute() {
         // Up is falling mileage, down is rising: the route should keep to roads in the
         // direction it is going rather than the first track that happens to fit.
-        mapView.setRoute(RouteHolder.graph, RouteHolder.route, lastIncreasing ? 2 : 1);
+        // Which side of the railway to draw the route on. Mileage direction was standing in
+        // for the railway's Up and Down, and on the North Staffordshire line they disagree:
+        // Crewe to Derby is the Up direction there, and the route was being drawn on the Down
+        // roads. The road the train is actually on settles it - and on four tracks it also
+        // says which of the pair, so the highlight stays on the third line across.
+        int classPref = TrackDetail.classNamed(roadNow);
+        int dirPref = TrackDetail.directionOfClass(classPref);
+        if (dirPref == 0) dirPref = lastIncreasing ? 2 : 1;
+        mapView.setRoute(RouteHolder.graph, RouteHolder.route, dirPref, classPref);
         if (RouteHolder.route != null && !mapMode) {
             mapMode = true;
             prefs.edit().putBoolean("mapMode", true).apply();

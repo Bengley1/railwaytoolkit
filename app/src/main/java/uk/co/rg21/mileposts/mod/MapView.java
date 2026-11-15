@@ -437,6 +437,11 @@ public class MapView extends View {
      *                0 when the direction is not known
      */
     public void setRoute(RouteGraph g, RouteGraph.Route r, int dirPref) {
+        setRoute(g, r, dirPref, 0);
+    }
+
+    /** The same, also preferring the road the train is actually on. */
+    public void setRoute(RouteGraph g, RouteGraph.Route r, int dirPref, int classPref) {
         if (g == null || r == null) {
             routeX = null;
             routeY = null;
@@ -448,7 +453,7 @@ public class MapView extends View {
             if (detail != null && detail.isLoaded() && r.nodes.length > 1) {
                 along = detail.routePath(g.nodeX(r.nodes[0]), g.nodeY(r.nodes[0]),
                         g.nodeX(r.nodes[r.nodes.length - 1]),
-                        g.nodeY(r.nodes[r.nodes.length - 1]), dirPref);
+                        g.nodeY(r.nodes[r.nodes.length - 1]), dirPref, classPref);
             }
             if (along != null) {
                 int n = along.length / 2;
