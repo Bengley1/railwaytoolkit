@@ -743,6 +743,21 @@ public final class TrackDetail {
         return new int[]{endA[bestLink], endB[bestLink], bestLink};
     }
 
+    /** Index (in points) of the point nearest a place, between two bounds. */
+    private static int closestIndex(java.util.ArrayList<Float> pts, float x, float y,
+                                    int from, int to) {
+        int best = -1;
+        double bestD = Double.MAX_VALUE;
+        for (int i = Math.max(0, from); i < Math.min(pts.size() / 2, to); i++) {
+            double d = Math.hypot(pts.get(i * 2) - x, pts.get(i * 2 + 1) - y);
+            if (d < bestD) {
+                bestD = d;
+                best = i;
+            }
+        }
+        return best;
+    }
+
     /** The projection of a point onto a link, as {x, y}. */
     private float[] projectOn(int link, float x, float y) {
         int n = decode(link);
@@ -826,6 +841,7 @@ public final class TrackDetail {
         java.util.ArrayList<Integer> seeds = new java.util.ArrayList<>();
         java.util.ArrayList<Float> seedCost = new java.util.ArrayList<>();
         java.util.ArrayList<Integer> seedLink = new java.util.ArrayList<>();
+        float[] startPoint = null;
         java.util.ArrayList<float[]> seedPoint = new java.util.ArrayList<>();
         for (int i = 0; i + 1 < starts.length; i += 2) {
             int[] ends = nearestTrackEnds(starts[i], starts[i + 1], 400f);
@@ -833,24 +849,17 @@ public final class TrackDetail {
             // Only the end nearest the point asked for. Offering both let the search start at
             // the far end of the track, so a route from Atherstone began miles up the line
             // towards Tamworth and ran in from there.
-            // The end that lies ahead of the start, on the way to the destination. Taking the
-            // nearest end instead had a route from Atherstone begin at Nuneaton and run back.
+            // The end *behind* the start, so that the path out of it runs through the start
+            // point and can be trimmed back to it. Taking the nearest end started routes at
+            // whichever end happened to be closer, up to 6 km away.
             int pick = -1;
-            float bestAhead = -Float.MAX_VALUE;
-            float gdx = gx - starts[i], gdy = gy - starts[i + 1];
-            float gl = (float) Math.hypot(gdx, gdy);
-            if (gl > 1f) {
-                gdx /= gl;
-                gdy /= gl;
-            }
+            float pickD = -1f;
             for (int k = 0; k < 2; k++) {
                 int s = ends[k];
                 if (s < 0 || isGoal[s]) continue;
-                float dx = nodeX[s] - starts[i], dy = nodeY[s] - starts[i + 1];
-                float l = (float) Math.hypot(dx, dy);
-                float ahead = l <= 0.5f ? 0f : (dx * gdx + dy * gdy) / l;
-                if (ahead > bestAhead) {
-                    bestAhead = ahead;
+                float toGoal = (float) Math.hypot(nodeX[s] - gx, nodeY[s] - gy);
+                if (toGoal > pickD) {
+                    pickD = toGoal;
                     pick = s;
                 }
             }
@@ -862,6 +871,9 @@ public final class TrackDetail {
                 seedCost.add(bestD * 0.5f);      // a nudge: prefer the closer start
                 seedLink.add(ends[2]);
                 seedPoint.add(projectOn(ends[2], starts[i], starts[i + 1]));
+                if (startPoint == null) {
+                    startPoint = projectOn(ends[2], starts[i], starts[i + 1]);
+                }
             } else if (bestD * 0.5f < seedCost.get(at)) {
                 seedCost.set(at, bestD * 0.5f);
                 seedLink.set(at, ends[2]);
@@ -999,18 +1011,6 @@ public final class TrackDetail {
 
         java.util.ArrayList<Float> out = new java.util.ArrayList<>();
 
-        // Start at the point asked for rather than at the end of the track it lies on: seeded at
-        // an end, a route from Atherstone began at Nuneaton, the nearer end of the same track.
-        if (!seedLink.isEmpty() && seedLink.get(0) != null && seedPoint.get(0) != null) {
-            java.util.ArrayList<Float> pre = new java.util.ArrayList<>();
-            emitPartial(seedLink.get(0), seedPoint.get(0)[0], seedPoint.get(0)[1],
-                    endA[seedLink.get(0)] == seeds.get(0), pre);
-            // in the order the train travels: the projection first, then on to the end
-            for (int i = 0; i < pre.size() - 2; i += 2) {
-                out.add(pre.get(i));
-                out.add(pre.get(i + 1));
-            }
-        }
         int from = at;
         for (int link : links) {
             if (link < -1) {
@@ -1033,15 +1033,27 @@ public final class TrackDetail {
             }
             from = forward ? endB[link] : endA[link];
         }
-        // finish at the point asked for, not at the end of the track it is on
-        if (goalEnds != null && goalPoint != null) {
-            java.util.ArrayList<Float> post = new java.util.ArrayList<>();
-            emitPartial(goalEnds[2], goalPoint[0], goalPoint[1],
-                    endA[goalEnds[2]] == goal, post);
-            // post runs projection -> end, so walk it backwards from the end
-            for (int i = post.size() - 2; i >= 2; i -= 2) {
-                out.add(post.get(i));
-                out.add(post.get(i + 1));
+        // Cut the path back to the point that was asked for at each end. The path was built
+        // from (and to) a track end, so it overshoots by however far along the track that end
+        // is; trimming loses the overshoot without ever drawing the line twice.
+        if (startPoint != null) {
+            int cut = closestIndex(out, startPoint[0], startPoint[1], 0, out.size() / 2);
+            if (cut > 0) {
+                for (int i = cut; i > 0; i--) {
+                    out.remove(0);
+                }
+            }
+        }
+        if (goalPoint != null) {
+            int half = Math.max(0, out.size() / 2);
+            int cut = closestIndex(out, goalPoint[0], goalPoint[1], half, out.size());
+            if (cut >= 0 && cut < out.size() / 2 - 1) {
+                while (out.size() / 2 > cut + 1) {
+                    out.remove(out.size() - 1);
+                    out.remove(out.size() - 1);
+                }
+                out.add(goalPoint[0]);
+                out.add(goalPoint[1]);
             }
         }
         float[] result = new float[out.size()];
