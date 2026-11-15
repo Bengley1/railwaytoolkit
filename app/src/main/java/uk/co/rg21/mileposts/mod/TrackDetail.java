@@ -327,8 +327,107 @@ public final class TrackDetail {
             adjItems[fill[endA[i]]++] = i;
             if (endB[i] != endA[i]) adjItems[fill[endB[i]]++] = i;
         }
+        stitchLooseEnds();
+
         android.util.Log.d("TrackDetail", "track graph: " + nodes + " nodes, "
-                + count + " links");
+                + count + " links, " + stitchCount + " joins across loose ends");
+    }
+
+    /** Joins between track ends that nearly meet, so a route can step across a small gap. */
+    private int[] stitchStart, stitchItems;
+    private float[] stitchLen;
+    private int stitchCount;
+
+    /**
+     * Join the ends of tracks that stop a few metres apart and face the same way.
+     *
+     * <p>The model's tracks end where their own survey ends, not where the railway does, so two
+     * pieces of the same running line can stop twenty or thirty metres apart with nothing
+     * between them. A route cannot cross that, and instead finds its way round - at Derby that
+     * meant a loop through London Road Junction. Ends that lie within 35 m and point the same
+     * way are joined here, at the cost of the gap itself, so the step is taken only when it
+     * saves more than it costs.
+     */
+    private void stitchLooseEnds() {
+        final float reach = 35f;
+        java.util.HashMap<Integer, Integer> onlyLink = new java.util.HashMap<>();
+        java.util.HashMap<Integer, Integer> hits = new java.util.HashMap<>();
+        for (int i = 0; i < count; i++) {
+            if (endA[i] < 0) continue;
+            bump(onlyLink, endA[i], i);
+            if (endB[i] != endA[i]) bump(onlyLink, endB[i], i);
+        }
+        java.util.ArrayList<float[]> pairs = new java.util.ArrayList<>();
+        for (java.util.Map.Entry<Integer, Integer> e : onlyLink.entrySet()) {
+            int node = e.getKey();
+            int link = e.getValue();
+            int n = decode(link);
+            if (n < 2) continue;
+            float ox, oy;
+            if (endA[link] == node) {
+                ox = xs[0] - xs[1];
+                oy = ys[0] - ys[1];
+            } else {
+                ox = xs[n - 1] - xs[n - 2];
+                oy = ys[n - 1] - ys[n - 2];
+            }
+            float l = (float) Math.hypot(ox, oy);
+            if (l < 0.5f) continue;
+            ox /= l;
+            oy /= l;
+            for (java.util.Map.Entry<Integer, Integer> f : onlyLink.entrySet()) {
+                int other = f.getKey();
+                if (other <= node) continue;
+                float dx = nodeX[other] - nodeX[node];
+                float dy = nodeY[other] - nodeY[node];
+                float d = (float) Math.hypot(dx, dy);
+                if (d > reach || d < 0.5f) continue;
+                int n2 = decode(f.getValue());
+                if (n2 < 2) continue;
+                float ox2, oy2;
+                if (endA[f.getValue()] == other) {
+                    ox2 = xs[0] - xs[1];
+                    oy2 = ys[0] - ys[1];
+                } else {
+                    ox2 = xs[n2 - 1] - xs[n2 - 2];
+                    oy2 = ys[n2 - 1] - ys[n2 - 2];
+                }
+                float l2 = (float) Math.hypot(ox2, oy2);
+                if (l2 < 0.5f) continue;
+                ox2 /= l2;
+                oy2 /= l2;
+                // facing each other, and pointing the same way along the railway
+                if (ox * ox2 + oy * oy2 > -0.5f) continue;
+                float along = Math.abs((dx * ox + dy * oy));
+                if (along < d * 0.5f) continue;      // not in line with the track
+                pairs.add(new float[]{node, other, d});
+            }
+        }
+        stitchCount = pairs.size();
+        stitchStart = new int[nodeCount + 1];
+        for (float[] p : pairs) {
+            stitchStart[(int) p[0] + 1]++;
+            stitchStart[(int) p[1] + 1]++;
+        }
+        for (int i = 0; i < nodeCount; i++) stitchStart[i + 1] += stitchStart[i];
+        stitchItems = new int[stitchStart[nodeCount]];
+        stitchLen = new float[stitchStart[nodeCount]];
+        int[] fill = java.util.Arrays.copyOf(stitchStart, nodeCount);
+        for (float[] p : pairs) {
+            int a = (int) p[0], b = (int) p[1];
+            stitchItems[fill[a]] = b;
+            stitchLen[fill[a]] = p[2];
+            fill[a]++;
+            stitchItems[fill[b]] = a;
+            stitchLen[fill[b]] = p[2];
+            fill[b]++;
+        }
+    }
+
+    private static void bump(java.util.HashMap<Integer, Integer> map, int key, int value) {
+        Integer cur = map.get(key);
+        if (cur == null) map.put(key, value);
+        else if (cur != value) map.put(key, -1);      // more than one link: not a loose end
     }
 
     private int nodeFor(java.util.HashMap<Long, Integer> ids, float[] nx, float[] ny,
@@ -477,6 +576,29 @@ public final class TrackDetail {
             }
             if (done[u]) continue;
             done[u] = true;
+            // a loose end joined to its neighbour: the step across a small gap
+            if (stitchStart != null) {
+                for (int k = stitchStart[u]; k < stitchStart[u + 1]; k++) {
+                    int other = stitchItems[k];
+                    if (other < 0 || done[other]) continue;
+                    float len = stitchLen[k] * 2f;    // only when it saves more than it costs
+                    if (classPref != 0) len *= 1.0f;
+                    float trial = best[u] + len;
+                    if (trial < best[other]) {
+                        best[other] = trial;
+                        cameBy[other] = -2 - k;       // a stitch, not a link
+                        float cost = trial + (float) Math.hypot(nodeX[other] - gx,
+                                nodeY[other] - gy) * heuristic;
+                        if (heapSize >= heapNodes.length) {
+                            heapNodes = java.util.Arrays.copyOf(heapNodes, heapSize * 2);
+                            heapCost = java.util.Arrays.copyOf(heapCost, heapSize * 2);
+                        }
+                        heapNodes[heapSize] = other;
+                        heapCost[heapSize] = cost;
+                        heapSize++;
+                    }
+                }
+            }
             for (int k = adjStart[u]; k < adjStart[u + 1]; k++) {
                 int link = adjItems[k];
                 int other = endA[link] == u ? endB[link] : endA[link];
@@ -515,17 +637,41 @@ public final class TrackDetail {
         // walk the links back, collecting each one's geometry in the right direction
         java.util.ArrayList<Integer> links = new java.util.ArrayList<>();
         int at = goal;
+        int used = 0;
         while (at != start) {
-            int link = cameBy[at];
-            if (link < 0) return null;
-            links.add(link);
-            at = endA[link] == at ? endB[link] : endA[link];
+            int came = cameBy[at];
+            if (came < -1) {
+                // a step across a loose end: remembered as -(index + 2)
+                int k = -2 - came;
+                links.add(-(k + 2));
+                at = stitchItems[k];
+                used++;
+                continue;
+            }
+            if (came < 0) return null;
+            links.add(came);
+            at = endA[came] == at ? endB[came] : endA[came];
         }
         java.util.Collections.reverse(links);
+        if (used > 0) {
+            android.util.Log.d("TrackDetail", "route stepped across " + used
+                    + " loose end" + (used == 1 ? "" : "s"));
+        }
 
         java.util.ArrayList<Float> out = new java.util.ArrayList<>();
         int from = start;
         for (int link : links) {
+            if (link < -1) {
+                // the gap itself, drawn as a straight step between the two ends
+                int k = -2 - link;
+                int to = stitchItems[k];
+                out.add(nodeX[from]);
+                out.add(nodeY[from]);
+                out.add(nodeX[to]);
+                out.add(nodeY[to]);
+                from = to;
+                continue;
+            }
             int nn = decode(link);
             boolean forward = endA[link] == from;
             for (int i = 0; i < nn; i++) {
