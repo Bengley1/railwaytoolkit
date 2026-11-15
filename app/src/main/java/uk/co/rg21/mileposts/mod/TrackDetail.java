@@ -490,9 +490,14 @@ public final class TrackDetail {
                 // is no other way through.
                 if (dirPref != 0) {
                     int dir = directionOf(classOf[link]);
-                    if (dir != 0 && dir != 3 && dir != dirPref) len *= 4f;
+                    // Crossing to the other side of the railway is a last resort, not a
+                    // saving: four times the length was not enough to stop a route at Derby
+                    // changing to the Down Tamworth Slow when an Up path of 1.7 km existed.
+                    if (dir != 0 && dir != 3 && dir != dirPref) len *= 25f;
                 }
-                if (classPref != 0 && classOf[link] != classPref) len *= 1.8f;
+                // The road the train is on is preferred over the other road of the same
+                // direction, but only gently: it must not outweigh keeping the right side.
+                if (classPref != 0 && classOf[link] != classPref) len *= 1.4f;
                 float trial = best[u] + len;
                 if (trial < best[other]) {
                     best[other] = trial;
