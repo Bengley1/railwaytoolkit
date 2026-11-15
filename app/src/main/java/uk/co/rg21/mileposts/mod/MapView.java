@@ -136,8 +136,14 @@ public class MapView extends View {
     /** Dark edge around the train arrow, so it reads against bright imagery. */
     private final Paint pTrainEdge = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path trainPath = new Path();
+    /** The countdown line: yellow, with a dark edge so it shows on pale imagery. */
+    private final Paint pMarkLine = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint pMarkLineEdge = new Paint(Paint.ANTI_ALIAS_FLAG);
     /** Sideways nudge of the drawn marker onto its own track, in metres. */
     private float markerDx, markerDy;
+    /** The line drawn across the track where the rear-clear countdown will finish. */
+    private boolean markLineOn;
+    private float markLineX, markLineY, markLineBearing;
     private final Path path = new Path();
 
     private final GestureDetector gesture;
@@ -221,6 +227,12 @@ public class MapView extends View {
         pTrainEdge.setStyle(Paint.Style.STROKE);
         pTrainEdge.setStrokeWidth(3.5f);
         pTrainEdge.setStrokeJoin(Paint.Join.ROUND);
+        pMarkLine.setColor(0xFFFFD24D);
+        pMarkLine.setStyle(Paint.Style.STROKE);
+        pMarkLine.setStrokeWidth(5.0f);
+        pMarkLineEdge.setColor(0xCC000000);
+        pMarkLineEdge.setStyle(Paint.Style.STROKE);
+        pMarkLineEdge.setStrokeWidth(9.0f);
         pCross.setColor(0xFFFFB74D);
         pCross.setStyle(Paint.Style.STROKE);
         pCross.setStrokeWidth(2.5f);
@@ -948,6 +960,22 @@ public class MapView extends View {
      * between the rails of a two-track railway. This offset moves only the drawn marker: the
      * position, the chainage and the route are untouched.
      */
+    /** Draw a line across the railway at a point, perpendicular to the direction given. */
+    public void setMarkLine(float x, float y, float bearingDeg) {
+        markLineOn = true;
+        markLineX = x;
+        markLineY = y;
+        markLineBearing = bearingDeg;
+        invalidate();
+    }
+
+    /** Remove the countdown line. */
+    public void clearMarkLine() {
+        if (!markLineOn) return;
+        markLineOn = false;
+        invalidate();
+    }
+
     public void setMarkerOffset(float dx, float dy) {
         if (dx == markerDx && dy == markerDy) return;
         markerDx = dx;
@@ -1389,6 +1417,22 @@ public class MapView extends View {
             canvas.drawCircle(hx, hy, 16f, pCand);
             canvas.drawCircle(hx, hy, 7f, pBg);
             canvas.drawCircle(hx, hy, 3f, pRoute);
+        }
+
+        if (markLineOn) {
+            // Across the railway, not along it: a line perpendicular to the direction of
+            // travel, so it reads as the point the rear of the train will reach.
+            double b = Math.toRadians(markLineBearing);
+            float px = (float) Math.cos(b), py = (float) -Math.sin(b);
+            float half = 34f;
+            float ax = markLineX - px * half, ay = markLineY - py * half;
+            float bx = markLineX + px * half, by = markLineY + py * half;
+            float x1 = halfW + (ax - centreX) / mpp;
+            float y1 = halfH - (ay - centreY) / mpp;
+            float x2 = halfW + (bx - centreX) / mpp;
+            float y2 = halfH - (by - centreY) / mpp;
+            canvas.drawLine(x1, y1, x2, y2, pMarkLineEdge);
+            canvas.drawLine(x1, y1, x2, y2, pMarkLine);
         }
 
         if (pos != null && pos.valid) {

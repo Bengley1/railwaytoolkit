@@ -558,6 +558,18 @@ public class MainActivity extends Activity implements LocationListener {
             FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) destBox.getLayoutParams();
             int wantH = sh / 2;
             int wantBottom = bottomInset + sh + sp / 2;
+            if (offsetText != null) {
+                // the countdown sits above whatever is in the bottom-left corner, so the
+                // recording stats on the other side can never cover it again
+                FrameLayout.LayoutParams olp =
+                        (FrameLayout.LayoutParams) offsetText.getLayoutParams();
+                int above = wantBottom + wantH + sp / 2;
+                if (destBox.getVisibility() != View.VISIBLE) above = wantBottom;
+                if (olp.bottomMargin != above) {
+                    olp.bottomMargin = above;
+                    offsetText.setLayoutParams(olp);
+                }
+            }
             if (lp.width == sw && lp.height == wantH && lp.bottomMargin == wantBottom) return;
             lp.width = sw;
             lp.height = wantH;
@@ -650,12 +662,20 @@ public class MainActivity extends Activity implements LocationListener {
         offsetText.setTextSize(22f);
         offsetText.setTextColor(0xFFFFD24D);
         offsetText.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
-        offsetText.setGravity(Gravity.END);
+        offsetText.setGravity(Gravity.CENTER);
+        android.graphics.drawable.GradientDrawable offBg =
+                new android.graphics.drawable.GradientDrawable();
+        offBg.setColor(0xE6101214);
+        offBg.setCornerRadius(10 * dens);
+        offBg.setStroke((int) Math.max(1f, dens), 0x66FFD24D);
+        offsetText.setBackground(offBg);
+        offsetText.setPadding((int) (12 * dens), (int) (4 * dens),
+                (int) (12 * dens), (int) (4 * dens));
         offsetText.setVisibility(View.GONE);
         FrameLayout.LayoutParams offLp = new FrameLayout.LayoutParams(-2, -2,
-                Gravity.BOTTOM | Gravity.END);
-        offLp.rightMargin = sp * 3;
-        offLp.bottomMargin = bottomInset + trainSize + sp;
+                Gravity.BOTTOM | Gravity.START);
+        offLp.leftMargin = sp * 2;
+        offLp.bottomMargin = bottomInset + sp;
         root.addView(offsetText, offLp);
 
         // the plain offset readout lives along the bottom edge, under the TL button
@@ -781,12 +801,37 @@ public class MainActivity extends Activity implements LocationListener {
 
     // ------------------------------------------------- train-length countdown
 
+    /**
+     * Draw the line across the railway where the countdown will finish.
+     *
+     * <p>It is placed from the chainage at the moment the button was pressed: the train's length
+     * plus the margin along the line it is on, which is the same distance the countdown counts.
+     */
+    private void showMarkLine() {
+        if (mapView == null || pos == null || !pos.valid || data == null
+                || pos.line == null || pos.line.isEmpty()) {
+            return;
+        }
+        float ahead = (trainLengthM + MARK_MARGIN_M) / 1609.344f;
+        float target = pos.dist + ahead;
+        float[] xy = new float[2];
+        if (!Locator.pointAt(data, pos.line, target, xy)) return;
+        mapView.setMarkLine(xy[0], xy[1], pos.bearing);
+        android.util.Log.d("TrainMark", "finish line at " + Math.round(trainLengthM + MARK_MARGIN_M)
+                + " m ahead on " + pos.line);
+    }
+
+    private void hideMarkLine() {
+        if (mapView != null) mapView.clearMarkLine();
+    }
+
     /** Tap: start the countdown, or cancel one already running. */
     private void toggleTrainMark() {
         if (markRunning) {
             markRunning = false;
             markHandler.removeCallbacks(markTick);
             markTravelledM = 0f;
+            hideMarkLine();
             updateTrainBtn();
             return;
         }
@@ -801,6 +846,7 @@ public class MainActivity extends Activity implements LocationListener {
         // track says we have gone since pressing the button
         markLastChainageM = pos != null && pos.valid ? pos.dist * 1609.344f : Float.NaN;
         markLastIntegralM = 0f;
+        showMarkLine();
         updateTrainBtn();
         markHandler.post(markTick);
     }
@@ -840,6 +886,7 @@ public class MainActivity extends Activity implements LocationListener {
         if (!markRunning) return;
         markRunning = false;
         markHandler.removeCallbacks(markTick);
+        hideMarkLine();
         updateTrainBtn();
         android.util.Log.d("TrainMark", "rear clear at "
                 + Math.round(markTravelledM) + " m (length " + trainLengthM
