@@ -598,7 +598,7 @@ public class MainActivity extends Activity implements LocationListener {
             if (mapView != null) {
                 // centre first: centreOn deliberately releases follow, so following
                 // has to be requested after it
-                if (pos != null) mapView.centreOn(pos.x, pos.y, mapView.getMetresPerPixel());
+                mapView.centreOnTrain(mapView.getMetresPerPixel());
                 mapView.setAutoTrack(true);
             }
             followChip.setVisibility(View.GONE);
@@ -1311,9 +1311,9 @@ public class MainActivity extends Activity implements LocationListener {
         float zoom = preSearchMpp > 0f ? preSearchMpp : mapView.getMetresPerPixel();
         preSearchMpp = 0f;
         if (pos != null && pos.valid) {
-            mapView.centreOn(pos.x, pos.y, zoom);
+            mapView.centreOnTrain(zoom);
         }
-        // centreOn deliberately releases follow, so ask for it afterwards
+        // centreOnTrain deliberately releases follow, so ask for it afterwards
         mapView.setAutoTrack(true);
         // a confirmed route means driving, so drop any north-up browsing state
         temporaryNorthUp = false;

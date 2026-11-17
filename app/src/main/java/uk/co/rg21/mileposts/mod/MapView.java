@@ -383,6 +383,23 @@ public class MapView extends View {
         invalidate();
     }
 
+    /**
+     * Centre on the train, wherever the arrow is drawn. The follow chip used to pass the
+     * matched point in, which is the railway rather than the fix, so pressing it took the
+     * view back to the line instead of to the arrow.
+     */
+    public void centreOnTrain(float metresPerPixel) {
+        if (pos == null || !pos.valid) return;
+        setFollow(false);
+        centreX = trainX();
+        centreY = trainY();
+        targetX = centreX;
+        targetY = centreY;
+        haveCentre = true;
+        mpp = metresPerPixel;
+        invalidate();
+    }
+
     /** Show search candidates as pins and frame them on screen. */
     public void setCandidates(java.util.ArrayList<RailData.Wpt> list, boolean fit) {
         candidates = list == null ? new java.util.ArrayList<>() : list;
