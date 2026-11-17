@@ -241,6 +241,7 @@ public class MainActivity extends Activity implements LocationListener {
                     lineView.setPos(renderPos);
                     mapView.setPos(renderPos);
                     stepMarkerOffset();
+                    mapView.setRawPos(rawFixX, rawFixY);
                     if (tunnelEntry) {
                         // Keep the estimate and the header in step with each other: with
                         // no fixes arriving, mileage, wording and the "next" countdown
@@ -265,6 +266,8 @@ public class MainActivity extends Activity implements LocationListener {
     /** Speed implied by moving between the last two fixes, for fixes without one. */
     private float impliedMps;
     private float prevFixX = Float.NaN, prevFixY = Float.NaN;
+    /** The last fix exactly as it arrived, before it was matched to a line. */
+    private float rawFixX = Float.NaN, rawFixY = Float.NaN;
     private long prevFixMs;
     private float lineSpeedMph = -1f;
     private android.widget.LinearLayout speedOverlay;
@@ -3572,6 +3575,8 @@ public class MainActivity extends Activity implements LocationListener {
             float moved = (float) Math.hypot(xy[0] - prevFixX, xy[1] - prevFixY);
             impliedMps = moved * 1000f / (nowMs - prevFixMs);
         }
+        rawFixX = (float) xy[0];
+        rawFixY = (float) xy[1];
         prevFixX = (float) xy[0];
         prevFixY = (float) xy[1];
         prevFixMs = nowMs;

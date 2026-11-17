@@ -506,6 +506,20 @@ public class MapView extends View {
         invalidate();
     }
 
+    /** The fix exactly as it arrived, before it was matched to a line. */
+    private float rawX = Float.NaN, rawY = Float.NaN;
+
+    /**
+     * The arrow is drawn where the train actually is, not where the line match put it.
+     * Matching decides which line and mileage to report; when the nearest line is 87 m
+     * away, drawing the arrow on that line put the train on the wrong side of a station
+     * while the offset readout said as much.
+     */
+    public void setRawPos(float x, float y) {
+        rawX = x;
+        rawY = y;
+    }
+
     public void setPos(Locator.Pos p) {
         pos = p;
         if (p != null && p.valid) {
@@ -1435,8 +1449,16 @@ public class MapView extends View {
         }
 
         if (pos != null && pos.valid) {
-            float sx = halfW + (pos.x - centreX) / mpp + markerDx / mpp;
-            float sy = halfH - (pos.y - centreY) / mpp - markerDy / mpp;
+            // The matched point, nudged onto the road it settled on. When the match is a
+            // long way off - 87 m at Manchester Piccadilly, which put the train on the far
+            // side of the station - the fix is the better answer and the arrow goes there.
+            float baseX = pos.x, baseY = pos.y;
+            if (!Float.isNaN(rawX) && Math.hypot(rawX - pos.x, rawY - pos.y) > 40f) {
+                baseX = rawX;
+                baseY = rawY;
+            }
+            float sx = halfW + (baseX - centreX) / mpp + markerDx / mpp;
+            float sy = halfH - (baseY - centreY) / mpp - markerDy / mpp;
             // Arrow, tip pointing along the direction of travel. The canvas is already
             // rotated by -bearing in heading-up, so rotating the arrow by +bearing points
             // it up the screen there and along the track in north-up.
