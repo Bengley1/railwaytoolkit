@@ -5897,9 +5897,14 @@ public class MainActivity extends Activity implements LocationListener {
             radius = Math.max(10f, Math.min(28f, lastFix.getAccuracy() * 1.5f));
         }
         float[] onRoad = new float[2];
+        // The fix itself, not the matched point. Matching snaps to the ELR centre line,
+        // which on a two-track railway is halfway between the roads - the one place that
+        // cannot tell them apart. The arrow is drawn at the same point, for the same reason.
+        float roadX = Float.isNaN(rawFixX) ? pos.x : rawFixX;
+        float roadY = Float.isNaN(rawFixY) ? pos.y : rawFixY;
         // The direction of travel separates two tracks a fix cannot: Britain runs on the
         // left, so of two roads running together the left-hand one is ours.
-        String name = mapView.trackNameUnder(pos.x, pos.y, radius, onRoad,
+        String name = mapView.trackNameUnder(roadX, roadY, radius, onRoad,
                 currentHeading(), roadNow);
 
         if (name != null) {
