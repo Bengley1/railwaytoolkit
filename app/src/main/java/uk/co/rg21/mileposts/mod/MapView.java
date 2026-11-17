@@ -520,12 +520,27 @@ public class MapView extends View {
         rawY = y;
     }
 
+    /**
+     * Where the train is: the matched point, unless the match is a long way off, in which
+     * case the fix. The marker and everything that centres on the train have to agree,
+     * or the follow chip lands somewhere other than the arrow.
+     */
+    private float trainX() {
+        if (pos == null) return 0f;
+        return !Float.isNaN(rawX) && Math.hypot(rawX - pos.x, rawY - pos.y) > 40f ? rawX : pos.x;
+    }
+
+    private float trainY() {
+        if (pos == null) return 0f;
+        return !Float.isNaN(rawX) && Math.hypot(rawX - pos.x, rawY - pos.y) > 40f ? rawY : pos.y;
+    }
+
     public void setPos(Locator.Pos p) {
         pos = p;
         if (p != null && p.valid) {
             if (!haveCentre) {
-                centreX = p.x;
-                centreY = p.y;
+                centreX = trainX();
+                centreY = trainY();
                 haveCentre = true;
             }
             long nowMs = android.os.SystemClock.uptimeMillis();
@@ -541,21 +556,21 @@ public class MapView extends View {
                     && nowMs - lastInteraction > 10000L
                     && candidates.isEmpty()) {
                 setFollow(true);
-                centreX = p.x;
-                centreY = p.y;
-                targetX = p.x;
-                targetY = p.y;
+                centreX = trainX();
+                centreY = trainY();
+                targetX = trainX();
+                targetY = trainY();
                 haveCentre = true;
             }
             if (autoTrack) {
                 if (headingUp) {
-                    targetX = p.x;
-                    targetY = p.y;
+                    targetX = trainX();
+                    targetY = trainY();
                     postInvalidateOnAnimation();
                 } else {
                     // north up: snap, exactly as it always did
-                    centreX = p.x;
-                    centreY = p.y;
+                    centreX = trainX();
+                    centreY = trainY();
                     anchorY = 0f;
                 }
             }
@@ -586,10 +601,10 @@ public class MapView extends View {
             // sits centred in north-up and low in heading-up
             anchorY = 0f;
             if (pos != null && pos.valid) {
-                centreX = pos.x;
-                centreY = pos.y;
-                targetX = pos.x;
-                targetY = pos.y;
+                centreX = trainX();
+                centreY = trainY();
+                targetX = trainX();
+                targetY = trainY();
                 haveCentre = true;
             }
             autoTrack = true;
@@ -636,7 +651,7 @@ public class MapView extends View {
 
     public void setAutoTrack(boolean v) {
         setFollow(v);
-        if (v && pos != null && pos.valid) { centreX = pos.x; centreY = pos.y; }
+        if (v && pos != null && pos.valid) { centreX = trainX(); centreY = trainY(); }
         invalidate();
     }
 
@@ -1161,7 +1176,7 @@ public class MapView extends View {
         } else {
             tiltActive = false;
         }
-        if (!haveCentre && pos != null && pos.valid) { centreX = pos.x; centreY = pos.y; haveCentre = true; }
+        if (!haveCentre && pos != null && pos.valid) { centreX = trainX(); centreY = trainY(); haveCentre = true; }
         if (!haveCentre) return;
 
         if (autoTrack && headingUp && !Float.isNaN(targetX) && haveCentre) {
@@ -1449,16 +1464,10 @@ public class MapView extends View {
         }
 
         if (pos != null && pos.valid) {
-            // The matched point, nudged onto the road it settled on. When the match is a
-            // long way off - 87 m at Manchester Piccadilly, which put the train on the far
-            // side of the station - the fix is the better answer and the arrow goes there.
-            float baseX = pos.x, baseY = pos.y;
-            if (!Float.isNaN(rawX) && Math.hypot(rawX - pos.x, rawY - pos.y) > 40f) {
-                baseX = rawX;
-                baseY = rawY;
-            }
-            float sx = halfW + (baseX - centreX) / mpp + markerDx / mpp;
-            float sy = halfH - (baseY - centreY) / mpp - markerDy / mpp;
+            // The point the whole screen agrees on: the matched place, nudged onto the road
+            // it settled on, or the fix when the match is a long way off.
+            float sx = halfW + (trainX() - centreX) / mpp + markerDx / mpp;
+            float sy = halfH - (trainY() - centreY) / mpp - markerDy / mpp;
             // Arrow, tip pointing along the direction of travel. The canvas is already
             // rotated by -bearing in heading-up, so rotating the arrow by +bearing points
             // it up the screen there and along the track in north-up.
