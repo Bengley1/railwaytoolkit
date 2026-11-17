@@ -816,12 +816,39 @@ public class MainActivity extends Activity implements LocationListener {
             return;
         }
         float ahead = (trainLengthM + MARK_MARGIN_M) / 1609.344f;
+        // Travelling in the up direction means the chainage is falling, so "ahead" is a
+        // subtraction. Adding it regardless put the finish line behind the train whenever
+        // the mileage was running the other way.
+        if (!lastIncreasing) ahead = -ahead;
         float target = pos.dist + ahead;
         float[] xy = new float[2];
         if (!Locator.pointAt(data, pos.line, target, xy)) return;
+        // The lookup falls back to the nearest part when the chainage lies outside the one
+        // it matched, which can land the line somewhere else entirely. A mark that is not
+        // roughly the right distance ahead is worse than no mark at all, so it is dropped.
+        float want = trainLengthM + MARK_MARGIN_M;
+        float got = (float) Math.hypot(xy[0] - pos.x, xy[1] - pos.y);
+        if (got < want * 0.5f || got > want * 2f) {
+            android.util.Log.d("TrainMark", "finish line would be " + Math.round(got)
+                    + " m away, expected about " + Math.round(want) + " m: not drawn");
+            return;
+        }
+        // And it has to be in front of the train on the map, not behind it. Chainage alone
+        // does not guarantee that when the lookup has fallen back to another part of the
+        // line, and a finish line behind the train is exactly what was reported.
+        float speedNow = effectiveSpeedMps();
+        if (speedNow > 1.5f && got > 15f) {
+            double th = Math.toRadians(pos.bearing);
+            float forward = (float) (Math.sin(th) * (xy[0] - pos.x)
+                    + Math.cos(th) * (xy[1] - pos.y));
+            if (forward <= 0f) {
+                android.util.Log.d("TrainMark", "finish line would be behind the train: not drawn");
+                return;
+            }
+        }
         mapView.setMarkLine(xy[0], xy[1], pos.bearing);
-        android.util.Log.d("TrainMark", "finish line at " + Math.round(trainLengthM + MARK_MARGIN_M)
-                + " m ahead on " + pos.line);
+        android.util.Log.d("TrainMark", "finish line at " + Math.round(want)
+                + " m along " + pos.line + (lastIncreasing ? " (increasing)" : " (decreasing)"));
     }
 
     private void hideMarkLine() {
