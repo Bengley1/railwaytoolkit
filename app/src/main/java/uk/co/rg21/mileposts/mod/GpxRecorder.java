@@ -506,28 +506,27 @@ public final class GpxRecorder {
             for (int i = 0; i < m.passes.size(); i++) {
                 if (i > 0) sb.append(", ");
                 sb.append(exact(m.passes.get(i)));
+                // Each pass carries the speed it was made at. Listing one speed for the
+                // place said nothing about the other passes: a junction gone through at 60
+                // and again at 15 showed only the later figure.
+                String at = passSpeed(m, i);
+                if (at != null) sb.append(" (").append(at).append(")");
             }
         } else {
             long t = m.passes.isEmpty() ? m.arriveMs : m.passes.get(0);
             sb.append(" ").append(exact(t));
-        }
-        // The speed at the pass, for a place gone through rather than stood at. It goes on
-        // its own line so the first line is unchanged, which is the line the statistics read.
-        if (!m.stopped) {
-            float best = Float.NaN;
-            for (int i = m.passSpeeds.size() - 1; i >= 0; i--) {
-                Float v = m.passSpeeds.get(i);
-                if (v != null && !v.isNaN() && v > 0f) {
-                    best = v;
-                    break;
-                }
-            }
-            if (!Float.isNaN(best)) {
-                sb.append("\n").append(String.format(java.util.Locale.UK, "%.1f mph",
-                        best * 2.2369363f));
-            }
+            String at = passSpeed(m, 0);
+            if (at != null) sb.append(" (").append(at).append(")");
         }
         return sb.toString();
+    }
+
+    /** The speed at one pass, or null when there is none to report for it. */
+    private String passSpeed(Mark m, int index) {
+        if (m.stopped || index < 0 || index >= m.passSpeeds.size()) return null;
+        Float v = m.passSpeeds.get(index);
+        if (v == null || v.isNaN() || v <= 0f) return null;
+        return String.format(java.util.Locale.UK, "%.1f mph", v * 2.2369363f);
     }
 
     /** A time to the second, as the event actually happened. */
