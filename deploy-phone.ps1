@@ -95,17 +95,22 @@ if (-not $SkipBuild) {
         & $gradle assembleRelease --no-daemon --console=plain 2>&1 |
             Select-String -Pattern 'error:|BUILD ' | ForEach-Object { $_.Line }
     } finally { Pop-Location }
-
-    $unsigned = Join-Path $PSScriptRoot "app\build\outputs\apk\release\app-release-unsigned.apk"
-    if (-not (Test-Path $unsigned)) { throw "No release APK produced." }
-    New-Item -ItemType Directory -Force $dist | Out-Null
-    $aligned = Join-Path $dist "_aligned.apk"
-    & "$bt\zipalign.exe" -f -p 4 $unsigned $aligned
-    & "$bt\apksigner.bat" sign --ks $ks --ks-pass pass:mileposts --key-pass pass:mileposts --out $apk $aligned
-    Remove-Item $aligned -Force -ErrorAction SilentlyContinue
 }
 
-Write-Host "Installing ..." -ForegroundColor Cyan
+# -SkipBuild means "do not rebuild", not "install whatever was signed last time". It used to
+# skip the signing too, so it re-installed the previous build and a fix could look broken
+# when it had never been on the device. Always sign the current APK.
+$unsigned = Join-Path $PSScriptRoot "app\build\outputs\apk\release\app-release-unsigned.apk"
+if (-not (Test-Path $unsigned)) { throw "No release APK produced." }
+New-Item -ItemType Directory -Force $dist | Out-Null
+$aligned = Join-Path $dist "_aligned.apk"
+& "$bt\zipalign.exe" -f -p 4 $unsigned $aligned
+& "$bt\apksigner.bat" sign --ks $ks --ks-pass pass:mileposts --key-pass pass:mileposts --out $apk $aligned
+Remove-Item $aligned -Force -ErrorAction SilentlyContinue
+
+$sizeMb = [math]::Round((Get-Item $apk).Length / 1MB, 2)
+$builtAt = (Get-Item $unsigned).LastWriteTime.ToString("HH:mm:ss")
+Write-Host "Installing $sizeMb MB, built $builtAt" -ForegroundColor Cyan
 & $adb -s $Serial install -r $apk | Select-Object -Last 1
 
 foreach ($p in @("android.permission.ACCESS_FINE_LOCATION", "android.permission.ACCESS_COARSE_LOCATION")) {

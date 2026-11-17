@@ -389,6 +389,11 @@ public class MapView extends View {
      * view back to the line instead of to the arrow.
      */
     public void centreOnTrain(float metresPerPixel) {
+        android.util.Log.d("MapDbg", "centreOnTrain: pos=" + (pos == null ? "null"
+                : Math.round(pos.x) + "," + Math.round(pos.y) + " valid=" + pos.valid)
+                + " raw=" + Math.round(rawX) + "," + Math.round(rawY)
+                + " -> " + Math.round(trainX()) + "," + Math.round(trainY())
+                + " centre was " + Math.round(centreX) + "," + Math.round(centreY));
         if (pos == null || !pos.valid) return;
         setFollow(false);
         centreX = trainX();
@@ -525,6 +530,7 @@ public class MapView extends View {
 
     /** The fix exactly as it arrived, before it was matched to a line. */
     private float rawX = Float.NaN, rawY = Float.NaN;
+
 
     /**
      * The arrow is drawn where the train actually is, not where the line match put it.
