@@ -88,6 +88,8 @@ public class MainActivity extends Activity implements LocationListener {
     private boolean compassRegistered;
     private float compassAzimuth = Float.NaN;      // true degrees, 0 = north
     private long lastCompassMs;
+    private final android.os.Handler compassHandler =
+            new android.os.Handler(android.os.Looper.getMainLooper());
     private long lastCompassLogMs;
 
     private final android.hardware.SensorEventListener compassListener =
@@ -117,6 +119,17 @@ public class MainActivity extends Activity implements LocationListener {
                 compassAzimuth = ((compassAzimuth + d * 0.25f) % 360f + 360f) % 360f;
             }
             lastCompassMs = android.os.SystemClock.elapsedRealtime();
+            // Turn the map now rather than waiting for the next GPS fix: standing still,
+            // fixes can be many seconds apart, and rotating the phone appeared to do
+            // nothing because the heading was only recomputed when one arrived.
+            if (headingFromCompass()) {
+                compassHandler.post(() -> {
+                    if (mapView != null && headingFromCompass()) {
+                        smoothBearing = compassAzimuth;
+                        mapView.setBearing(compassAzimuth);
+                    }
+                });
+            }
         }
 
         @Override
