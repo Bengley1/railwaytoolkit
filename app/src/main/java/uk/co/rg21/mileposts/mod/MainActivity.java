@@ -1586,7 +1586,8 @@ public class MainActivity extends Activity implements LocationListener {
             for (int i = features.items.size() - 1; i >= 0; i--) {
                 RailFeatures.Feature f = features.items.get(i);
                 String k = Math.round(f.x) + "|" + Math.round(f.y);
-                if (featGone.contains(k) || featNames.contains(f.name)) {
+                // position only: a name is not an identity, and two junctions can share one
+                if (featGone.contains(k)) {
                     features.items.remove(i);
                 } else {
                     String nn = featRenamed.get(k);
@@ -2867,22 +2868,42 @@ public class MainActivity extends Activity implements LocationListener {
         for (String ln : locEdits()) {
             String[] p = ln.split("\t", -1);
             if (p.length >= 4 && p[0].equals("FDEL")) {
-                gone.add(p[1] + "|" + p[2]);
-                if (p.length >= 4 && !p[3].isEmpty()) featNames.add(p[3]);
+                // Delete the one that was tapped, by where it is. The record carries the
+                // name too, so the file can be read, and matching on that deleted every
+                // feature of the same name - two junctions sharing a name are two places.
+                try {
+                    Float.parseFloat(p[1]);
+                    Float.parseFloat(p[2]);
+                    gone.add(p[1] + "|" + p[2]);
+                } catch (NumberFormatException e) {
+                    // a record written before coordinates were stored: the name is all
+                    // there is, and only such old records may fall back to it
+                    if (!p[1].isEmpty()) featNames.add(p[1]);
+                }
             }
             else if (p.length >= 4 && p[0].equals("FREN")) renamed.put(p[1] + "|" + p[2], p[3]);
         }
         if (gone.isEmpty() && renamed.isEmpty()) return;
+        int byPosition = 0, byName = 0;
         for (int i = features.items.size() - 1; i >= 0; i--) {
             RailFeatures.Feature f = features.items.get(i);
             String k = featureKey(f);
-            if (gone.contains(k) || featNames.contains(f.name)) {
+            if (gone.contains(k)) {
                 features.items.remove(i);
+                byPosition++;
+                continue;
+            }
+            if (featNames.contains(f.name)) {
+                // reachable only from a record too old to carry coordinates
+                features.items.remove(i);
+                byName++;
                 continue;
             }
             String nn = renamed.get(k);
             if (nn != null) f.name = nn;
         }
+        android.util.Log.d("LocEdit", "FDEL removed " + byPosition + " by position, "
+                + byName + " by name (old records only)");
         // lookups read the spatial index rather than the list, so it has to be rebuilt or
         // a deleted junction keeps turning up in the approach badges
         features.reindex();
