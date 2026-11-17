@@ -5897,7 +5897,9 @@ public class MainActivity extends Activity implements LocationListener {
             radius = Math.max(10f, Math.min(28f, lastFix.getAccuracy() * 1.5f));
         }
         float[] onRoad = new float[2];
-        String name = mapView.trackNameUnder(pos.x, pos.y, radius, onRoad);
+        // The direction of travel separates two tracks a fix cannot: Britain runs on the
+        // left, so of two roads running together the left-hand one is ours.
+        String name = mapView.trackNameUnder(pos.x, pos.y, radius, onRoad, currentHeading());
 
         if (name != null) {
             roadVotes.addLast(name);
@@ -6927,6 +6929,17 @@ public class MainActivity extends Activity implements LocationListener {
      * its own idea of the route, and a wrong rotation left the badge naming a station it
      * was steaming away from.
      */
+    /**
+     * Which way we are facing: the compass while standing, the direction of travel while
+     * moving. The same answer the map is drawn with, so the badge and the map agree.
+     */
+    private float currentHeading() {
+        if (headingFromCompass()) return compassAzimuth;
+        if (!Float.isNaN(travelBearing)) return travelBearing;
+        return Float.isNaN(smoothBearing)
+                ? (pos == null ? Float.NaN : pos.bearing) : smoothBearing;
+    }
+
     private float bearingTo(RailData.Wpt w) {
         if (w == null || pos == null) return 0f;
         // Standing still there is no travel to compare against, so the compass decides

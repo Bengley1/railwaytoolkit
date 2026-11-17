@@ -227,10 +227,30 @@ public final class TrackDetail {
      *         near each other to tell apart
      */
     public String trackUnder(float x, float y, float maxDist, float margin, float[] outXY) {
+        return trackUnder(x, y, maxDist, margin, outXY, Float.NaN);
+    }
+
+    /**
+     * The road under a point, told apart from its neighbour by the direction of travel.
+     *
+     * <p>Two tracks on a plain double line are about 3.4 m apart, which is finer than a
+     * phone's fix can resolve, so nearest-wins picks the wrong road about half the time.
+     * Britain runs on the left, so of two roads running together the one to the left of
+     * the way the train is going is the one it is on - which is what makes "we are on the
+     * Up Main" answerable even when the fix is midway between the two.
+     *
+     * @param travelDeg direction of travel in degrees from true north; NaN keeps the old
+     *                  behaviour and refuses when two roads are too close to separate
+     */
+    public String trackUnder(float x, float y, float maxDist, float margin, float[] outXY,
+                             float travelDeg) {
         if (!loaded) return null;
-        float bestD = Float.MAX_VALUE;
-        int bestClass = 0;
-        float bestX = 0f, bestY = 0f;
+        // Collect the candidates rather than only the nearest: the choice needs both roads.
+        int found = 0;
+        int[] idx = new int[24];
+        float[] dist = new float[24];
+        float[] px = new float[24];
+        float[] py = new float[24];
         int c0 = Math.max(0, (int) ((x - maxDist - originX - gridX0) / cell));
         int c1 = Math.min(cols - 1, (int) ((x + maxDist - originX - gridX0) / cell));
         int r0 = Math.max(0, (int) ((y - maxDist - originY - gridY0) / cell));
@@ -251,26 +271,52 @@ public final class TrackDetail {
                     if (classOf[i] == 0) continue;          // unclassified: cannot name it
                     int n = decode(i);
                     float d = distanceTo(x, y, n);
-                    if (d < bestD) {
-                        bestD = d;
-                        bestX = nearestX;
-                        bestY = nearestY;
-                        bestClass = classOf[i];
+                    if (d > maxDist) continue;
+                    if (found < idx.length) {
+                        idx[found] = i;
+                        dist[found] = d;
+                        px[found] = nearestX;
+                        py[found] = nearestY;
+                        found++;
                     }
                 }
             }
         }
+        if (found == 0) return null;
 
-        if (bestD > maxDist) return null;
-        // Refuse when a different road runs almost as close. Records that share an alignment
-        // - the same road recorded twice, up and down drawn on top of one another - do not
-        // count: the test is whether another road, somewhere else, is within the margin.
-        if (ambiguousNear(x, y, maxDist, margin, bestX, bestY, bestD, bestClass)) return null;
-        if (outXY != null && outXY.length >= 2) {
-            outXY[0] = bestX;
-            outXY[1] = bestY;
+        int best = 0;
+        for (int i = 1; i < found; i++) if (dist[i] < dist[best]) best = i;
+
+        // The nearest different road that a fix could be confusing with this one.
+        int rival = -1;
+        for (int i = 0; i < found; i++) {
+            if (i == best) continue;
+            if (Math.hypot(px[i] - px[best], py[i] - py[best]) < 1.0f) continue;  // same road
+            if (dist[i] > dist[best] + margin) continue;
+            if (rival < 0 || dist[i] < dist[rival]) rival = i;
         }
-        return CLASS_NAMES[bestClass];
+
+        if (rival >= 0) {
+            if (Float.isNaN(travelDeg)) return null;    // no heading: refuse as before
+            // Left of travel, in grid metres: north is +y, east is +x, bearing clockwise.
+            double t = Math.toRadians(travelDeg);
+            double tx = Math.sin(t), ty = Math.cos(t);
+            double leftBest = tx * (py[best] - y) - ty * (px[best] - x);
+            double leftRival = tx * (py[rival] - y) - ty * (px[rival] - x);
+            if (leftBest > 0 && leftRival > 0) {
+                // both to the left: take the nearer, which is what a fix between them means
+            } else if (leftRival > 0) {
+                android.util.Log.d("RoadDbg", "two roads: " + CLASS_NAMES[classOf[rival]]
+                        + " is on our left, " + CLASS_NAMES[classOf[best]] + " on our right");
+                best = rival;
+            }
+        }
+
+        if (outXY != null && outXY.length >= 2) {
+            outXY[0] = px[best];
+            outXY[1] = py[best];
+        }
+        return CLASS_NAMES[classOf[idx[best]]];
     }
 
     // ---------------------------------------------------------------- track graph

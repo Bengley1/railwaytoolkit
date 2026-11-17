@@ -1005,6 +1005,19 @@ public class MapView extends View {
     }
 
     /**
+     * The road under the train, using the direction of travel to separate two tracks a fix
+     * cannot tell apart. Britain runs on the left, so of two roads the one to the left of
+     * the way we are going is the one we are on.
+     *
+     * @param travelDeg direction of travel in degrees from true north, NaN to refuse
+     */
+    public String trackNameUnder(float x, float y, float radius, float[] outXY,
+                                 float travelDeg) {
+        if (detail == null || !detail.isLoaded()) return null;
+        return detail.trackUnder(x, y, radius, 2.0f, outXY, travelDeg);
+    }
+
+    /**
      * Nudge the marker sideways onto the track it is really on.
      *
      * <p>The line the app routes by is one polyline per ELR - a centre line - so the arrow sits
@@ -1524,6 +1537,20 @@ public class MapView extends View {
                     rx + tw + padH, ry + pReadout.descent() + padV,
                     radius, radius, pReadoutBg);
             canvas.drawText(readout, rx, ry, pReadout);
+
+            // The road the train is on, in a badge of the same shape directly above the
+            // readout: "Up Main Fast", "Down Slow". Nothing is drawn when the tracks are
+            // too close for the fix to separate them.
+            if (trackLine != null && !trackLine.isEmpty()) {
+                float tw2 = pTrackLine.measureText(trackLine);
+                float rx2 = (w - tw2) / 2f;
+                float gap = 6f * density;
+                float ry2 = ry + pReadout.ascent() - padV - gap;
+                canvas.drawRoundRect(rx2 - padH, ry2 + pTrackLine.ascent() - padV,
+                        rx2 + tw2 + padH, ry2 + pTrackLine.descent() + padV,
+                        radius, radius, pReadoutBg);
+                canvas.drawText(trackLine, rx2, ry2, pTrackLine);
+            }
         }
     }
 }
