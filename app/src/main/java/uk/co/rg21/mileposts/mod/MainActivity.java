@@ -5899,7 +5899,8 @@ public class MainActivity extends Activity implements LocationListener {
         float[] onRoad = new float[2];
         // The direction of travel separates two tracks a fix cannot: Britain runs on the
         // left, so of two roads running together the left-hand one is ours.
-        String name = mapView.trackNameUnder(pos.x, pos.y, radius, onRoad, currentHeading());
+        String name = mapView.trackNameUnder(pos.x, pos.y, radius, onRoad,
+                currentHeading(), roadNow);
 
         if (name != null) {
             roadVotes.addLast(name);

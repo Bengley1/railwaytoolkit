@@ -244,6 +244,16 @@ public final class TrackDetail {
      */
     public String trackUnder(float x, float y, float maxDist, float margin, float[] outXY,
                              float travelDeg) {
+        return trackUnder(x, y, maxDist, margin, outXY, travelDeg, null);
+    }
+
+    /**
+     * The same, keeping to the road already believed to be ours while it is still there.
+     *
+     * @param preferred the road last reported, or null at the start of a run
+     */
+    public String trackUnder(float x, float y, float maxDist, float margin, float[] outXY,
+                             float travelDeg, String preferred) {
         if (!loaded) return null;
         // Collect the candidates rather than only the nearest: the choice needs both roads.
         int found = 0;
@@ -286,6 +296,27 @@ public final class TrackDetail {
 
         int best = 0;
         for (int i = 1; i < found; i++) if (dist[i] < dist[best]) best = i;
+
+        // Continuity first. A four-track layout is sometimes laid out Up Slow, Up Fast,
+        // Down Slow, Down Fast and sometimes Up Slow, Down Slow, Up Fast, Down Fast, and in
+        // the second the road to our left can belong to the other direction - so geometry
+        // alone cannot say which road we are on. What does say it is the road we were on a
+        // moment ago: tracks run alongside each other for miles, so while the road we
+        // believe we are on is still one of the candidates, that is the answer.
+        if (preferred != null && !preferred.isEmpty()) {
+            int keep = -1;
+            for (int i = 0; i < found; i++) {
+                if (!preferred.equals(CLASS_NAMES[classOf[idx[i]]])) continue;
+                if (keep < 0 || dist[i] < dist[keep]) keep = i;
+            }
+            if (keep >= 0) {
+                if (outXY != null && outXY.length >= 2) {
+                    outXY[0] = px[keep];
+                    outXY[1] = py[keep];
+                }
+                return CLASS_NAMES[classOf[idx[keep]]];
+            }
+        }
 
         // The nearest different road that a fix could be confusing with this one.
         int rival = -1;

@@ -1018,6 +1018,17 @@ public class MapView extends View {
     }
 
     /**
+     * The same, keeping to the road already believed to be ours while it is still there.
+     *
+     * @param preferred the road last reported, or null at the start of a run
+     */
+    public String trackNameUnder(float x, float y, float radius, float[] outXY,
+                                 float travelDeg, String preferred) {
+        if (detail == null || !detail.isLoaded()) return null;
+        return detail.trackUnder(x, y, radius, 2.0f, outXY, travelDeg, preferred);
+    }
+
+    /**
      * Nudge the marker sideways onto the track it is really on.
      *
      * <p>The line the app routes by is one polyline per ELR - a centre line - so the arrow sits
