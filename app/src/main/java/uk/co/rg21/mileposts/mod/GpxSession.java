@@ -32,8 +32,15 @@ public final class GpxSession {
     private static final float MOVED_OFF_MPS = 3.0f;
     /** Displacement from where a stop began that means it was not a stop at all. */
     private static final float WALK_LIMIT_M = 45f;
-    /** Movement this large during a stand means the train really went somewhere. */
-    private static final float MOVED_AWAY_M = 250f;
+    /**
+     * Movement this large during a stand means the train itself went somewhere.
+     *
+     * <p>Deliberately longer than the walk from one cab to the other: changing ends on a
+     * 128 m train carries the phone 128 m while the train stands still, and on a long
+     * charter it could be four hundred. Anything shorter reads a crew walk as the train
+     * moving off.
+     */
+    private static final float MOVED_AWAY_M = 600f;
     /** How many fixes the speed median is taken over. */
     private static final int SPEED_MEDIAN_N = 32;
     /** The span the speed median is taken over. */
