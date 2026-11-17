@@ -70,6 +70,69 @@ public class MainActivity extends Activity implements LocationListener {
     private LineSpeeds speeds;
     private MaxSpeeds maxSpeeds;
     private boolean lastIncreasing = true;
+
+    // ---------------------------------------------------------------- compass
+    //
+    // Standing still there is no travel to take a heading from, and the map used to open
+    // on a fixed bearing until the first hundred metres of movement sorted it out. The
+    // phone's own compass fills that gap. It only affects what is drawn and what the
+    // badges say: the recording is a log of positions and is not touched by any of this.
+
+    /** Below this the compass sets the heading: 7 mph. */
+    private static final float COMPASS_BELOW_MPS = 3.1f;
+    /** A compass reading older than this is not used; the phone may have been put down. */
+    private static final long COMPASS_FRESH_MS = 3000L;
+
+    private android.hardware.SensorManager sensorManager;
+    private android.hardware.Sensor compassSensor;
+    private boolean compassRegistered;
+    private float compassAzimuth = Float.NaN;      // true degrees, 0 = north
+    private long lastCompassMs;
+    private long lastCompassLogMs;
+
+    private final android.hardware.SensorEventListener compassListener =
+            new android.hardware.SensorEventListener() {
+        private final float[] rot = new float[9];
+        private final float[] ori = new float[3];
+
+        @Override
+        public void onSensorChanged(android.hardware.SensorEvent e) {
+            if (e.values == null || e.values.length < 3) return;
+            android.hardware.SensorManager.getRotationMatrixFromVector(rot, e.values);
+            android.hardware.SensorManager.getOrientation(rot, ori);
+            float az = (float) Math.toDegrees(ori[0]);
+            // the sensor is magnetic; the railway data is on true bearings
+            double lat = RouteHolder.lastLat, lon = RouteHolder.lastLon;
+            if (!Double.isNaN(lat) && !Double.isNaN(lon) && (lat != 0.0 || lon != 0.0)) {
+                android.hardware.GeomagneticField field = new android.hardware.GeomagneticField(
+                        (float) lat, (float) lon, 0f, System.currentTimeMillis());
+                az += field.getDeclination();
+            }
+            az = ((az % 360f) + 360f) % 360f;
+            if (Float.isNaN(compassAzimuth)) {
+                compassAzimuth = az;
+            } else {
+                // shortest way round, so 359 -> 1 does not sweep the long way
+                float d = ((az - compassAzimuth + 540f) % 360f) - 180f;
+                compassAzimuth = ((compassAzimuth + d * 0.25f) % 360f + 360f) % 360f;
+            }
+            lastCompassMs = android.os.SystemClock.elapsedRealtime();
+        }
+
+        @Override
+        public void onAccuracyChanged(android.hardware.Sensor s, int accuracy) { }
+    };
+
+    /** True when a compass reading is recent enough to steer the heading with. */
+    private boolean compassUsable() {
+        return !Float.isNaN(compassAzimuth)
+                && android.os.SystemClock.elapsedRealtime() - lastCompassMs < COMPASS_FRESH_MS;
+    }
+
+    /** The compass steers while we are not moving, or before the first movement. */
+    private boolean headingFromCompass() {
+        return compassUsable() && effectiveSpeedMps() < COMPASS_BELOW_MPS;
+    }
     private float lineSpeed2 = -1f;
     private int selectedTrack = -1;
     private android.widget.LinearLayout linePrompt;
@@ -347,6 +410,19 @@ public class MainActivity extends Activity implements LocationListener {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         startedMs = android.os.SystemClock.elapsedRealtime();
+        sensorManager = (android.hardware.SensorManager) getSystemService(SENSOR_SERVICE);
+        if (sensorManager != null) {
+            compassSensor = sensorManager.getDefaultSensor(
+                    android.hardware.Sensor.TYPE_ROTATION_VECTOR);
+            if (compassSensor == null) {
+                compassSensor = sensorManager.getDefaultSensor(
+                        android.hardware.Sensor.TYPE_GEOMAGNETIC_ROTATION_VECTOR);
+            }
+            if (compassSensor != null) {
+                compassRegistered = sensorManager.registerListener(compassListener, compassSensor,
+                        android.hardware.SensorManager.SENSOR_DELAY_UI);
+            }
+        }
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
@@ -3471,6 +3547,10 @@ public class MainActivity extends Activity implements LocationListener {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        if (sensorManager != null && compassRegistered) {
+            sensorManager.unregisterListener(compassListener);
+            compassRegistered = false;
+        }
         if (lm != null) {
             try {
                 lm.removeUpdates(this);
@@ -4314,8 +4394,22 @@ public class MainActivity extends Activity implements LocationListener {
         }
 
         boolean initBearing = Float.isNaN(smoothBearing);
-        if (!stopped || initBearing) {
-            if (initBearing) {
+        // Standing still - or before any movement at all - the compass is the only thing
+        // that knows which way the traveller is facing, so it sets the heading outright.
+        boolean onCompass = headingFromCompass();
+        if (onCompass) {
+            smoothBearing = compassAzimuth;
+            if (now - lastCompassLogMs > 10000L) {
+                lastCompassLogMs = now;
+                android.util.Log.d("CompassDbg", "heading on the compass: "
+                        + Math.round(compassAzimuth) + " deg, speed "
+                        + String.format(java.util.Locale.UK, "%.1f", speedMps));
+            }
+        }
+        if (!stopped || initBearing || onCompass) {
+            if (onCompass) {
+                // nothing to smooth: the reading is already filtered
+            } else if (initBearing) {
                 smoothBearing = targetBearing;
             } else if (lineChanged) {
                 // nothing to do this tick
@@ -4349,7 +4443,10 @@ public class MainActivity extends Activity implements LocationListener {
                 }
             }
             lastBearingMs = now;
-            mapView.setBearing(increasing ? smoothBearing : smoothBearing + 180f);
+            // The compass already points the way the phone is facing, so the up/down
+            // mileage flip does not apply to it.
+            mapView.setBearing(onCompass ? compassAzimuth
+                    : (increasing ? smoothBearing : smoothBearing + 180f));
         }
         if (mapView != null) {
             mapView.setSpeed(speedMps);
@@ -6798,9 +6895,16 @@ public class MainActivity extends Activity implements LocationListener {
      */
     private float bearingTo(RailData.Wpt w) {
         if (w == null || pos == null) return 0f;
-        float heading = Float.isNaN(travelBearing)
-                ? (Float.isNaN(smoothBearing) ? pos.bearing : smoothBearing)
-                : travelBearing;
+        // Standing still there is no travel to compare against, so the compass decides
+        // which side something is on - the same heading the map is drawn with.
+        float heading;
+        if (headingFromCompass()) {
+            heading = compassAzimuth;
+        } else {
+            heading = Float.isNaN(travelBearing)
+                    ? (Float.isNaN(smoothBearing) ? pos.bearing : smoothBearing)
+                    : travelBearing;
+        }
         float brg = (float) Math.toDegrees(Math.atan2(w.x - pos.x, w.y - pos.y));
         return ((brg - heading + 540f) % 360f) - 180f;
     }
