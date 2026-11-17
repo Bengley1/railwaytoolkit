@@ -32,6 +32,12 @@ public final class GpxSession {
     private static final float MOVED_OFF_MPS = 3.0f;
     /** Displacement from where a stop began that means it was not a stop at all. */
     private static final float WALK_LIMIT_M = 45f;
+    /** Movement this large during a stand means the train really went somewhere. */
+    private static final float MOVED_AWAY_M = 250f;
+    /** How many fixes the speed median is taken over. */
+    private static final int SPEED_MEDIAN_N = 32;
+    /** The span the speed median is taken over. */
+    private static final long SPEED_WINDOW_MS = 10000L;
     /** A place is only entered again after the train has gone this far past it. */
     private static final float EXIT_MARGIN_STATION = 450f;
     private static final float EXIT_MARGIN_JUNCTION = 300f;
@@ -66,6 +72,66 @@ public final class GpxSession {
     private final ArrayList<Segment> segments = new ArrayList<>();
     private Segment lastSegment;
     private final LinkedHashSet<String> placesSeen = new LinkedHashSet<>();
+
+    /** Recent speeds with their times, for a median a single glitch cannot swing. */
+    private final float[] recentSpeeds = new float[SPEED_MEDIAN_N];
+    private final long[] recentSpeedAt = new long[SPEED_MEDIAN_N];
+    private int recentSpeedCount, recentSpeedNext;
+    /** The fixes of the current stand, so its marker can sit at their middle. */
+    private final float[] stopFixX = new float[64];
+    private final float[] stopFixY = new float[64];
+    private int stopFixCount;
+
+    /**
+     * Push a speed and return the median of the last few seconds of them.
+     *
+     * <p>A window in time, not in samples: fixes arrive every two seconds under open sky
+     * and every fifteen in a station, and a count-based median lagged badly where they
+     * were sparse - it reported a stop as beginning just as the train was leaving.
+     */
+    private float medianSpeed(long timeMs, float v) {
+        recentSpeeds[recentSpeedNext] = v;
+        recentSpeedAt[recentSpeedNext] = timeMs;
+        recentSpeedNext = (recentSpeedNext + 1) % SPEED_MEDIAN_N;
+        if (recentSpeedCount < SPEED_MEDIAN_N) recentSpeedCount++;
+        int n = 0;
+        float[] copy = new float[recentSpeedCount];
+        for (int i = 0; i < recentSpeedCount; i++) {
+            int idx = (recentSpeedNext - 1 - i + SPEED_MEDIAN_N * 2) % SPEED_MEDIAN_N;
+            if (timeMs - recentSpeedAt[idx] > SPEED_WINDOW_MS) break;
+            copy[n++] = recentSpeeds[idx];
+        }
+        if (n == 0) return v;
+        java.util.Arrays.sort(copy, 0, n);
+        return copy[n / 2];
+    }
+
+    private void clearStopFixes() {
+        stopFixCount = 0;
+    }
+
+    private void addStopFix(float x, float y) {
+        if (stopFixCount < stopFixX.length) {
+            stopFixX[stopFixCount] = x;
+            stopFixY[stopFixCount] = y;
+            stopFixCount++;
+        }
+    }
+
+    /** Where the stand actually was: the middle of its fixes, not the first roaming one. */
+    private float stopMedianX() {
+        if (stopFixCount == 0) return stopAnchorX;
+        float[] copy = java.util.Arrays.copyOf(stopFixX, stopFixCount);
+        java.util.Arrays.sort(copy);
+        return copy[copy.length / 2];
+    }
+
+    private float stopMedianY() {
+        if (stopFixCount == 0) return stopAnchorY;
+        float[] copy = java.util.Arrays.copyOf(stopFixY, stopFixCount);
+        java.util.Arrays.sort(copy);
+        return copy[copy.length / 2];
+    }
 
     /** Where the train stopped, so a station call can be closed when it moves again. */
     private String stoppedKind, stoppedName;
@@ -268,8 +334,16 @@ public final class GpxSession {
         String hereKind = station != null ? "station" : null;
         String hereName = station != null ? clean(station.name) : null;
 
+        // Speed decides, and a median of the recent fixes decides, not one of them. Under
+        // a station roof the position wanders - 121 m at York and 129 m at Manchester
+        // Piccadilly while standing still for four minutes and twenty-one - and judging
+        // "is it moving?" from that scatter threw both stops away. The speed comes from
+        // Doppler and stays honest: it read 0.9 m/s median at York throughout.
+        float medSpeed = medianSpeed(timeMs, speedMps);
+        // Entering a stop is decided by the fix itself, so a stand is caught as it begins;
+        // leaving it is decided by the median, so one glitch cannot end it.
         boolean slow = speedMps <= STOPPED_MPS;
-        boolean gone = speedMps >= MOVED_OFF_MPS;
+        boolean gone = medSpeed >= MOVED_OFF_MPS;
 
         if (slow && !inStop) {
             if (!stationKey.isEmpty()) stationStopped = true;
@@ -278,16 +352,21 @@ public final class GpxSession {
             stoppedSince = timeMs;
             stopAnchorX = x;
             stopAnchorY = y;
+            clearStopFixes();
             stoppedKind = hereKind;
             stoppedName = hereName;
         } else if (inStop) {
+            addStopFix(x, y);
+            // A train really leaving would cover hundreds of metres. The allowance is far
+            // above any wander a roof can produce and far below any real movement, so this
+            // only catches a slow crawl being mistaken for a stand.
             float moved = (float) Math.hypot(x - stopAnchorX, y - stopAnchorY);
-            if (moved > WALK_LIMIT_M && !walking) {
+            if (moved > MOVED_AWAY_M && !walking) {
                 android.util.Log.d(TAG, "not a stop: moved " + Math.round(moved)
                         + " m while slow");
                 walking = true;
             }
-            if (gone || moved > STATION_BUBBLE_M * 2) {
+            if (gone) {
                 boolean stood = timeMs - stoppedSince > 3000L;
                 if (!walking && stood) {
                     recordStop(timeMs);
@@ -313,7 +392,7 @@ public final class GpxSession {
         } else if ("station".equals(stoppedKind) && stoppedName != null) {
             base = stoppedName;
         } else {
-            base = nearestPlaceName(stopAnchorX, stopAnchorY);
+            base = nearestPlaceName(stopMedianX(), stopMedianY());
         }
 
         Integer n = stopVisits.get(base);
@@ -321,7 +400,9 @@ public final class GpxSession {
         stopVisits.put(base, visit);
 
         String name = base + " (" + visit + ")";
-        double[] ll = Projection.toLatLon(data.projection, stopAnchorX, stopAnchorY);
+        // The middle of the stand, so the pin sits on the platform rather than wherever the
+        // first roaming fix happened to be.
+        double[] ll = Projection.toLatLon(data.projection, stopMedianX(), stopMedianY());
         if (ll != null) {
             int idx = recorder.addStop(name, ll[1], ll[0], stoppedSince, timeMs);
             if (endingRecording) recorder.hideDeparture(idx);
