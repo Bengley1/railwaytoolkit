@@ -71,169 +71,6 @@ public class MainActivity extends Activity implements LocationListener {
     private MaxSpeeds maxSpeeds;
     private boolean lastIncreasing = true;
 
-    // ---------------------------------------------------------------- compass
-    //
-    // Standing still there is no travel to take a heading from, and the map used to open
-    // on a fixed bearing until the first hundred metres of movement sorted it out. The
-    // phone's own compass fills that gap. It only affects what is drawn and what the
-    // badges say: the recording is a log of positions and is not touched by any of this.
-
-    /** Below this the compass sets the heading: 4.5 mph. */
-    private static final float COMPASS_BELOW_MPS = 2.0f;
-    /** A compass reading older than this is not used; the phone may have been put down. */
-    private static final long COMPASS_FRESH_MS = 3000L;
-
-    private android.hardware.SensorManager sensorManager;
-    private android.hardware.Sensor compassSensor;
-    private boolean compassRegistered;
-    private float compassAzimuth = Float.NaN;      // true degrees, 0 = north
-    private long lastCompassMs;
-    private final android.os.Handler compassHandler =
-            new android.os.Handler(android.os.Looper.getMainLooper());
-    private long lastCompassLogMs;
-
-    /** Ease the drawn arrow towards a fix, without letting a wobble move it. */
-    /**
-     * Smooth the offset between the fix and the matched point.
-     *
-     * <p>The offset is what places the arrow on the road it is really on - the match sits on
-     * the ELR centre line - and it changes slowly. Smoothing only this leaves the arrow free
-     * to move every frame with the dead-reckoned position, instead of stepping once a fix.
-     */
-    private void updateArrowOffset(float fx, float fy) {
-        long now = android.os.SystemClock.elapsedRealtime();
-        if (pos == null || !pos.valid) return;
-        float h0 = currentHeading();
-        if (Float.isNaN(h0)) h0 = pos.bearing;
-        if (Float.isNaN(h0)) return;
-        double th = Math.toRadians(h0);
-        float fwdX = (float) Math.sin(th), fwdY = (float) Math.cos(th);
-        float ox = fx - pos.x, oy = fy - pos.y;
-        // Only the sideways part is worth keeping. The along-track part is already accounted
-        // for by the matched position, and carrying it as a fixed vector dragged the arrow
-        // off the rails as the railway curved away - then the next fix snapped it back,
-        // which is the sawtooth.
-        float across = -ox * fwdY + oy * fwdX;         // positive is to the left of travel
-        across = Math.max(-30f, Math.min(30f, across));
-        if (Float.isNaN(arrowAcross)) {
-            arrowAcross = across;
-            arrowOffMs = now;
-            return;
-        }
-        float dt = Math.max(0.05f, Math.min(3f, (now - arrowOffMs) / 1000f));
-        float alpha = 1f - (float) Math.exp(-dt / 1.5f);
-        if (Math.abs(across - arrowAcross) > 40f) {
-            arrowAcross = across;              // a new match, not a wobble
-        } else {
-            arrowAcross += (across - arrowAcross) * alpha;
-        }
-        arrowOffMs = now;
-    }
-
-    private void updateArrow(float fx, float fy) {
-        long now = android.os.SystemClock.elapsedRealtime();
-        if (Float.isNaN(arrowX) || Float.isNaN(arrowY)) {
-            arrowX = fx;
-            arrowY = fy;
-            arrowMs = now;
-            return;
-        }
-        float dt = Math.max(0.05f, Math.min(2f, (now - arrowMs) / 1000f));
-        float dx = fx - arrowX, dy = fy - arrowY;
-        float d = (float) Math.hypot(dx, dy);
-        if (d > 150f) {
-            arrowX = fx;                 // a real reposition: a tunnel mouth, a new match
-            arrowY = fy;
-        } else if (d > 0.01f) {
-            // A time constant, not a fraction per fix: fixes arrive about once a second, so
-            // "move a quarter of the way each fix" moved the whole way and smoothed nothing.
-            float alpha = 1f - (float) Math.exp(-dt / 1.2f);
-            float step = Math.min(d, Math.min(25f * dt, d * alpha));
-            arrowX += dx / d * step;
-            arrowY += dy / d * step;
-        }
-        arrowMs = now;
-    }
-    /** True while the compass, not the direction of travel, is setting the heading. */
-    private boolean headingWasCompass;
-    /** True once the heading has been handed from the compass to travel since the last stop. */
-    private boolean handedOverFromCompass;
-    /** When the speed first fell below the compass threshold. */
-    private long lowSpeedSince;
-
-    private final android.hardware.SensorEventListener compassListener =
-            new android.hardware.SensorEventListener() {
-        private final float[] rot = new float[9];
-        private final float[] ori = new float[3];
-
-        @Override
-        public void onSensorChanged(android.hardware.SensorEvent e) {
-            if (e.values == null || e.values.length < 3) return;
-            android.hardware.SensorManager.getRotationMatrixFromVector(rot, e.values);
-            android.hardware.SensorManager.getOrientation(rot, ori);
-            float az = (float) Math.toDegrees(ori[0]);
-            // the sensor is magnetic; the railway data is on true bearings
-            double lat = RouteHolder.lastLat, lon = RouteHolder.lastLon;
-            if (!Double.isNaN(lat) && !Double.isNaN(lon) && (lat != 0.0 || lon != 0.0)) {
-                android.hardware.GeomagneticField field = new android.hardware.GeomagneticField(
-                        (float) lat, (float) lon, 0f, System.currentTimeMillis());
-                az += field.getDeclination();
-            }
-            az = ((az % 360f) + 360f) % 360f;
-            if (Float.isNaN(compassAzimuth)) {
-                compassAzimuth = az;
-            } else {
-                // shortest way round, so 359 -> 1 does not sweep the long way
-                float d = ((az - compassAzimuth + 540f) % 360f) - 180f;
-                compassAzimuth = ((compassAzimuth + d * 0.25f) % 360f + 360f) % 360f;
-            }
-            lastCompassMs = android.os.SystemClock.elapsedRealtime();
-            // Turn the map now rather than waiting for the next GPS fix: standing still,
-            // fixes can be many seconds apart, and rotating the phone appeared to do
-            // nothing because the heading was only recomputed when one arrived.
-            if (headingFromCompass()) {
-                compassHandler.post(() -> {
-                    if (mapView != null && headingFromCompass()) {
-                        smoothBearing = compassAzimuth;
-                        mapView.setBearing(compassAzimuth);
-                    }
-                });
-            }
-        }
-
-        @Override
-        public void onAccuracyChanged(android.hardware.Sensor s, int accuracy) { }
-    };
-
-    /** True when a compass reading is recent enough to steer the heading with. */
-    private boolean compassUsable() {
-        return !Float.isNaN(compassAzimuth)
-                && android.os.SystemClock.elapsedRealtime() - lastCompassMs < COMPASS_FRESH_MS;
-    }
-
-    /**
-     * The compass steers while we are not moving, or before the first movement.
-     *
-     * <p>It has to have been slow for a moment first. GPS speed dips for a single fix at
-     * line speed, and handing the heading to the compass on one of those dips let the
-     * phone's own orientation swing the map on a straight stretch of railway.
-     */
-    private boolean headingFromCompass() {
-        if (!compassUsable()) {
-            lowSpeedSince = 0L;
-            return false;
-        }
-        if (effectiveSpeedMps() >= COMPASS_BELOW_MPS) {
-            lowSpeedSince = 0L;
-            return false;
-        }
-        long now = android.os.SystemClock.elapsedRealtime();
-        if (lowSpeedSince == 0L) {
-            lowSpeedSince = now;
-            return false;
-        }
-        return now - lowSpeedSince >= 2000L;
-    }
     private float lineSpeed2 = -1f;
     private int selectedTrack = -1;
     private android.widget.LinearLayout linePrompt;
@@ -477,6 +314,10 @@ public class MainActivity extends Activity implements LocationListener {
     private android.widget.ImageView followChip;
     /** Yellow train-length control: tap to start the rear-clears countdown. */
     private android.widget.TextView trainBtn;
+    /** Turns the heading round at a stand: 180 degrees, not a compass. */
+    private android.widget.TextView dirBtn;
+    /** True while the heading has been turned round by hand at a stand. */
+    private boolean manualFlip;
     /** Remaining distance to the destination, above the speedo. */
     private android.widget.LinearLayout destBox;
     private TextView destText;
@@ -546,19 +387,7 @@ public class MainActivity extends Activity implements LocationListener {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         startedMs = android.os.SystemClock.elapsedRealtime();
-        sensorManager = (android.hardware.SensorManager) getSystemService(SENSOR_SERVICE);
-        if (sensorManager != null) {
-            compassSensor = sensorManager.getDefaultSensor(
-                    android.hardware.Sensor.TYPE_ROTATION_VECTOR);
-            if (compassSensor == null) {
-                compassSensor = sensorManager.getDefaultSensor(
-                        android.hardware.Sensor.TYPE_GEOMAGNETIC_ROTATION_VECTOR);
-            }
-            if (compassSensor != null) {
-                compassRegistered = sensorManager.registerListener(compassListener, compassSensor,
-                        android.hardware.SensorManager.SENSOR_DELAY_UI);
-            }
-        }
+
         prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
@@ -845,6 +674,32 @@ public class MainActivity extends Activity implements LocationListener {
         // margin, so their centre is 42dp from the edge; this button is 44dp, so a 20dp
         // margin puts its centre in the same place.
         trainLp.rightMargin = sp * 2;
+        // 180 button: turns the heading round at a stand, for a train that has changed ends
+        // and is about to leave the way it came. Nothing to do with the phone's compass -
+        // that is gone.
+        dirBtn = new android.widget.TextView(this);
+        dirBtn.setText("180");
+        dirBtn.setTextColor(0xFF1B1B1B);
+        dirBtn.setTextSize(13f);
+        dirBtn.setGravity(Gravity.CENTER);
+        dirBtn.setTypeface(android.graphics.Typeface.create("sans-serif-medium",
+                android.graphics.Typeface.NORMAL));
+        android.graphics.drawable.GradientDrawable dirBg =
+                new android.graphics.drawable.GradientDrawable();
+        dirBg.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        dirBg.setColor(0xFFB9C7D2);
+        dirBg.setStroke((int) Math.max(1, getResources().getDisplayMetrics().density),
+                0x66000000);
+        dirBtn.setBackground(dirBg);
+        dirBtn.setOnClickListener(v -> flipHeading());
+        FrameLayout.LayoutParams dirLp = new FrameLayout.LayoutParams(trainSize, trainSize,
+                Gravity.BOTTOM | Gravity.END);
+        // To the left of the TL button, not above it: the recording controls occupy that
+        // column and the button disappeared behind the record button when it was there.
+        dirLp.rightMargin = sp * 2 + trainSize
+                + (int) (10 * getResources().getDisplayMetrics().density);
+        dirLp.bottomMargin = bottomInset;
+        root.addView(dirBtn, dirLp);
         trainLp.bottomMargin = bottomInset;
         root.addView(trainBtn, trainLp);
         trainLengthM = prefs.getFloat("trainLengthM", 0f);
@@ -3704,10 +3559,7 @@ public class MainActivity extends Activity implements LocationListener {
     @Override
     protected void onDestroy() {
         super.onDestroy();
-        if (sensorManager != null && compassRegistered) {
-            sensorManager.unregisterListener(compassListener);
-            compassRegistered = false;
-        }
+
         if (lm != null) {
             try {
                 lm.removeUpdates(this);
@@ -4561,45 +4413,16 @@ public class MainActivity extends Activity implements LocationListener {
         }
 
         boolean initBearing = Float.isNaN(smoothBearing);
-        // Standing still - or before any movement at all - the compass is the only thing
-        // that knows which way the traveller is facing, so it sets the heading outright.
-        boolean onCompass = headingFromCompass();
-        // The moment the train really moves, the direction of travel beats the compass: the
-        // phone may be lying on a seat pointing across the coach. Handing over takes effect
-        // at once rather than being slewed into by the yaw limit, which at 7 mph allowed two
-        // degrees a second and left the map pointing the wrong way until nearly 20 mph.
-        boolean realMovement = !stopped && !Float.isNaN(travelBearing)
-                && Math.hypot(x - lastTravelX, y - lastTravelY) > 12f;
-        boolean takeTravelNow = headingWasCompass && !onCompass && realMovement;
-        headingWasCompass = onCompass;
-        if (takeTravelNow) {
-            smoothBearing = travelBearing;
-            directionChanged = false;
-            lastBearingMs = now;
-            android.util.Log.d("HeadingDbg", "handing over from the compass to travel: "
-                    + Math.round(travelBearing) + " deg at "
-                    + String.format(java.util.Locale.UK, "%.1f", speedMps) + " m/s");
-        }
-        if (onCompass) {
-            smoothBearing = compassAzimuth;
-            if (now - lastCompassLogMs > 10000L) {
-                lastCompassLogMs = now;
-                android.util.Log.d("CompassDbg", "heading on the compass: "
-                        + Math.round(compassAzimuth) + " deg, speed "
-                        + String.format(java.util.Locale.UK, "%.1f", speedMps));
-            }
-        }
-        if (!stopped || initBearing || onCompass) {
-            if (onCompass) {
-                // nothing to smooth: the reading is already filtered
-            } else if (initBearing) {
+        if (!stopped) manualFlip = false;      // moving: the direction of travel decides again
+        if (!stopped || initBearing) {
+            if (initBearing) {
                 smoothBearing = targetBearing;
             } else if (lineChanged) {
                 // nothing to do this tick
             } else {
-                if (directionChanged || takeTravelNow) {
-                    // a reversal, the first movement of a run, or the handover from the
-                    // compass is not a curve: take the direction of travel as it is
+                if (directionChanged) {
+                    // a reversal, or the first movement of a run, is not a curve: take the
+                    // direction of travel as it is
                     smoothBearing = targetBearing;
                     directionChanged = false;
                 }
@@ -4627,10 +4450,8 @@ public class MainActivity extends Activity implements LocationListener {
                 }
             }
             lastBearingMs = now;
-            // The compass already points the way the phone is facing, so the up/down
-            // mileage flip does not apply to it.
-            mapView.setBearing(onCompass ? compassAzimuth
-                    : (increasing ? smoothBearing : smoothBearing + 180f));
+            boolean forward = manualFlip != increasing;
+            mapView.setBearing(forward ? smoothBearing : smoothBearing + 180f);
         }
         if (mapView != null) {
             mapView.setSpeed(speedMps);
@@ -6119,6 +5940,62 @@ public class MainActivity extends Activity implements LocationListener {
         }
     }
 
+    /**
+     * Smooth the sideways offset between the fix and the matched point.
+     *
+     * <p>The arrow rides the dead-reckoned position, which moves every frame; this is the
+     * few metres that put it on the road it is really on rather than on the centre line. Only
+     * the sideways part is used: carrying the along-track part as a fixed vector dragged the
+     * arrow off the rails as the railway curved, and then the next fix snapped it back.
+     */
+    private void updateArrowOffset(float fx, float fy) {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (pos == null || !pos.valid) return;
+        float h0 = currentHeading();
+        if (Float.isNaN(h0)) h0 = pos.bearing;
+        if (Float.isNaN(h0)) return;
+        double th = Math.toRadians(h0);
+        float fwdX = (float) Math.sin(th), fwdY = (float) Math.cos(th);
+        float ox = fx - pos.x, oy = fy - pos.y;
+        float across = -ox * fwdY + oy * fwdX;         // positive is to the left of travel
+        across = Math.max(-30f, Math.min(30f, across));
+        if (Float.isNaN(arrowAcross)) {
+            arrowAcross = across;
+            arrowOffMs = now;
+            return;
+        }
+        float dt = Math.max(0.05f, Math.min(3f, (now - arrowOffMs) / 1000f));
+        float alpha = 1f - (float) Math.exp(-dt / 1.5f);
+        if (Math.abs(across - arrowAcross) > 40f) {
+            arrowAcross = across;              // a new match, not a wobble
+        } else {
+            arrowAcross += (across - arrowAcross) * alpha;
+        }
+        arrowOffMs = now;
+    }
+
+    /**
+     * Turn the heading round by 180 degrees.
+     *
+     * <p>For a train that has changed ends: at a stand the heading is frozen, and this says
+     * which way it is now facing. Moving off puts the heading back under the direction of
+     * travel, so it only means anything while stopped.
+     */
+    private void flipHeading() {
+        if (mapView == null) return;
+        if (effectiveSpeedMps() > 2.0f) {
+            android.widget.Toast.makeText(this, "Only when stopped",
+                    android.widget.Toast.LENGTH_SHORT).show();
+            return;
+        }
+        manualFlip = !manualFlip;
+        if (!Float.isNaN(smoothBearing)) {
+            boolean forward = manualFlip != lastIncreasing;
+            mapView.setBearing(forward ? smoothBearing : smoothBearing + 180f);
+        }
+        android.util.Log.d("HeadingDbg", "heading turned by hand: manualFlip=" + manualFlip);
+    }
+
     /** Ease the drawn marker towards the track, so it does not jump when the road changes. */
     private void stepMarkerOffset() {
         if (mapView == null) return;
@@ -7099,28 +6976,23 @@ public class MainActivity extends Activity implements LocationListener {
      * was steaming away from.
      */
     /**
-     * Which way we are facing: the compass while standing, the direction of travel while
-     * moving. The same answer the map is drawn with, so the badge and the map agree.
+     * Which way we are facing: the direction of travel while moving, and while standing the
+     * heading the map is showing - which the 180 button can turn round.
      */
     private float currentHeading() {
-        if (headingFromCompass()) return compassAzimuth;
-        if (!Float.isNaN(travelBearing)) return travelBearing;
-        return Float.isNaN(smoothBearing)
-                ? (pos == null ? Float.NaN : pos.bearing) : smoothBearing;
+        if (!Float.isNaN(travelBearing) && effectiveSpeedMps() > 1.0f) return travelBearing;
+        if (!Float.isNaN(smoothBearing)) return smoothBearing;
+        return pos == null ? Float.NaN : pos.bearing;
     }
 
     private float bearingTo(RailData.Wpt w) {
         if (w == null || pos == null) return 0f;
-        // Standing still there is no travel to compare against, so the compass decides
-        // which side something is on - the same heading the map is drawn with.
-        float heading;
-        if (headingFromCompass()) {
-            heading = compassAzimuth;
-        } else {
-            heading = Float.isNaN(travelBearing)
-                    ? (Float.isNaN(smoothBearing) ? pos.bearing : smoothBearing)
-                    : travelBearing;
-        }
+        // Standing still there is no travel to compare against, so the heading the map is
+        // showing decides which side something is on - and that is now the one the 180
+        // button can turn round.
+        float heading = Float.isNaN(travelBearing)
+                ? (Float.isNaN(smoothBearing) ? pos.bearing : smoothBearing)
+                : travelBearing;
         float brg = (float) Math.toDegrees(Math.atan2(w.x - pos.x, w.y - pos.y));
         return ((brg - heading + 540f) % 360f) - 180f;
     }
