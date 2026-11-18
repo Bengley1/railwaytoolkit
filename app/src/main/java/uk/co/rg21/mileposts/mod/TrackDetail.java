@@ -297,11 +297,33 @@ public final class TrackDetail {
         int best = 0;
         for (int i = 1; i < found; i++) if (dist[i] < dist[best]) best = i;
 
+        // What the choice was actually made from, whenever it disagrees with the road we
+        // already believed: name, distance and signed sideways offset for each candidate.
+        long nowLog = android.os.SystemClock.uptimeMillis();
+        if (preferred != null && !preferred.isEmpty()
+                && !preferred.equals(CLASS_NAMES[classOf[idx[best]]])
+                && nowLog - lastRoadLogMs > 10000L) {
+            lastRoadLogMs = nowLog;
+            StringBuilder sb = new StringBuilder("candidates hdg=")
+                    .append(Math.round(travelDeg)).append(": ");
+            for (int i = 0; i < found && i < 6; i++) {
+                double off = 0;
+                if (!Float.isNaN(travelDeg)) {
+                    double t3 = Math.toRadians(travelDeg);
+                    off = Math.sin(t3) * (py[i] - y) - Math.cos(t3) * (px[i] - x);
+                }
+                sb.append(CLASS_NAMES[classOf[idx[i]]]).append(" d=").append(Math.round(dist[i]))
+                  .append(" off=").append(Math.round(off)).append("; ");
+            }
+            sb.append("preferred=").append(preferred);
+            android.util.Log.d("RoadDbg", sb.toString());
+        }
+
         // Two roads running together: the left-hand one is ours, and that settles it on a
         // plain double line however uncertain the fix is. This has to come before
         // continuity, or one bad pick - "Down Main Fast" while going up - sticks for the
         // rest of the run, because the road stays in range for mile after mile.
-        if (!Float.isNaN(travelDeg) && found == 2
+        if (!Float.isNaN(travelDeg) && found >= 2 && found <= 4
                 && Math.hypot(px[0] - px[1], py[0] - py[1]) >= 1.0f) {
             int d0 = directionOf(classOf[idx[0]]);
             int d1 = directionOf(classOf[idx[1]]);
@@ -322,6 +344,58 @@ public final class TrackDetail {
                     outXY[1] = py[pick];
                 }
                 return CLASS_NAMES[classOf[idx[pick]]];
+            }
+        }
+
+        // Continuity, with a wider net than the one that found the candidates: if the road
+        // we were on has momentarily dropped out of range - a gap between records, a fix
+        // that has wandered - nearest-wins would offer a road of the other direction and
+        // the badge would flip to something impossible, like Down Main Fast while going up.
+        if (preferred != null && !preferred.isEmpty()) {
+            boolean present = false;
+            for (int i = 0; i < found; i++) {
+                if (preferred.equals(CLASS_NAMES[classOf[idx[i]]])) present = true;
+            }
+            if (!present) {
+                int c2lo = Math.max(0, (int) ((x - maxDist * 3 - originX - gridX0) / cell));
+                int c2hi = Math.min(cols - 1, (int) ((x + maxDist * 3 - originX - gridX0) / cell));
+                int r2lo = Math.max(0, (int) ((y - maxDist * 3 - originY - gridY0) / cell));
+                int r2hi = Math.min(rows - 1, (int) ((y + maxDist * 3 - originY - gridY0) / cell));
+                float keepD = Float.MAX_VALUE;
+                float keepX = 0f, keepY = 0f;
+                stamp++;
+                if (stamp == Integer.MAX_VALUE) {
+                    java.util.Arrays.fill(seen, 0);
+                    stamp = 1;
+                }
+                for (int r = r2lo; r <= r2hi; r++) {
+                    for (int cc = c2lo; cc <= c2hi; cc++) {
+                        int ci = r * cols + cc;
+                        for (int k = cellStart[ci]; k < cellStart[ci + 1]; k++) {
+                            int i = cellItems[k];
+                            if (seen[i] == stamp) continue;
+                            seen[i] = stamp;
+                            if (classOf[i] == 0) continue;
+                            if (!preferred.equals(CLASS_NAMES[classOf[i]])) continue;
+                            int n = decode(i);
+                            float d = distanceTo(x, y, n);
+                            if (d < keepD) {
+                                keepD = d;
+                                keepX = nearestX;
+                                keepY = nearestY;
+                            }
+                        }
+                    }
+                }
+                if (keepD < Float.MAX_VALUE) {
+                    if (outXY != null && outXY.length >= 2) {
+                        outXY[0] = keepX;
+                        outXY[1] = keepY;
+                    }
+                    android.util.Log.d("RoadDbg", "kept " + preferred
+                            + " from a wider search (" + Math.round(keepD) + " m)");
+                    return preferred;
+                }
             }
         }
 
@@ -391,6 +465,7 @@ public final class TrackDetail {
     private int nodeCount;
     private int[] adjStart, adjItems;   // node -> polylines touching it
     private boolean graphReady;
+    private long lastRoadLogMs;
 
     /** Build the node graph once: endpoints coincide where tracks meet, so they merge. */
     private void buildGraph() {

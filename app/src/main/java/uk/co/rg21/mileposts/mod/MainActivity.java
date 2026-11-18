@@ -279,6 +279,10 @@ public class MainActivity extends Activity implements LocationListener {
     /** Movement above this resumes a paused recording by itself (7 mph). */
     private static final float AUTO_RESUME_MPS = 3.13f;
     /** How many recent road answers are weighed against each other. */
+    /** Consecutive fixes with no road found before the badge gives up. */
+    private static final int ROAD_MISSES_BEFORE_CLEAR = 8;
+    private int roadMisses;
+
     private static final int ROAD_VOTES = 15;
     /** Notification id for the "recording saved" note. */
     private static final int NOTIFY_SAVED = 4201;
@@ -5945,11 +5949,13 @@ public class MainActivity extends Activity implements LocationListener {
             return;
         }
 
-        // The search radius follows the fix's own accuracy: a three-metre fix can be asked a
-        // tight question, a twenty-five metre one cannot be asked anything useful at all.
-        float radius = 14f;
+        // The search radius follows the fix's own accuracy, but never so tight that the far
+        // road of a four-track formation - or a fix that has drifted to one side - falls
+        // outside it. At 15 m with a 14 m offset the lookup dropped out intermittently and
+        // the badge blinked off with it.
+        float radius = 22f;
         if (lastFix != null && lastFix.hasAccuracy()) {
-            radius = Math.max(10f, Math.min(28f, lastFix.getAccuracy() * 1.5f));
+            radius = Math.max(18f, Math.min(34f, lastFix.getAccuracy() * 1.5f));
         }
         float[] onRoad = new float[2];
         // The fix itself, not the matched point. Matching snaps to the ELR centre line,
@@ -5983,7 +5989,17 @@ public class MainActivity extends Activity implements LocationListener {
                 winner = v;
             }
         }
-        if (winner != null && best < 3) winner = null;   // not yet a majority
+        // Two fixes out of four is agreement enough; requiring three made the badge blink
+        // off whenever one fix in the window had nothing to add.
+        if (winner != null && best < 2) winner = null;   // not yet a majority
+        // And a road that has just gone quiet keeps its place for a few fixes: tracks do
+        // not end at a bridge, but the lookup stops answering under one.
+        if (winner == null) {
+            roadMisses++;
+            if (roadNow != null && roadMisses <= ROAD_MISSES_BEFORE_CLEAR) winner = roadNow;
+        } else {
+            roadMisses = 0;
+        }
         if (winner == null ? roadNow != null : !winner.equals(roadNow)) {
             android.util.Log.d("RoadDbg", "road " + winner
                     + " (" + best + "/" + roadVotes.size() + " votes, fix asked "
