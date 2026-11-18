@@ -341,6 +341,9 @@ public class MainActivity extends Activity implements LocationListener {
     private String roadNow;
     /** Where the named road runs, relative to the position, and where the marker is heading. */
     private float roadOffX, roadOffY, markerOffX, markerOffY;
+    /** The snapped offset smoothed over a couple of seconds, so it does not follow fix noise. */
+    private float roadOffSX = Float.NaN, roadOffSY = Float.NaN;
+    private long roadOffMs;
     /** Red satellite, shown above the TL button when no fix has arrived for a while. */
     private android.widget.ImageView gpsLostIcon;
     /** When the activity started, so the icon does not appear before a first fix can. */
@@ -5932,11 +5935,46 @@ public class MainActivity extends Activity implements LocationListener {
             // which is what stops it wandering about the map.
             float baseX = Float.isNaN(drawnX) ? pos.x : drawnX;
             float baseY = Float.isNaN(drawnY) ? pos.y : drawnY;
-            roadOffX = onRoad[0] - baseX;
-            roadOffY = onRoad[1] - baseY;
+            float ox = onRoad[0] - baseX;
+            float oy = onRoad[1] - baseY;
+            // Sideways only. The nearest point on the road slides along it whenever the
+            // match updates, and carrying that along-track part moved the arrow backwards
+            // and forwards every fix - which is what was seen. Lateral snapping puts it on
+            // the right rails and cannot move it up or down the track.
+            float hh = currentHeading();
+            if (Float.isNaN(hh)) hh = pos.bearing;
+            if (!Float.isNaN(hh)) {
+                double th = Math.toRadians(hh);
+                float fwdX = (float) Math.sin(th), fwdY = (float) Math.cos(th);
+                float along = ox * fwdX + oy * fwdY;
+                ox -= along * fwdX;
+                oy -= along * fwdY;
+            }
+            // The fix itself jitters by a metre or two, and following that every second
+            // made the arrow shuffle sideways. The target is smoothed over a couple of
+            // seconds; stepMarkerOffset then eases onto the smoothed value.
+            long nowOff = android.os.SystemClock.elapsedRealtime();
+            if (Float.isNaN(roadOffSX) || Float.isNaN(roadOffSY)) {
+                roadOffSX = ox;
+                roadOffSY = oy;
+            } else {
+                float dtOff = Math.max(0.05f, Math.min(5f, (nowOff - roadOffMs) / 1000f));
+                float a = 1f - (float) Math.exp(-dtOff / 2.0f);
+                if (Math.hypot(ox - roadOffSX, oy - roadOffSY) > 12f) {
+                    roadOffSX = ox;         // the road really did change, or the match moved
+                    roadOffSY = oy;
+                } else {
+                    roadOffSX += (ox - roadOffSX) * a;
+                    roadOffSY += (oy - roadOffSY) * a;
+                }
+            }
+            roadOffMs = nowOff;
+            roadOffX = roadOffSX;
+            roadOffY = roadOffSY;
             float d = (float) Math.hypot(roadOffX, roadOffY);
-            if (d > 60f) {                  // not a nudge between rails: the match is adrift
+            if (d > 15f) {                  // too far to be a nudge between rails
                 roadOffX = roadOffY = 0f;
+                d = 0f;
             }
             if (d >= 1.5f) {
                 android.util.Log.d("RoadDbg", "snapped " + Math.round(roadOffX) + ","
@@ -5947,6 +5985,7 @@ public class MainActivity extends Activity implements LocationListener {
             // no road is agreed on: put the marker back on the line rather than leave it
             // offset towards a track we can no longer name
             roadOffX = roadOffY = 0f;
+            roadOffSX = roadOffSY = 0f;
         }
     }
 
