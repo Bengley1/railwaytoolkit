@@ -61,7 +61,7 @@ public class MainActivity extends Activity implements LocationListener {
      */
     private static final float MIN_CURVE_RADIUS_M = 150f;
     /** Floor for the yaw limit so a slow train can still correct accumulated error. */
-    private static final float YAW_MIN_DEG_PER_SEC = 2.0f;
+    private static final float YAW_MIN_DEG_PER_SEC = 8.0f;
     /** How near a station (metres) counts as being at it. */
     private static final float AT_STATION_RADIUS_M = 200f;
 
@@ -78,8 +78,8 @@ public class MainActivity extends Activity implements LocationListener {
     // phone's own compass fills that gap. It only affects what is drawn and what the
     // badges say: the recording is a log of positions and is not touched by any of this.
 
-    /** Below this the compass sets the heading: 7 mph. */
-    private static final float COMPASS_BELOW_MPS = 3.1f;
+    /** Below this the compass sets the heading: 4.5 mph. */
+    private static final float COMPASS_BELOW_MPS = 2.0f;
     /** A compass reading older than this is not used; the phone may have been put down. */
     private static final long COMPASS_FRESH_MS = 3000L;
 
@@ -91,6 +91,8 @@ public class MainActivity extends Activity implements LocationListener {
     private final android.os.Handler compassHandler =
             new android.os.Handler(android.os.Looper.getMainLooper());
     private long lastCompassLogMs;
+    /** True while the compass, not the direction of travel, is setting the heading. */
+    private boolean headingWasCompass;
 
     private final android.hardware.SensorEventListener compassListener =
             new android.hardware.SensorEventListener() {
@@ -4431,6 +4433,22 @@ public class MainActivity extends Activity implements LocationListener {
         // Standing still - or before any movement at all - the compass is the only thing
         // that knows which way the traveller is facing, so it sets the heading outright.
         boolean onCompass = headingFromCompass();
+        // The moment the train really moves, the direction of travel beats the compass: the
+        // phone may be lying on a seat pointing across the coach. Handing over takes effect
+        // at once rather than being slewed into by the yaw limit, which at 7 mph allowed two
+        // degrees a second and left the map pointing the wrong way until nearly 20 mph.
+        boolean realMovement = !stopped && !Float.isNaN(travelBearing)
+                && Math.hypot(x - lastTravelX, y - lastTravelY) > 12f;
+        boolean takeTravelNow = headingWasCompass && !onCompass && realMovement;
+        headingWasCompass = onCompass;
+        if (takeTravelNow) {
+            smoothBearing = travelBearing;
+            directionChanged = false;
+            lastBearingMs = now;
+            android.util.Log.d("HeadingDbg", "handing over from the compass to travel: "
+                    + Math.round(travelBearing) + " deg at "
+                    + String.format(java.util.Locale.UK, "%.1f", speedMps) + " m/s");
+        }
         if (onCompass) {
             smoothBearing = compassAzimuth;
             if (now - lastCompassLogMs > 10000L) {
@@ -4448,8 +4466,9 @@ public class MainActivity extends Activity implements LocationListener {
             } else if (lineChanged) {
                 // nothing to do this tick
             } else {
-                if (directionChanged) {
-                    // a reversal (or the first movement of a run) is not a curve
+                if (directionChanged || takeTravelNow) {
+                    // a reversal, the first movement of a run, or the handover from the
+                    // compass is not a curve: take the direction of travel as it is
                     smoothBearing = targetBearing;
                     directionChanged = false;
                 }
