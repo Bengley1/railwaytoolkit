@@ -156,6 +156,10 @@ public class MainActivity extends Activity implements LocationListener {
     }
     /** True while the compass, not the direction of travel, is setting the heading. */
     private boolean headingWasCompass;
+    /** True once the heading has been handed from the compass to travel since the last stop. */
+    private boolean handedOverFromCompass;
+    /** When the speed first fell below the compass threshold. */
+    private long lowSpeedSince;
 
     private final android.hardware.SensorEventListener compassListener =
             new android.hardware.SensorEventListener() {
@@ -207,9 +211,28 @@ public class MainActivity extends Activity implements LocationListener {
                 && android.os.SystemClock.elapsedRealtime() - lastCompassMs < COMPASS_FRESH_MS;
     }
 
-    /** The compass steers while we are not moving, or before the first movement. */
+    /**
+     * The compass steers while we are not moving, or before the first movement.
+     *
+     * <p>It has to have been slow for a moment first. GPS speed dips for a single fix at
+     * line speed, and handing the heading to the compass on one of those dips let the
+     * phone's own orientation swing the map on a straight stretch of railway.
+     */
     private boolean headingFromCompass() {
-        return compassUsable() && effectiveSpeedMps() < COMPASS_BELOW_MPS;
+        if (!compassUsable()) {
+            lowSpeedSince = 0L;
+            return false;
+        }
+        if (effectiveSpeedMps() >= COMPASS_BELOW_MPS) {
+            lowSpeedSince = 0L;
+            return false;
+        }
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (lowSpeedSince == 0L) {
+            lowSpeedSince = now;
+            return false;
+        }
+        return now - lowSpeedSince >= 2000L;
     }
     private float lineSpeed2 = -1f;
     private int selectedTrack = -1;
@@ -289,6 +312,8 @@ public class MainActivity extends Activity implements LocationListener {
     private float lastDist = Float.NaN;
     private float smoothBearing = Float.NaN;
     private float lastPosX = Float.NaN, lastPosY = Float.NaN;
+    /** Where the travel bearing was last measured from; a long baseline, not one fix. */
+    private float travelAnchorX = Float.NaN, travelAnchorY = Float.NaN;
 
     /**
      * One GPS fix per second would make the marker step, so the position handed
@@ -4471,11 +4496,20 @@ public class MainActivity extends Activity implements LocationListener {
             updateHeader();
             updateTitle();
         }
-        // direction of travel: compare heading with the line bearing
+        // Direction of travel, measured over a long baseline rather than the last fix or
+        // two. Fifteen metres of GPS scatter either side of the track is several degrees of
+        // apparent turn - enough to swing the whole map on a straight stretch of railway -
+        // and a hundred metres of it is not.
         if (!Float.isNaN(lastPosX)) {
-            float dx = x - lastPosX, dy = y - lastPosY;
-            if (Math.hypot(dx, dy) > 15f) {
-                travelBearing = (float) Math.toDegrees(Math.atan2(dx, dy));
+            if (Float.isNaN(travelAnchorX)) {
+                travelAnchorX = lastPosX;
+                travelAnchorY = lastPosY;
+            }
+            float ax = x - travelAnchorX, ay = y - travelAnchorY;
+            if (Math.hypot(ax, ay) > 120f) {
+                travelBearing = (float) Math.toDegrees(Math.atan2(ax, ay));
+                travelAnchorX = x;
+                travelAnchorY = y;
             }
         }
         lastPosX = x;
