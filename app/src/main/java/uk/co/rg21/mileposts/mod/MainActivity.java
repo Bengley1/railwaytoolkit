@@ -103,21 +103,29 @@ public class MainActivity extends Activity implements LocationListener {
     private void updateArrowOffset(float fx, float fy) {
         long now = android.os.SystemClock.elapsedRealtime();
         if (pos == null || !pos.valid) return;
+        float h0 = currentHeading();
+        if (Float.isNaN(h0)) h0 = pos.bearing;
+        if (Float.isNaN(h0)) return;
+        double th = Math.toRadians(h0);
+        float fwdX = (float) Math.sin(th), fwdY = (float) Math.cos(th);
         float ox = fx - pos.x, oy = fy - pos.y;
-        if (Float.isNaN(arrowOffX) || Float.isNaN(arrowOffY)) {
-            arrowOffX = ox;
-            arrowOffY = oy;
+        // Only the sideways part is worth keeping. The along-track part is already accounted
+        // for by the matched position, and carrying it as a fixed vector dragged the arrow
+        // off the rails as the railway curved away - then the next fix snapped it back,
+        // which is the sawtooth.
+        float across = -ox * fwdY + oy * fwdX;         // positive is to the left of travel
+        across = Math.max(-30f, Math.min(30f, across));
+        if (Float.isNaN(arrowAcross)) {
+            arrowAcross = across;
             arrowOffMs = now;
             return;
         }
         float dt = Math.max(0.05f, Math.min(3f, (now - arrowOffMs) / 1000f));
         float alpha = 1f - (float) Math.exp(-dt / 1.5f);
-        if (Math.hypot(ox - arrowOffX, oy - arrowOffY) > 250f) {
-            arrowOffX = ox;            // a real jump: a new match, not a wobble
-            arrowOffY = oy;
+        if (Math.abs(across - arrowAcross) > 40f) {
+            arrowAcross = across;              // a new match, not a wobble
         } else {
-            arrowOffX += (ox - arrowOffX) * alpha;
-            arrowOffY += (oy - arrowOffY) * alpha;
+            arrowAcross += (across - arrowAcross) * alpha;
         }
         arrowOffMs = now;
     }
@@ -379,12 +387,17 @@ public class MainActivity extends Activity implements LocationListener {
                     mapView.setPos(renderPos);
                     stepMarkerOffset();
                     // The arrow is the smoothed position - which the smoother already
-                    // dead-reckons every frame - plus the fix's offset from the match,
-                    // itself smoothed. Drawing the fix directly moved it once a second and
-                    // looked like stepping; this moves every frame and still sits at the fix.
-                    if (renderPos != null && renderPos.valid) {
-                        drawnX = renderPos.x + (Float.isNaN(arrowOffX) ? 0f : arrowOffX);
-                        drawnY = renderPos.y + (Float.isNaN(arrowOffY) ? 0f : arrowOffY);
+                    // dead-reckons every frame - plus the fix's SIDEWAYS offset from the
+                    // match, itself smoothed. Applying the whole offset as a fixed vector
+                    // let the arrow drift off the rails and snap back as the railway
+                    // curved; the along-track part is the matched position's job anyway.
+                    if (renderPos != null && renderPos.valid && !Float.isNaN(arrowAcross)) {
+                        float h2 = currentHeading();
+                        if (Float.isNaN(h2)) h2 = pos == null ? 0f : pos.bearing;
+                        double t2 = Math.toRadians(h2);
+                        // left of travel is (-cos, sin), and the offset runs along it
+                        drawnX = renderPos.x - (float) Math.cos(t2) * arrowAcross;
+                        drawnY = renderPos.y + (float) Math.sin(t2) * arrowAcross;
                     }
                     mapView.setRawPos(Float.isNaN(drawnX) ? rawFixX : drawnX,
                             Float.isNaN(drawnY) ? rawFixY : drawnY);
@@ -424,10 +437,10 @@ public class MainActivity extends Activity implements LocationListener {
      */
     private float arrowX = Float.NaN, arrowY = Float.NaN;
     private long arrowMs;
-    /** Where the arrow was last drawn: the smoothed position plus the smoothed offset. */
+    /** Where the arrow was last drawn: the smoothed position plus the sideways offset. */
     private float drawnX = Float.NaN, drawnY = Float.NaN;
-    /** How far the fix sits from the matched point, smoothed; the arrow rides on top. */
-    private float arrowOffX = Float.NaN, arrowOffY = Float.NaN;
+    /** Sideways offset from the matched point, smoothed; the arrow rides on it. */
+    private float arrowAcross = Float.NaN;
     private long arrowOffMs;
     private long prevFixMs;
     private float lineSpeedMph = -1f;
