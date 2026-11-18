@@ -4458,6 +4458,12 @@ public class MainActivity extends Activity implements LocationListener {
             if (followChip != null) {
                 followChip.setVisibility(mapView.isFollowing() ? View.GONE : View.VISIBLE);
             }
+            // The 180 button is only for changing ends, so it only exists at a stand:
+            // above 7 mph there is nothing to turn round that the direction of travel is
+            // not already saying.
+            if (dirBtn != null) {
+                dirBtn.setVisibility(speedMps > 3.1f ? View.GONE : View.VISIBLE);
+            }
         }
         lineView.setDirection(increasing);
         lineView.setSelectedTrack(selectedTrack);
@@ -5981,6 +5987,19 @@ public class MainActivity extends Activity implements LocationListener {
      * which way it is now facing. Moving off puts the heading back under the direction of
      * travel, so it only means anything while stopped.
      */
+    /**
+     * The heading the map is actually drawn with, including the 180 button.
+     *
+     * <p>The badges have to use this rather than the raw travel bearing, or a flipped
+     * heading leaves them naming a station as "behind" when the map now shows it ahead.
+     */
+    private float mapHeading() {
+        if (Float.isNaN(smoothBearing)) return Float.NaN;
+        boolean forward = manualFlip != lastIncreasing;
+        float b = forward ? smoothBearing : smoothBearing + 180f;
+        return ((b % 360f) + 360f) % 360f;
+    }
+
     private void flipHeading() {
         if (mapView == null) return;
         if (effectiveSpeedMps() > 2.0f) {
@@ -5994,6 +6013,7 @@ public class MainActivity extends Activity implements LocationListener {
             mapView.setBearing(forward ? smoothBearing : smoothBearing + 180f);
         }
         android.util.Log.d("HeadingDbg", "heading turned by hand: manualFlip=" + manualFlip);
+        updateHeader();          // the badges follow the new direction at once
     }
 
     /** Ease the drawn marker towards the track, so it does not jump when the road changes. */
@@ -6993,6 +7013,9 @@ public class MainActivity extends Activity implements LocationListener {
         float heading = Float.isNaN(travelBearing)
                 ? (Float.isNaN(smoothBearing) ? pos.bearing : smoothBearing)
                 : travelBearing;
+        // A flipped heading is the direction we will leave in, so the badges have to follow
+        // it: "next" is whichever way the map is pointing, not whichever way we arrived.
+        if (manualFlip && !Float.isNaN(mapHeading())) heading = mapHeading();
         float brg = (float) Math.toDegrees(Math.atan2(w.x - pos.x, w.y - pos.y));
         return ((brg - heading + 540f) % 360f) - 180f;
     }
