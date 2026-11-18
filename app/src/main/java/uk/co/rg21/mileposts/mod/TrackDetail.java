@@ -244,54 +244,57 @@ public final class TrackDetail {
      */
     public String trackUnder(float x, float y, float maxDist, float margin, float[] outXY,
                              float travelDeg) {
-        return trackUnder(x, y, maxDist, margin, outXY, travelDeg, null);
+        return trackUnder(x, y, maxDist, margin, outXY, travelDeg, null, false);
     }
 
-    /**
-     * The same, keeping to the road already believed to be ours while it is still there.
-     *
-     * @param preferred the road last reported, or null at the start of a run
-     */
     public String trackUnder(float x, float y, float maxDist, float margin, float[] outXY,
                              float travelDeg, String preferred) {
         return trackUnder(x, y, maxDist, margin, outXY, travelDeg, preferred, false);
     }
 
     /**
-     * The same, optionally ignoring sidings and loops.
+     * The road under the train.
      *
-     * @param preferRunning true while the train is moving, when only running lines count
+     * <p>Every matching record is a candidate in its own right and none are ever merged,
+     * joined or collapsed together. The choice is a comparison between the nearest record and
+     * the nearest record running the other way - of those two the left-hand one is ours,
+     * because Britain runs on the left - and on anything wider than a double line the fix
+     * still has to separate the pair that runs the same way, which it can at that spacing.
+     *
+     * @param preferRunning kept for callers; running lines are always preferred when present
      */
     public String trackUnder(float x, float y, float maxDist, float margin, float[] outXY,
                              float travelDeg, String preferred, boolean preferRunning) {
         if (!loaded) return null;
-        // Collect the candidates rather than only the nearest: the choice needs both roads.
+
+        int[] idx = new int[64];
+        float[] dist = new float[64];
+        float[] px = new float[64];
+        float[] py = new float[64];
         int found = 0;
-        int[] idx = new int[24];
-        float[] dist = new float[24];
-        float[] px = new float[24];
-        float[] py = new float[24];
+
         int c0 = Math.max(0, (int) ((x - maxDist - originX - gridX0) / cell));
         int c1 = Math.min(cols - 1, (int) ((x + maxDist - originX - gridX0) / cell));
         int r0 = Math.max(0, (int) ((y - maxDist - originY - gridY0) / cell));
         int r1 = Math.min(rows - 1, (int) ((y + maxDist - originY - gridY0) / cell));
-        if (c0 > c1 || r0 > r1) return null;
         stamp++;
         if (stamp == Integer.MAX_VALUE) {
             java.util.Arrays.fill(seen, 0);
             stamp = 1;
         }
+        boolean runningSeen = false;
         for (int r = r0; r <= r1; r++) {
-            for (int c = c0; c <= c1; c++) {
-                int ci = r * cols + c;
+            for (int cc = c0; cc <= c1; cc++) {
+                int ci = r * cols + cc;
                 for (int k = cellStart[ci]; k < cellStart[ci + 1]; k++) {
                     int i = cellItems[k];
                     if (seen[i] == stamp) continue;
                     seen[i] = stamp;
-                    if (classOf[i] == 0) continue;          // unclassified: cannot name it
+                    if (classOf[i] == 0) continue;
                     int n = decode(i);
                     float d = distanceTo(x, y, n);
                     if (d > maxDist) continue;
+                    if (weightOf[i] >= 2) runningSeen = true;
                     if (found < idx.length) {
                         idx[found] = i;
                         dist[found] = d;
@@ -302,164 +305,73 @@ public final class TrackDetail {
                 }
             }
         }
-        // One road per physical track: several records can lie on the same rails, and the
-        // count of distinct roads - not of records - is what says whether this is a single
-        // line, a double line, or four tracks.
-        int nc = 0;
-        float[] cx = new float[12], cy = new float[12];
-        int[] cdir = new int[12];
-        float[] cdist = new float[12];
-        int[] crep = new int[12];
-        // A train at speed is on a running line. Sidings and loops are where trains are put,
-        // not where they run, and near a station they lie a few metres away on the other side
-        // of the formation - close enough to win on distance alone when the fix has drifted.
-        // While moving they are ignored unless there is nothing else to choose from.
-        // If a running line is close, the train is on it and the sidings across the formation
-        // are not candidates - however near they happen to be when the fix drifts. Only when
-        // there is no running line nearby is this a yard, and the sidings count.
-        float nearestRunning = Float.MAX_VALUE;
-        for (int i = 0; i < found; i++) {
-            if (weightOf[idx[i]] >= 2 && dist[i] < nearestRunning) nearestRunning = dist[i];
-        }
-        boolean dropSidings = nearestRunning < 12f;
+        if (found == 0) return null;
 
-        for (int i = 0; i < found; i++) {
-            if (dropSidings && weightOf[idx[i]] < 2) continue;
-            int hit = -1;
-            for (int k = 0; k < nc; k++) {
-                if (Math.hypot(px[i] - cx[k], py[i] - cy[k]) < 2.5f) { hit = k; break; }
+        // A running line is where trains run. Sidings, loops and crossovers are not, and at a
+        // station they lie near enough to be mistaken for the road under us, so they are
+        // discarded whenever a running line is in range. Nothing is merged by this.
+        if (runningSeen) {
+            int w = 0;
+            for (int i = 0; i < found; i++) {
+                if (weightOf[idx[i]] < 2) continue;
+                idx[w] = idx[i];
+                dist[w] = dist[i];
+                px[w] = px[i];
+                py[w] = py[i];
+                w++;
             }
-            if (hit < 0) {
-                if (nc >= cx.length) continue;
-                cx[nc] = px[i];
-                cy[nc] = py[i];
-                cdir[nc] = directionOf(classOf[idx[i]]);
-                cdist[nc] = dist[i];
-                crep[nc] = i;
-                nc++;
-            } else if (dist[i] < cdist[hit]) {
-                cdist[hit] = dist[i];
-                crep[hit] = i;
+            found = w;
+            if (found == 0) return null;
+        }
+
+        int best = 0;
+        for (int i = 1; i < found; i++) if (dist[i] < dist[best]) best = i;
+        int bestDir = directionOf(classOf[idx[best]]);
+
+        // The nearest road running the OTHER way, at a comparable distance. That pair is the
+        // two roads of this formation; anything further off is another part of the railway.
+        int other = -1;
+        if (!Float.isNaN(travelDeg) && (bestDir == 1 || bestDir == 2)) {
+            for (int i = 0; i < found; i++) {
+                int d2 = directionOf(classOf[idx[i]]);
+                if (d2 != 1 && d2 != 2) continue;
+                if (d2 == bestDir) continue;
+                if (dist[i] > dist[best] + 15f) continue;
+                if (other < 0 || dist[i] < dist[other]) other = i;
             }
         }
-        if (nc == 0) return null;
 
-        // Order the roads left to right as seen from the direction of travel.
-        boolean haveHeading = !Float.isNaN(travelDeg);
-        double tx = 0, ty = 0;
-        if (haveHeading) {
+        int pick = best;
+        String why = "nearest";
+        if (other >= 0) {
             double t = Math.toRadians(travelDeg);
-            tx = Math.sin(t);
-            ty = Math.cos(t);
-        }
-        int[] order = new int[nc];
-        double[] off = new double[nc];
-        for (int k = 0; k < nc; k++) {
-            order[k] = k;
-            off[k] = haveHeading ? tx * (cy[k] - y) - ty * (cx[k] - x) : 0;
-        }
-        for (int a = 1; a < nc; a++) {                 // insertion sort, leftmost first
-            int v = order[a];
-            int b = a - 1;
-            while (b >= 0 && off[order[b]] < off[v]) { order[b + 1] = order[b]; b--; }
-            order[b + 1] = v;
+            double tx = Math.sin(t), ty = Math.cos(t);
+            double offBest = tx * (py[best] - y) - ty * (px[best] - x);
+            double offOther = tx * (py[other] - y) - ty * (px[other] - x);
+            pick = offBest >= offOther ? best : other;
+            why = "left-of-pair";
         }
 
-        int pick;
-        String pickWhy = "";
-        if (!haveHeading || nc == 1) {
-            pickWhy = haveHeading ? " one" : " nohdg";
-            // No heading to reason with, or only one road: the nearest is the only answer.
-            pick = 0;
-            for (int k = 1; k < nc; k++) if (cdist[k] < cdist[pick]) pick = k;
-        } else if (nc == 2 && cdir[0] != 0 && cdir[1] != 0
-                && cdir[0] != 3 && cdir[1] != 3 && cdir[0] != cdir[1]) {
-            // A single or double line. Britain runs on the left, so of two roads running
-            // together the left-hand one is ours - always, however the fix wanders. This is
-            // the case worth being strict about: it is most of the network.
-            // order[0] IS the leftmost road - comparing off[0] with off[1] compared cluster
-            // numbers, not positions across the formation, and picked the right-hand road
-            // roughly half the time.
-            pick = order[0];
-            pickWhy = " two-opposed";
-        } else {
-            // Four tracks, or two roads of the same direction. The leftmost road says which
-            // way is ours - if it is the Up Slow we are on one of the Up roads - and the fix
-            // decides which, because it can usually tell them apart at that spacing.
-            int leftmost = order[0];
-            int dir = cdir[leftmost];
-            int second = -1;
-            if (dir == 0 || dir == 3) dir = 0;
-            pick = -1;
-            for (int k = 0; k < nc; k++) {
-                int d2 = cdir[k];
-                if (dir != 0 && d2 != dir && d2 != 3) continue;
-                if (pick < 0 || cdist[k] < cdist[pick]) {
-                    second = pick;
-                    pick = k;
-                } else if (second < 0 || cdist[k] < cdist[second]) {
-                    second = k;
-                }
-            }
-            if (pick < 0) pick = leftmost;
-            pickWhy = " dir=" + dir + (second < 0 ? "" : " gap=" + Math.round(cdist[second] - cdist[pick]));
-        }
-
-        int rep = crep[pick];
-
-        // Holding on to the road we believe we are on, unless something clearly better is
-        // offered. The candidate set is only what lies within the search radius, and when
-        // the fix drifts the road we are actually on can fall outside it while a siding on
-        // the far side of the formation - further away, but inside - becomes the only
-        // candidate. "One road, so it must be ours" is then confidently wrong.
-        if (preferred != null && !preferred.isEmpty()
-                && !preferred.equals(CLASS_NAMES[classOf[idx[rep]]])) {
-            float[] held = new float[2];
-            float heldD = distanceToNamed(preferred, x, y, maxDist * 2.5f, held);
-            float chosenD = cdist[pick];
-            boolean chosenIsSiding = weightOf[idx[rep]] < 2;
-            // Only when the new choice is not plainly the right answer. Holding on when the
-            // other road is two metres away is how a wrong name sticks for mile after mile.
-            if (!Float.isNaN(heldD) && chosenD > 6f
-                    && (heldD <= chosenD + 8f || (chosenIsSiding && heldD <= chosenD + 40f))) {
-                if (outXY != null && outXY.length >= 2) {
-                    outXY[0] = held[0];
-                    outXY[1] = held[1];
-                }
-                if (lastRoadLogMs == 0L
-                        || android.os.SystemClock.uptimeMillis() - lastRoadLogMs > 15000L) {
-                    lastRoadLogMs = android.os.SystemClock.uptimeMillis();
-                    android.util.Log.d("RoadDbg", "held " + preferred + " (" + Math.round(heldD)
-                            + " m) rather than " + CLASS_NAMES[classOf[idx[rep]]]
-                            + " (" + Math.round(chosenD) + " m)");
-                }
-                return preferred;
-            }
-        }
+        String answer = CLASS_NAMES[classOf[idx[pick]]];
         if (outXY != null && outXY.length >= 2) {
-            outXY[0] = px[rep];
-            outXY[1] = py[rep];
+            outXY[0] = px[pick];
+            outXY[1] = py[pick];
         }
-        if (lastRoadLogMs == 0L
-                || android.os.SystemClock.uptimeMillis() - lastRoadLogMs > 15000L) {
-            lastRoadLogMs = android.os.SystemClock.uptimeMillis();
-            StringBuilder sb = new StringBuilder("roads=").append(nc)
-                    .append(pickWhy).append(" hdg=")
-                    .append(Math.round(travelDeg)).append(": ");
-            for (int k = 0; k < nc; k++) {
-                int kk = order[k];
-                sb.append(CLASS_NAMES[classOf[idx[crep[kk]]]]).append(" off=")
-                  .append(Math.round(off[kk])).append(" d=").append(Math.round(cdist[kk]));
-                sb.append(k == pick ? " <- " : " | ");
-            }
-            android.util.Log.d("RoadDbg", sb.toString());
+        if (lastAnswer != null && !lastAnswer.equals(answer)) {
+            android.util.Log.d("RoadDbg", "CHANGE " + lastAnswer + " -> " + answer
+                    + " | n=" + found + " hdg=" + Math.round(travelDeg) + " why=" + why
+                    + " | best " + CLASS_NAMES[classOf[idx[best]]] + " d=" + Math.round(dist[best])
+                    + (other >= 0 ? " | other " + CLASS_NAMES[classOf[idx[other]]]
+                        + " d=" + Math.round(dist[other]) : ""));
         }
-        return CLASS_NAMES[classOf[idx[rep]]];
+        lastAnswer = answer;
+        return answer;
     }
+
     /**
      * Distance to the nearest piece of track carrying this road name, or NaN if there is
-     * none within the range. Used to keep hold of a road that has fallen outside the tight
-     * search radius; the point found is written to out.
+     * none within range. Used only to keep hold of a road that lay outside the search radius
+     * on one fix; nothing is merged.
      */
     private float distanceToNamed(String name, float x, float y, float maxDist, float[] out) {
         if (!loaded) return Float.NaN;
@@ -511,6 +423,8 @@ public final class TrackDetail {
     private int[] adjStart, adjItems;   // node -> polylines touching it
     private boolean graphReady;
     private long lastRoadLogMs;
+    /** The last road named, so a change of answer can be logged with its inputs. */
+    private String lastAnswer;
 
     /** Build the node graph once: endpoints coincide where tracks meet, so they merge. */
     private void buildGraph() {

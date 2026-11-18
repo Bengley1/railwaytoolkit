@@ -5888,9 +5888,23 @@ public class MainActivity extends Activity implements LocationListener {
         // The fix is a few metres from the rails, so this can be tight. It was widened to
         // 30-45 m on the mistaken belief that the train sat fifteen metres off the track,
         // when the fifteen metres was the gap to the ELR centre line.
-        float radius = 20f;
+        // Wide enough that BOTH roads of a double line are always in the candidate set: they
+        // are three metres apart, and when only one of them lands inside the radius the
+        // left-hand rule never runs and the single candidate wins by default - which is how
+        // the Up line kept being named from a train standing on the Down.
+        // The two roads of a double line are three metres apart, but the model's own
+        // polylines are coarse - a handful of vertices across hundreds of metres - so at any
+        // given point one of them can sit twenty metres from the rails. The radius has to be
+        // wide enough that BOTH are candidates, or the left-hand rule never runs and a single
+        // neighbour wins by default.
+        // Tight, because the query point is the fix itself now, a few metres from the rails.
+        // Wide enough for both roads of a double line plus the width of a four-track
+        // formation; narrow enough to leave out the other vintages of the data lying twenty
+        // metres away, which were being read as roads of their own and changing the answer
+        // from one fix to the next.
+        float radius = 14f;
         if (lastFix != null && lastFix.hasAccuracy()) {
-            radius = Math.max(15f, Math.min(30f, lastFix.getAccuracy() * 1.5f));
+            radius = Math.max(11f, Math.min(20f, lastFix.getAccuracy() * 1.5f));
         }
         float[] onRoad = new float[2];
         // The fix itself, not the matched point. Matching snaps to the ELR centre line,
@@ -7102,13 +7116,12 @@ public class MainActivity extends Activity implements LocationListener {
      * heading the map is showing - which the 180 button can turn round.
      */
     private float currentHeading() {
-        if (!Float.isNaN(travelBearing) && effectiveSpeedMps() > 1.0f) return travelBearing;
-        // At a stand it has to be the heading the MAP is drawn with, not the raw smoothed
-        // bearing. That one is in the chainage's direction, so whenever the mileage was
-        // running the other way it was 180 degrees out - and "left of travel" was then
-        // decided backwards, which is a coin toss lost almost every time on a double line.
-        float drawn = mapHeading();
-        if (!Float.isNaN(drawn)) return drawn;
+        // Which way the TRAIN is facing, physically. Deliberately not mapHeading(): the 180
+        // button turns the map round to say which way we will depart, and using that here
+        // inverted the left-hand test, so a train standing on the Down line was reported as
+        // being on the Up - the one the next train will come down.
+        if (!Float.isNaN(travelBearing)) return travelBearing;
+        if (!Float.isNaN(lastTravelBearing)) return lastTravelBearing;   // frozen at a stand
         return pos == null ? Float.NaN : pos.bearing;
     }
 
