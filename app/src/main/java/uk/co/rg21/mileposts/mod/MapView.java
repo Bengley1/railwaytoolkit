@@ -1032,6 +1032,17 @@ public class MapView extends View {
     }
 
     /**
+     * The same, ignoring sidings and loops while the train is moving: a train at speed is on
+     * a running line, and near a station a siding a few metres away will otherwise win on
+     * distance alone whenever the fix has drifted across the formation.
+     */
+    public String trackNameUnder(float x, float y, float radius, float[] outXY,
+                                 float travelDeg, String preferred, boolean preferRunning) {
+        if (detail == null || !detail.isLoaded()) return null;
+        return detail.trackUnder(x, y, radius, 2.0f, outXY, travelDeg, preferred, preferRunning);
+    }
+
+    /**
      * Nudge the marker sideways onto the track it is really on.
      *
      * <p>The line the app routes by is one polyline per ELR - a centre line - so the arrow sits

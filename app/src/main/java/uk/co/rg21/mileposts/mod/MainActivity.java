@@ -302,6 +302,9 @@ public class MainActivity extends Activity implements LocationListener {
     private float drawnX = Float.NaN, drawnY = Float.NaN;
     /** Sideways offset from the matched point, smoothed; the arrow rides on it. */
     private float arrowAcross = Float.NaN;
+    /** The averaged fix the line picker is asked about; see updatePickPoint. */
+    private float pickX = Float.NaN, pickY = Float.NaN;
+    private long pickMs;
     private long arrowOffMs;
     private long prevFixMs;
     private float lineSpeedMph = -1f;
@@ -3703,6 +3706,7 @@ public class MainActivity extends Activity implements LocationListener {
         }
         rawFixX = (float) xy[0];
         rawFixY = (float) xy[1];
+        updatePickPoint(rawFixX, rawFixY);
         updateArrowOffset(rawFixX, rawFixY);
         prevFixX = (float) xy[0];
         prevFixY = (float) xy[1];
@@ -5881,21 +5885,28 @@ public class MainActivity extends Activity implements LocationListener {
         // road of a four-track formation - or a fix that has drifted to one side - falls
         // outside it. At 15 m with a 14 m offset the lookup dropped out intermittently and
         // the badge blinked off with it.
-        float radius = 22f;
+        // The fix is a few metres from the rails, so this can be tight. It was widened to
+        // 30-45 m on the mistaken belief that the train sat fifteen metres off the track,
+        // when the fifteen metres was the gap to the ELR centre line.
+        float radius = 20f;
         if (lastFix != null && lastFix.hasAccuracy()) {
-            radius = Math.max(18f, Math.min(34f, lastFix.getAccuracy() * 1.5f));
+            radius = Math.max(15f, Math.min(30f, lastFix.getAccuracy() * 1.5f));
         }
         float[] onRoad = new float[2];
         // The fix itself, not the matched point. Matching snaps to the ELR centre line,
         // which on a two-track railway is halfway between the roads - the one place that
         // cannot tell them apart. The eased point is used, not the raw one: a single fix a
         // few metres off would otherwise switch the badge to a neighbouring road and back.
-        float roadX = Float.isNaN(drawnX) ? pos.x : drawnX;
-        float roadY = Float.isNaN(drawnY) ? pos.y : drawnY;
+        // The FIX, not the matched point. Matching puts the train on the ELR line, which at a
+        // station can be ten metres or more from the rails themselves - the line runs between
+        // the platforms - so asking about the matched point measures the gap to a digitised
+        // centre line and calls it the distance to the track.
+        float roadX = Float.isNaN(pickX) ? pos.x : pickX;
+        float roadY = Float.isNaN(pickY) ? pos.y : pickY;
         // The direction of travel separates two tracks a fix cannot: Britain runs on the
         // left, so of two roads running together the left-hand one is ours.
         String name = mapView.trackNameUnder(roadX, roadY, radius, onRoad,
-                currentHeading(), roadNow);
+                currentHeading(), roadNow, effectiveSpeedMps() > 3.0f);
 
         if (name != null) {
             roadVotes.addLast(name);
@@ -6005,6 +6016,33 @@ public class MainActivity extends Activity implements LocationListener {
      * the sideways part is used: carrying the along-track part as a fixed vector dragged the
      * arrow off the rails as the railway curved, and then the next fix snapped it back.
      */
+    /**
+     * The point the line picker asks about: the fix, averaged over a few seconds.
+     *
+     * <p>Not the matched point, which sits on the ELR centre line and can be ten metres from
+     * the rails, and not the raw fix either, which at a station can jump ten metres between
+     * fixes and made a two-road decision flip back and forth.
+     */
+    private void updatePickPoint(float fx, float fy) {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (Float.isNaN(pickX) || Float.isNaN(pickY)) {
+            pickX = fx;
+            pickY = fy;
+            pickMs = now;
+            return;
+        }
+        float dt = Math.max(0.05f, Math.min(5f, (now - pickMs) / 1000f));
+        float a = 1f - (float) Math.exp(-dt / 3.0f);
+        if (Math.hypot(fx - pickX, fy - pickY) > 80f) {
+            pickX = fx;                        // a jump, not scatter
+            pickY = fy;
+        } else {
+            pickX += (fx - pickX) * a;
+            pickY += (fy - pickY) * a;
+        }
+        pickMs = now;
+    }
+
     private void updateArrowOffset(float fx, float fy) {
         long now = android.os.SystemClock.elapsedRealtime();
         if (pos == null || !pos.valid) return;
@@ -7065,7 +7103,12 @@ public class MainActivity extends Activity implements LocationListener {
      */
     private float currentHeading() {
         if (!Float.isNaN(travelBearing) && effectiveSpeedMps() > 1.0f) return travelBearing;
-        if (!Float.isNaN(smoothBearing)) return smoothBearing;
+        // At a stand it has to be the heading the MAP is drawn with, not the raw smoothed
+        // bearing. That one is in the chainage's direction, so whenever the mileage was
+        // running the other way it was 180 degrees out - and "left of travel" was then
+        // decided backwards, which is a coin toss lost almost every time on a double line.
+        float drawn = mapHeading();
+        if (!Float.isNaN(drawn)) return drawn;
         return pos == null ? Float.NaN : pos.bearing;
     }
 
@@ -7074,9 +7117,8 @@ public class MainActivity extends Activity implements LocationListener {
         // Standing still there is no travel to compare against, so the heading the map is
         // showing decides which side something is on - and that is now the one the 180
         // button can turn round.
-        float heading = Float.isNaN(travelBearing)
-                ? (Float.isNaN(smoothBearing) ? pos.bearing : smoothBearing)
-                : travelBearing;
+        float heading = currentHeading();
+        if (Float.isNaN(heading)) heading = pos.bearing;
         // A flipped heading is the direction we will leave in, so the badges have to follow
         // it: "next" is whichever way the map is pointing, not whichever way we arrived.
         if (manualFlip && !Float.isNaN(mapHeading())) heading = mapHeading();

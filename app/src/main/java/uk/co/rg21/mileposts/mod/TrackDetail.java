@@ -254,6 +254,16 @@ public final class TrackDetail {
      */
     public String trackUnder(float x, float y, float maxDist, float margin, float[] outXY,
                              float travelDeg, String preferred) {
+        return trackUnder(x, y, maxDist, margin, outXY, travelDeg, preferred, false);
+    }
+
+    /**
+     * The same, optionally ignoring sidings and loops.
+     *
+     * @param preferRunning true while the train is moving, when only running lines count
+     */
+    public String trackUnder(float x, float y, float maxDist, float margin, float[] outXY,
+                             float travelDeg, String preferred, boolean preferRunning) {
         if (!loaded) return null;
         // Collect the candidates rather than only the nearest: the choice needs both roads.
         int found = 0;
@@ -300,7 +310,21 @@ public final class TrackDetail {
         int[] cdir = new int[12];
         float[] cdist = new float[12];
         int[] crep = new int[12];
+        // A train at speed is on a running line. Sidings and loops are where trains are put,
+        // not where they run, and near a station they lie a few metres away on the other side
+        // of the formation - close enough to win on distance alone when the fix has drifted.
+        // While moving they are ignored unless there is nothing else to choose from.
+        // If a running line is close, the train is on it and the sidings across the formation
+        // are not candidates - however near they happen to be when the fix drifts. Only when
+        // there is no running line nearby is this a yard, and the sidings count.
+        float nearestRunning = Float.MAX_VALUE;
         for (int i = 0; i < found; i++) {
+            if (weightOf[idx[i]] >= 2 && dist[i] < nearestRunning) nearestRunning = dist[i];
+        }
+        boolean dropSidings = nearestRunning < 12f;
+
+        for (int i = 0; i < found; i++) {
+            if (dropSidings && weightOf[idx[i]] < 2) continue;
             int hit = -1;
             for (int k = 0; k < nc; k++) {
                 if (Math.hypot(px[i] - cx[k], py[i] - cy[k]) < 2.5f) { hit = k; break; }
@@ -353,7 +377,10 @@ public final class TrackDetail {
             // A single or double line. Britain runs on the left, so of two roads running
             // together the left-hand one is ours - always, however the fix wanders. This is
             // the case worth being strict about: it is most of the network.
-            pick = off[0] >= off[1] ? 0 : 1;
+            // order[0] IS the leftmost road - comparing off[0] with off[1] compared cluster
+            // numbers, not positions across the formation, and picked the right-hand road
+            // roughly half the time.
+            pick = order[0];
             pickWhy = " two-opposed";
         } else {
             // Four tracks, or two roads of the same direction. The leftmost road says which
@@ -379,6 +406,36 @@ public final class TrackDetail {
         }
 
         int rep = crep[pick];
+
+        // Holding on to the road we believe we are on, unless something clearly better is
+        // offered. The candidate set is only what lies within the search radius, and when
+        // the fix drifts the road we are actually on can fall outside it while a siding on
+        // the far side of the formation - further away, but inside - becomes the only
+        // candidate. "One road, so it must be ours" is then confidently wrong.
+        if (preferred != null && !preferred.isEmpty()
+                && !preferred.equals(CLASS_NAMES[classOf[idx[rep]]])) {
+            float[] held = new float[2];
+            float heldD = distanceToNamed(preferred, x, y, maxDist * 2.5f, held);
+            float chosenD = cdist[pick];
+            boolean chosenIsSiding = weightOf[idx[rep]] < 2;
+            // Only when the new choice is not plainly the right answer. Holding on when the
+            // other road is two metres away is how a wrong name sticks for mile after mile.
+            if (!Float.isNaN(heldD) && chosenD > 6f
+                    && (heldD <= chosenD + 8f || (chosenIsSiding && heldD <= chosenD + 40f))) {
+                if (outXY != null && outXY.length >= 2) {
+                    outXY[0] = held[0];
+                    outXY[1] = held[1];
+                }
+                if (lastRoadLogMs == 0L
+                        || android.os.SystemClock.uptimeMillis() - lastRoadLogMs > 15000L) {
+                    lastRoadLogMs = android.os.SystemClock.uptimeMillis();
+                    android.util.Log.d("RoadDbg", "held " + preferred + " (" + Math.round(heldD)
+                            + " m) rather than " + CLASS_NAMES[classOf[idx[rep]]]
+                            + " (" + Math.round(chosenD) + " m)");
+                }
+                return preferred;
+            }
+        }
         if (outXY != null && outXY.length >= 2) {
             outXY[0] = px[rep];
             outXY[1] = py[rep];
@@ -399,6 +456,47 @@ public final class TrackDetail {
         }
         return CLASS_NAMES[classOf[idx[rep]]];
     }
+    /**
+     * Distance to the nearest piece of track carrying this road name, or NaN if there is
+     * none within the range. Used to keep hold of a road that has fallen outside the tight
+     * search radius; the point found is written to out.
+     */
+    private float distanceToNamed(String name, float x, float y, float maxDist, float[] out) {
+        if (!loaded) return Float.NaN;
+        float best = Float.NaN;
+        int c0 = Math.max(0, (int) ((x - maxDist - originX - gridX0) / cell));
+        int c1 = Math.min(cols - 1, (int) ((x + maxDist - originX - gridX0) / cell));
+        int r0 = Math.max(0, (int) ((y - maxDist - originY - gridY0) / cell));
+        int r1 = Math.min(rows - 1, (int) ((y + maxDist - originY - gridY0) / cell));
+        stamp++;
+        if (stamp == Integer.MAX_VALUE) {
+            java.util.Arrays.fill(seen, 0);
+            stamp = 1;
+        }
+        for (int r = r0; r <= r1; r++) {
+            for (int cc = c0; cc <= c1; cc++) {
+                int ci = r * cols + cc;
+                for (int k = cellStart[ci]; k < cellStart[ci + 1]; k++) {
+                    int i = cellItems[k];
+                    if (seen[i] == stamp) continue;
+                    seen[i] = stamp;
+                    if (classOf[i] == 0) continue;
+                    if (!name.equals(CLASS_NAMES[classOf[i]])) continue;
+                    int n = decode(i);
+                    float d = distanceTo(x, y, n);
+                    if (Float.isNaN(best) || d < best) {
+                        best = d;
+                        if (out != null && out.length >= 2) {
+                            out[0] = nearestX;
+                            out[1] = nearestY;
+                        }
+                    }
+                }
+            }
+        }
+        return best;
+    }
+
     // ---------------------------------------------------------------- track graph
     //
     // The app routes on one line per ELR, which is why a route drawn from that data cuts
