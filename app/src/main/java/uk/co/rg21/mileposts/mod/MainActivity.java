@@ -253,13 +253,12 @@ public class MainActivity extends Activity implements LocationListener {
                     // match, itself smoothed. Applying the whole offset as a fixed vector
                     // let the arrow drift off the rails and snap back as the railway
                     // curved; the along-track part is the matched position's job anyway.
-                    if (renderPos != null && renderPos.valid && !Float.isNaN(arrowAcross)) {
-                        float h2 = currentHeading();
-                        if (Float.isNaN(h2)) h2 = pos == null ? 0f : pos.bearing;
-                        double t2 = Math.toRadians(h2);
-                        // left of travel is (-cos, sin), and the offset runs along it
-                        drawnX = renderPos.x - (float) Math.cos(t2) * arrowAcross;
-                        drawnY = renderPos.y + (float) Math.sin(t2) * arrowAcross;
+                    if (renderPos != null && renderPos.valid) {
+                        // The arrow sits on the smoothed position; the road it is on is
+                        // applied as a marker offset, which stepMarkerOffset eases, so it
+                        // snaps to the rails without jumping between them.
+                        drawnX = renderPos.x;
+                        drawnY = renderPos.y;
                     }
                     mapView.setRawPos(Float.isNaN(drawnX) ? rawFixX : drawnX,
                             Float.isNaN(drawnY) ? rawFixY : drawnY);
@@ -5927,15 +5926,20 @@ public class MainActivity extends Activity implements LocationListener {
         roadNow = winner;
 
         if (name != null && name.equals(winner)) {
-            // metres from the position to the track it is really on; the marker is drawn there
-            roadOffX = onRoad[0] - pos.x;
-            roadOffY = onRoad[1] - pos.y;
+            // Put the arrow ON the road, not near it: from the point the arrow is drawn at to
+            // the nearest point on the chosen rails. On a single or double line that choice
+            // is made by the left-hand rule and is certain, so the arrow is pinned to it -
+            // which is what stops it wandering about the map.
+            float baseX = Float.isNaN(drawnX) ? pos.x : drawnX;
+            float baseY = Float.isNaN(drawnY) ? pos.y : drawnY;
+            roadOffX = onRoad[0] - baseX;
+            roadOffY = onRoad[1] - baseY;
             float d = (float) Math.hypot(roadOffX, roadOffY);
-            if (d > 12f) {                  // too far to be a nudge between rails
+            if (d > 60f) {                  // not a nudge between rails: the match is adrift
                 roadOffX = roadOffY = 0f;
             }
-            if (d >= 0.8f) {
-                android.util.Log.d("RoadDbg", "nudge " + Math.round(roadOffX) + ","
+            if (d >= 1.5f) {
+                android.util.Log.d("RoadDbg", "snapped " + Math.round(roadOffX) + ","
                         + Math.round(roadOffY) + " m onto " + name
                         + " (" + Math.round(d) + " m from the line)");
             }

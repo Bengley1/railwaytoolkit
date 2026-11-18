@@ -292,166 +292,113 @@ public final class TrackDetail {
                 }
             }
         }
-        if (found == 0) return null;
-
-        int best = 0;
-        for (int i = 1; i < found; i++) if (dist[i] < dist[best]) best = i;
-
-        // What the choice was actually made from, whenever it disagrees with the road we
-        // already believed: name, distance and signed sideways offset for each candidate.
-        long nowLog = android.os.SystemClock.uptimeMillis();
-        if (preferred != null && !preferred.isEmpty()
-                && !preferred.equals(CLASS_NAMES[classOf[idx[best]]])
-                && nowLog - lastRoadLogMs > 10000L) {
-            lastRoadLogMs = nowLog;
-            StringBuilder sb = new StringBuilder("candidates hdg=")
-                    .append(Math.round(travelDeg)).append(": ");
-            for (int i = 0; i < found && i < 6; i++) {
-                double off = 0;
-                if (!Float.isNaN(travelDeg)) {
-                    double t3 = Math.toRadians(travelDeg);
-                    off = Math.sin(t3) * (py[i] - y) - Math.cos(t3) * (px[i] - x);
-                }
-                sb.append(CLASS_NAMES[classOf[idx[i]]]).append(" d=").append(Math.round(dist[i]))
-                  .append(" off=").append(Math.round(off)).append("; ");
+        // One road per physical track: several records can lie on the same rails, and the
+        // count of distinct roads - not of records - is what says whether this is a single
+        // line, a double line, or four tracks.
+        int nc = 0;
+        float[] cx = new float[12], cy = new float[12];
+        int[] cdir = new int[12];
+        float[] cdist = new float[12];
+        int[] crep = new int[12];
+        for (int i = 0; i < found; i++) {
+            int hit = -1;
+            for (int k = 0; k < nc; k++) {
+                if (Math.hypot(px[i] - cx[k], py[i] - cy[k]) < 2.5f) { hit = k; break; }
             }
-            sb.append("preferred=").append(preferred);
+            if (hit < 0) {
+                if (nc >= cx.length) continue;
+                cx[nc] = px[i];
+                cy[nc] = py[i];
+                cdir[nc] = directionOf(classOf[idx[i]]);
+                cdist[nc] = dist[i];
+                crep[nc] = i;
+                nc++;
+            } else if (dist[i] < cdist[hit]) {
+                cdist[hit] = dist[i];
+                crep[hit] = i;
+            }
+        }
+        if (nc == 0) return null;
+
+        // Order the roads left to right as seen from the direction of travel.
+        boolean haveHeading = !Float.isNaN(travelDeg);
+        double tx = 0, ty = 0;
+        if (haveHeading) {
+            double t = Math.toRadians(travelDeg);
+            tx = Math.sin(t);
+            ty = Math.cos(t);
+        }
+        int[] order = new int[nc];
+        double[] off = new double[nc];
+        for (int k = 0; k < nc; k++) {
+            order[k] = k;
+            off[k] = haveHeading ? tx * (cy[k] - y) - ty * (cx[k] - x) : 0;
+        }
+        for (int a = 1; a < nc; a++) {                 // insertion sort, leftmost first
+            int v = order[a];
+            int b = a - 1;
+            while (b >= 0 && off[order[b]] < off[v]) { order[b + 1] = order[b]; b--; }
+            order[b + 1] = v;
+        }
+
+        int pick;
+        String pickWhy = "";
+        if (!haveHeading || nc == 1) {
+            pickWhy = haveHeading ? " one" : " nohdg";
+            // No heading to reason with, or only one road: the nearest is the only answer.
+            pick = 0;
+            for (int k = 1; k < nc; k++) if (cdist[k] < cdist[pick]) pick = k;
+        } else if (nc == 2 && cdir[0] != 0 && cdir[1] != 0
+                && cdir[0] != 3 && cdir[1] != 3 && cdir[0] != cdir[1]) {
+            // A single or double line. Britain runs on the left, so of two roads running
+            // together the left-hand one is ours - always, however the fix wanders. This is
+            // the case worth being strict about: it is most of the network.
+            pick = off[0] >= off[1] ? 0 : 1;
+            pickWhy = " two-opposed";
+        } else {
+            // Four tracks, or two roads of the same direction. The leftmost road says which
+            // way is ours - if it is the Up Slow we are on one of the Up roads - and the fix
+            // decides which, because it can usually tell them apart at that spacing.
+            int leftmost = order[0];
+            int dir = cdir[leftmost];
+            int second = -1;
+            if (dir == 0 || dir == 3) dir = 0;
+            pick = -1;
+            for (int k = 0; k < nc; k++) {
+                int d2 = cdir[k];
+                if (dir != 0 && d2 != dir && d2 != 3) continue;
+                if (pick < 0 || cdist[k] < cdist[pick]) {
+                    second = pick;
+                    pick = k;
+                } else if (second < 0 || cdist[k] < cdist[second]) {
+                    second = k;
+                }
+            }
+            if (pick < 0) pick = leftmost;
+            pickWhy = " dir=" + dir + (second < 0 ? "" : " gap=" + Math.round(cdist[second] - cdist[pick]));
+        }
+
+        int rep = crep[pick];
+        if (outXY != null && outXY.length >= 2) {
+            outXY[0] = px[rep];
+            outXY[1] = py[rep];
+        }
+        if (lastRoadLogMs == 0L
+                || android.os.SystemClock.uptimeMillis() - lastRoadLogMs > 15000L) {
+            lastRoadLogMs = android.os.SystemClock.uptimeMillis();
+            StringBuilder sb = new StringBuilder("roads=").append(nc)
+                    .append(pickWhy).append(" hdg=")
+                    .append(Math.round(travelDeg)).append(": ");
+            for (int k = 0; k < nc; k++) {
+                int kk = order[k];
+                sb.append(CLASS_NAMES[classOf[idx[crep[kk]]]]).append(" off=")
+                  .append(Math.round(off[kk])).append(" d=").append(Math.round(cdist[kk]));
+                sb.append(k == pick ? " <- " : " | ");
+            }
             android.util.Log.d("RoadDbg", sb.toString());
         }
-
-        // Two roads running together: the left-hand one is ours, and that settles it on a
-        // plain double line however uncertain the fix is. This has to come before
-        // continuity, or one bad pick - "Down Main Fast" while going up - sticks for the
-        // rest of the run, because the road stays in range for mile after mile.
-        if (!Float.isNaN(travelDeg) && found >= 2 && found <= 4
-                && Math.hypot(px[0] - px[1], py[0] - py[1]) >= 1.0f) {
-            int d0 = directionOf(classOf[idx[0]]);
-            int d1 = directionOf(classOf[idx[1]]);
-            if (d0 != 0 && d1 != 0 && d0 != 3 && d1 != 3 && d0 != d1) {
-                double t2 = Math.toRadians(travelDeg);
-                double tx2 = Math.sin(t2), ty2 = Math.cos(t2);
-                // signed perpendicular offset from the fix: positive is to the left of travel
-                double off0 = tx2 * (py[0] - y) - ty2 * (px[0] - x);
-                double off1 = tx2 * (py[1] - y) - ty2 * (px[1] - x);
-                int pick;
-                if (off0 > 0 && off1 > 0) {
-                    pick = dist[0] <= dist[1] ? 0 : 1;       // both left: take the nearer
-                } else {
-                    pick = off0 > off1 ? 0 : 1;              // the left-hand road is ours
-                }
-                if (outXY != null && outXY.length >= 2) {
-                    outXY[0] = px[pick];
-                    outXY[1] = py[pick];
-                }
-                return CLASS_NAMES[classOf[idx[pick]]];
-            }
-        }
-
-        // Continuity, with a wider net than the one that found the candidates: if the road
-        // we were on has momentarily dropped out of range - a gap between records, a fix
-        // that has wandered - nearest-wins would offer a road of the other direction and
-        // the badge would flip to something impossible, like Down Main Fast while going up.
-        if (preferred != null && !preferred.isEmpty()) {
-            boolean present = false;
-            for (int i = 0; i < found; i++) {
-                if (preferred.equals(CLASS_NAMES[classOf[idx[i]]])) present = true;
-            }
-            if (!present) {
-                int c2lo = Math.max(0, (int) ((x - maxDist * 3 - originX - gridX0) / cell));
-                int c2hi = Math.min(cols - 1, (int) ((x + maxDist * 3 - originX - gridX0) / cell));
-                int r2lo = Math.max(0, (int) ((y - maxDist * 3 - originY - gridY0) / cell));
-                int r2hi = Math.min(rows - 1, (int) ((y + maxDist * 3 - originY - gridY0) / cell));
-                float keepD = Float.MAX_VALUE;
-                float keepX = 0f, keepY = 0f;
-                stamp++;
-                if (stamp == Integer.MAX_VALUE) {
-                    java.util.Arrays.fill(seen, 0);
-                    stamp = 1;
-                }
-                for (int r = r2lo; r <= r2hi; r++) {
-                    for (int cc = c2lo; cc <= c2hi; cc++) {
-                        int ci = r * cols + cc;
-                        for (int k = cellStart[ci]; k < cellStart[ci + 1]; k++) {
-                            int i = cellItems[k];
-                            if (seen[i] == stamp) continue;
-                            seen[i] = stamp;
-                            if (classOf[i] == 0) continue;
-                            if (!preferred.equals(CLASS_NAMES[classOf[i]])) continue;
-                            int n = decode(i);
-                            float d = distanceTo(x, y, n);
-                            if (d < keepD) {
-                                keepD = d;
-                                keepX = nearestX;
-                                keepY = nearestY;
-                            }
-                        }
-                    }
-                }
-                if (keepD < Float.MAX_VALUE) {
-                    if (outXY != null && outXY.length >= 2) {
-                        outXY[0] = keepX;
-                        outXY[1] = keepY;
-                    }
-                    android.util.Log.d("RoadDbg", "kept " + preferred
-                            + " from a wider search (" + Math.round(keepD) + " m)");
-                    return preferred;
-                }
-            }
-        }
-
-        // Continuity. A four-track layout is sometimes laid out Up Slow, Up Fast,
-        // Down Slow, Down Fast and sometimes Up Slow, Down Slow, Up Fast, Down Fast, and in
-        // the second the road to our left can belong to the other direction - so geometry
-        // alone cannot say which road we are on. What can is the road we were on a moment
-        // ago: tracks run alongside each other for miles, so while it is still a candidate
-        // it is the answer.
-        if (preferred != null && !preferred.isEmpty()) {
-            int keep = -1;
-            for (int i = 0; i < found; i++) {
-                if (!preferred.equals(CLASS_NAMES[classOf[idx[i]]])) continue;
-                if (keep < 0 || dist[i] < dist[keep]) keep = i;
-            }
-            if (keep >= 0) {
-                if (outXY != null && outXY.length >= 2) {
-                    outXY[0] = px[keep];
-                    outXY[1] = py[keep];
-                }
-                return CLASS_NAMES[classOf[idx[keep]]];
-            }
-        }
-
-        // The nearest different road that a fix could be confusing with this one.
-        int rival = -1;
-        for (int i = 0; i < found; i++) {
-            if (i == best) continue;
-            if (Math.hypot(px[i] - px[best], py[i] - py[best]) < 1.0f) continue;  // same road
-            if (dist[i] > dist[best] + margin) continue;
-            if (rival < 0 || dist[i] < dist[rival]) rival = i;
-        }
-
-        if (rival >= 0) {
-            if (Float.isNaN(travelDeg)) return null;    // no heading: refuse as before
-            // Left of travel, in grid metres: north is +y, east is +x, bearing clockwise.
-            double t = Math.toRadians(travelDeg);
-            double tx = Math.sin(t), ty = Math.cos(t);
-            double leftBest = tx * (py[best] - y) - ty * (px[best] - x);
-            double leftRival = tx * (py[rival] - y) - ty * (px[rival] - x);
-            if (leftBest > 0 && leftRival > 0) {
-                // both to the left: take the nearer, which is what a fix between them means
-            } else if (leftRival > 0) {
-                android.util.Log.d("RoadDbg", "two roads: " + CLASS_NAMES[classOf[rival]]
-                        + " is on our left, " + CLASS_NAMES[classOf[best]] + " on our right");
-                best = rival;
-            }
-        }
-
-        if (outXY != null && outXY.length >= 2) {
-            outXY[0] = px[best];
-            outXY[1] = py[best];
-        }
-        return CLASS_NAMES[classOf[idx[best]]];
+        return CLASS_NAMES[classOf[idx[rep]]];
     }
-
     // ---------------------------------------------------------------- track graph
     //
     // The app routes on one line per ELR, which is why a route drawn from that data cuts
