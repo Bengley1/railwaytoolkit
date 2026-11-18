@@ -549,13 +549,16 @@ public class MapView extends View {
      * or the follow chip lands somewhere other than the arrow.
      */
     private float trainX() {
-        if (pos == null) return 0f;
-        return !Float.isNaN(rawX) && Math.hypot(rawX - pos.x, rawY - pos.y) > 40f ? rawX : pos.x;
+        // Always the fix when there is one. Switching between the fix and the matched point
+        // at a distance threshold made the arrow hop sideways as it crossed that threshold,
+        // which is exactly what it looked like: a marker jumping between the rails.
+        if (!Float.isNaN(rawX)) return rawX;
+        return pos == null ? 0f : pos.x;
     }
 
     private float trainY() {
-        if (pos == null) return 0f;
-        return !Float.isNaN(rawX) && Math.hypot(rawX - pos.x, rawY - pos.y) > 40f ? rawY : pos.y;
+        if (!Float.isNaN(rawY)) return rawY;
+        return pos == null ? 0f : pos.y;
     }
 
     public void setPos(Locator.Pos p) {

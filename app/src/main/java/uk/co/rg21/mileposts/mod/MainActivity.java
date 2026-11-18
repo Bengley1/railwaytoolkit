@@ -108,8 +108,10 @@ public class MainActivity extends Activity implements LocationListener {
             arrowX = fx;                 // a real reposition: a tunnel mouth, a new match
             arrowY = fy;
         } else if (d > 0.01f) {
-            // close a good part of the gap each second, but never faster than 40 m/s
-            float step = Math.min(d, Math.min(40f * dt, d * Math.min(1f, dt * 4f) + 0.2f));
+            // A time constant, not a fraction per fix: fixes arrive about once a second, so
+            // "move a quarter of the way each fix" moved the whole way and smoothed nothing.
+            float alpha = 1f - (float) Math.exp(-dt / 1.2f);
+            float step = Math.min(d, Math.min(25f * dt, d * alpha));
             arrowX += dx / d * step;
             arrowY += dy / d * step;
         }
