@@ -1007,6 +1007,26 @@ public class MapView extends View {
         return detail.trackUnder(x, y, radius, 2.0f, outXY);
     }
 
+    /** The screen rectangle of the ELR/mileage badge, for the hidden left/right line taps. */
+    public void readoutBounds(android.graphics.RectF out) {
+        if (out == null) return;
+        float density = getResources().getDisplayMetrics().density;
+        float padH = 14f * density, padV = 6f * density;
+        String text = readout == null ? "" : readout;
+        float tw = pReadout.measureText(text);
+        float inset = readoutBottomInsetPx(getContext());
+        float rx = (getWidth() - tw) / 2f;
+        float ry = getHeight() - inset - pReadout.descent() - padV;
+        out.set(rx - padH, ry + pReadout.ascent() - padV,
+                rx + tw + padH, ry + pReadout.descent() + padV);
+    }
+
+    /** The road one place left (dir -1) or right (+1) of the one named, or null. */
+    public String roadBeside(float x, float y, float radius, float travelDeg, String from, int dir) {
+        if (detail == null || !detail.isLoaded()) return null;
+        return detail.roadBeside(x, y, radius, travelDeg, from, dir);
+    }
+
     /**
      * The road under the train, using the direction of travel to separate two tracks a fix
      * cannot tell apart. Britain runs on the left, so of two roads the one to the left of
