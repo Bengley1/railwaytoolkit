@@ -465,7 +465,7 @@ public final class TrackDetail {
         }
         if (lines == 0) return null;
         int at = -1;
-        for (int j = 0; j < lines; j++) {
+        for (int j = 0; j < lines && !startHere; j++) {
             if (from.equals(CLASS_NAMES[classOf[idx[order[line[j]]]]])) { at = j; break; }
         }
         if (at < 0) {                       // not here: start from the nearest line
