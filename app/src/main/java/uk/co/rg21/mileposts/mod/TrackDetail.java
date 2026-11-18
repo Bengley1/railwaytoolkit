@@ -324,24 +324,6 @@ public final class TrackDetail {
             if (found == 0) return null;
         }
 
-        // A road the driver picked by hand wins outright, while it is anywhere near. This is
-        // a use of one record, not a merge: nothing is joined, the named road is simply taken.
-        if (preferred != null && !preferred.isEmpty()) {
-            float[] keep = new float[2];
-            float kd = distanceToNamed(preferred, x, y, Math.max(120f, maxDist * 3f), keep);
-            if (!Float.isNaN(kd)) {
-                if (outXY != null && outXY.length >= 2) {
-                    outXY[0] = keep[0];
-                    outXY[1] = keep[1];
-                }
-                if (lastAnswer == null || !lastAnswer.equals(preferred)) {
-                    android.util.Log.d("RoadDbg", "CHANGE " + lastAnswer + " -> " + preferred
-                            + " (by hand, " + Math.round(kd) + " m)");
-                }
-                lastAnswer = preferred;
-                return preferred;
-            }
-        }
 
         int best = 0;
         for (int i = 1; i < found; i++) if (dist[i] < dist[best]) best = i;
@@ -388,102 +370,6 @@ public final class TrackDetail {
     }
 
     /**
-     * The road one place to the left (dir -1) or right (+1) of the named one, among the
-     * records around this point. Used by the hidden line buttons on the readout badge: it
-     * walks the order of the tracks across the formation and returns a road name.
-     */
-    public String roadBeside(float x, float y, float maxDist, float travelDeg, String from, int dir) {
-        if (!loaded || dir == 0) return null;
-        boolean startHere = from == null || from.isEmpty();
-        int[] idx = new int[64];
-        float[] dist = new float[64];
-        float[] px = new float[64];
-        float[] py = new float[64];
-        int found = 0;
-        int c0 = Math.max(0, (int) ((x - maxDist - originX - gridX0) / cell));
-        int c1 = Math.min(cols - 1, (int) ((x + maxDist - originX - gridX0) / cell));
-        int r0 = Math.max(0, (int) ((y - maxDist - originY - gridY0) / cell));
-        int r1 = Math.min(rows - 1, (int) ((y + maxDist - originY - gridY0) / cell));
-        stamp++;
-        if (stamp == Integer.MAX_VALUE) {
-            java.util.Arrays.fill(seen, 0);
-            stamp = 1;
-        }
-        boolean runningSeen = false;
-        for (int r = r0; r <= r1; r++) {
-            for (int cc = c0; cc <= c1; cc++) {
-                int ci = r * cols + cc;
-                for (int k = cellStart[ci]; k < cellStart[ci + 1]; k++) {
-                    int i = cellItems[k];
-                    if (seen[i] == stamp) continue;
-                    seen[i] = stamp;
-                    if (classOf[i] == 0) continue;
-                    int n = decode(i);
-                    float d = distanceTo(x, y, n);
-                    if (d > maxDist) continue;
-                    if (weightOf[i] >= 2) runningSeen = true;
-                    if (found < idx.length) {
-                        idx[found] = i; dist[found] = d;
-                        px[found] = nearestX; py[found] = nearestY;
-                        found++;
-                    }
-                }
-            }
-        }
-        if (found == 0) return null;
-        if (runningSeen) {
-            int w = 0;
-            for (int i = 0; i < found; i++) {
-                if (weightOf[idx[i]] < 2) continue;
-                idx[w] = idx[i]; dist[w] = dist[i]; px[w] = px[i]; py[w] = py[i]; w++;
-            }
-            found = w;
-            if (found == 0) return null;
-        }
-        double t = Math.toRadians(Float.isNaN(travelDeg) ? 0f : travelDeg);
-        double tx = Math.sin(t), ty = Math.cos(t);
-        // Sort by sideways offset, leftmost first (negative dir walks left).
-        Integer[] order = new Integer[found];
-        float[] off = new float[found];
-        for (int i = 0; i < found; i++) {
-            order[i] = i;
-            off[i] = (float) (tx * (py[i] - y) - ty * (px[i] - x));
-        }
-        java.util.Arrays.sort(order, (a, b) -> Float.compare(off[b], off[a]));
-        // Step between LINES, not between records: several records can carry the same road
-        // name at slightly different places, and stepping onto one of those would look like
-        // the button had done nothing. Distinct names, in the order they cross the formation.
-        int[] line = new int[found];
-        int lines = 0;
-        for (int k = 0; k < found; k++) {
-            String nm = CLASS_NAMES[classOf[idx[order[k]]]];
-            boolean dupe = false;
-            for (int j = 0; j < lines; j++) {
-                if (nm.equals(CLASS_NAMES[classOf[idx[order[line[j]]]]])) { dupe = true; break; }
-            }
-            if (!dupe) line[lines++] = k;
-        }
-        if (lines == 0) return null;
-        int at = -1;
-        for (int j = 0; j < lines && !startHere; j++) {
-            if (from.equals(CLASS_NAMES[classOf[idx[order[line[j]]]]])) { at = j; break; }
-        }
-        if (at < 0) {                       // not here: start from the nearest line
-            at = 0;
-            for (int j = 1; j < lines; j++) {
-                if (dist[order[line[j]]] < dist[order[line[at]]]) at = j;
-            }
-        }
-        // With nothing named yet there is nothing to step from: take the nearest line, so the
-        // first tap on a blank badge puts the arrow on a road and later taps walk from there.
-        int want = startHere ? at : at + (dir < 0 ? -1 : 1);
-        if (want < 0 || want >= lines) return null;
-        String name = CLASS_NAMES[classOf[idx[order[line[want]]]]];
-        android.util.Log.d("RoadDbg", "by hand: " + from + (dir < 0 ? " one left -> " : " one right -> ")
-                + name + " (n=" + found + ")");
-        return name;
-    }
-
     /**
      * Distance to the nearest piece of track carrying this road name, or NaN if there is
      * none within range. Used only to keep hold of a road that lay outside the search radius

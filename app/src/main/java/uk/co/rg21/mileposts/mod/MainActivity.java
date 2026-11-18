@@ -344,8 +344,7 @@ public class MainActivity extends Activity implements LocationListener {
     /** The last few answers for which road we are on: one fix is noisy, a run of them is not. */
     private final java.util.ArrayDeque<String> roadVotes = new java.util.ArrayDeque<>();
     private String roadNow;
-    /** A road the driver picked by hand, used until the app restarts. */
-    private String forcedRoad;
+
     /** Where the named road runs, relative to the position, and where the marker is heading. */
     private float roadOffX, roadOffY, markerOffX, markerOffY;
     /** The snapped offset smoothed over a couple of seconds, so it does not follow fix noise. */
@@ -653,27 +652,6 @@ public class MainActivity extends Activity implements LocationListener {
             }
             followChip.setVisibility(View.GONE);
         });
-        // Hidden line buttons: the left half of the ELR/mileage badge walks the arrow one road
-        // left, the right half one road right. Invisible, because the badge itself already
-        // says which road we are on - the correction only matters when it is wrong.
-        final android.graphics.RectF badgeRect = new android.graphics.RectF();
-        mapView.setOnTouchListener((v, ev) -> {
-            int action = ev.getActionMasked();
-            if (action != android.view.MotionEvent.ACTION_DOWN
-                    && action != android.view.MotionEvent.ACTION_UP) {
-                return false;
-            }
-            mapView.readoutBounds(badgeRect);
-            float tx = ev.getX(), ty = ev.getY();
-            if (!badgeRect.contains(tx, ty)) return false;
-            // Consume the whole gesture: without swallowing the DOWN as well, the map still
-            // ran its own long-press and opened the place menu behind the correction.
-            if (action == android.view.MotionEvent.ACTION_UP) {
-                nudgeRoad(tx < (badgeRect.left + badgeRect.right) / 2f ? -1 : 1);
-            }
-            return true;
-        });
-
         FrameLayout.LayoutParams chipLp = new FrameLayout.LayoutParams(chipSize, chipSize,
                 Gravity.TOP | Gravity.END);
         chipLp.topMargin = sp * 2;
@@ -5943,7 +5921,7 @@ public class MainActivity extends Activity implements LocationListener {
         // The direction of travel separates two tracks a fix cannot: Britain runs on the
         // left, so of two roads running together the left-hand one is ours.
         String name = mapView.trackNameUnder(roadX, roadY, radius, onRoad,
-                currentHeading(), forcedRoad != null ? forcedRoad : roadNow,
+                currentHeading(), roadNow,
                 effectiveSpeedMps() > 3.0f);
 
         if (name != null) {
@@ -5992,6 +5970,7 @@ public class MainActivity extends Activity implements LocationListener {
             // which is what stops it wandering about the map.
             float baseX = Float.isNaN(drawnX) ? pos.x : drawnX;
             float baseY = Float.isNaN(drawnY) ? pos.y : drawnY;
+
             float ox = onRoad[0] - baseX;
             float oy = onRoad[1] - baseY;
             // Sideways only. The nearest point on the road slides along it whenever the
@@ -6029,7 +6008,12 @@ public class MainActivity extends Activity implements LocationListener {
             roadOffX = roadOffSX;
             roadOffY = roadOffSY;
             float d = (float) Math.hypot(roadOffX, roadOffY);
-            if (d > 15f) {                  // too far to be a nudge between rails
+            // When the road was chosen by hand the offset is the whole point: it is how the
+            // arrow gets onto the track the driver pointed at. The model's records are coarse,
+            // so that can be twenty metres or more, and capping it at 15 threw the correction
+            // away and left the arrow exactly where it was.
+            float cap = 15f;
+            if (d > cap) {
                 roadOffX = roadOffY = 0f;
                 d = 0f;
             }
@@ -6105,37 +6089,6 @@ public class MainActivity extends Activity implements LocationListener {
             arrowAcross += (across - arrowAcross) * alpha;
         }
         arrowOffMs = now;
-    }
-
-    /**
-     * Walk the arrow one road across the formation by hand.
-     *
-     * <p>For when the picker has settled on the wrong road: the left half of the readout
-     * badge takes it one road left, the right half one road right. The road chosen this way
-     * is used until the app is restarted, and the log says so, because a correction that
-     * silently wore off after a minute would be worse than none.
-     */
-    private void nudgeRoad(int dir) {
-        if (mapView == null || pos == null || !pos.valid) return;
-        float rx = Float.isNaN(pickX) ? pos.x : pickX;
-        float ry = Float.isNaN(pickY) ? pos.y : pickY;
-        // Generous: the walk has to reach the next track across, which on a wide formation is
-        // twenty metres away, and the user is telling us they can see it there.
-        float radius = 30f;
-        String beside = mapView.roadBeside(rx, ry, radius, currentHeading(), roadNow, dir);
-        if (beside == null) beside = mapView.roadBeside(rx, ry, radius, currentHeading(), forcedRoad, dir);
-        if (beside == null) {
-            android.widget.Toast.makeText(this, "No line that way",
-                    android.widget.Toast.LENGTH_SHORT).show();
-            return;
-        }
-        forcedRoad = beside;
-        roadVotes.clear();
-        roadVotes.addLast(beside);
-        roadVotes.addLast(beside);
-        updateTrackLine();
-        updateHeader();
-        android.util.Log.d("RoadDbg", "by hand: now on " + beside);
     }
 
     /**
