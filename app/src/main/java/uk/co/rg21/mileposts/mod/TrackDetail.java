@@ -297,12 +297,40 @@ public final class TrackDetail {
         int best = 0;
         for (int i = 1; i < found; i++) if (dist[i] < dist[best]) best = i;
 
-        // Continuity first. A four-track layout is sometimes laid out Up Slow, Up Fast,
+        // Two roads running together: the left-hand one is ours, and that settles it on a
+        // plain double line however uncertain the fix is. This has to come before
+        // continuity, or one bad pick - "Down Main Fast" while going up - sticks for the
+        // rest of the run, because the road stays in range for mile after mile.
+        if (!Float.isNaN(travelDeg) && found == 2
+                && Math.hypot(px[0] - px[1], py[0] - py[1]) >= 1.0f) {
+            int d0 = directionOf(classOf[idx[0]]);
+            int d1 = directionOf(classOf[idx[1]]);
+            if (d0 != 0 && d1 != 0 && d0 != 3 && d1 != 3 && d0 != d1) {
+                double t2 = Math.toRadians(travelDeg);
+                double tx2 = Math.sin(t2), ty2 = Math.cos(t2);
+                // signed perpendicular offset from the fix: positive is to the left of travel
+                double off0 = tx2 * (py[0] - y) - ty2 * (px[0] - x);
+                double off1 = tx2 * (py[1] - y) - ty2 * (px[1] - x);
+                int pick;
+                if (off0 > 0 && off1 > 0) {
+                    pick = dist[0] <= dist[1] ? 0 : 1;       // both left: take the nearer
+                } else {
+                    pick = off0 > off1 ? 0 : 1;              // the left-hand road is ours
+                }
+                if (outXY != null && outXY.length >= 2) {
+                    outXY[0] = px[pick];
+                    outXY[1] = py[pick];
+                }
+                return CLASS_NAMES[classOf[idx[pick]]];
+            }
+        }
+
+        // Continuity. A four-track layout is sometimes laid out Up Slow, Up Fast,
         // Down Slow, Down Fast and sometimes Up Slow, Down Slow, Up Fast, Down Fast, and in
         // the second the road to our left can belong to the other direction - so geometry
-        // alone cannot say which road we are on. What does say it is the road we were on a
-        // moment ago: tracks run alongside each other for miles, so while the road we
-        // believe we are on is still one of the candidates, that is the answer.
+        // alone cannot say which road we are on. What can is the road we were on a moment
+        // ago: tracks run alongside each other for miles, so while it is still a candidate
+        // it is the answer.
         if (preferred != null && !preferred.isEmpty()) {
             int keep = -1;
             for (int i = 0; i < found; i++) {

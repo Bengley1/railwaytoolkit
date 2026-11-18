@@ -91,6 +91,30 @@ public class MainActivity extends Activity implements LocationListener {
     private final android.os.Handler compassHandler =
             new android.os.Handler(android.os.Looper.getMainLooper());
     private long lastCompassLogMs;
+
+    /** Ease the drawn arrow towards a fix, without letting a wobble move it. */
+    private void updateArrow(float fx, float fy) {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (Float.isNaN(arrowX) || Float.isNaN(arrowY)) {
+            arrowX = fx;
+            arrowY = fy;
+            arrowMs = now;
+            return;
+        }
+        float dt = Math.max(0.05f, Math.min(2f, (now - arrowMs) / 1000f));
+        float dx = fx - arrowX, dy = fy - arrowY;
+        float d = (float) Math.hypot(dx, dy);
+        if (d > 150f) {
+            arrowX = fx;                 // a real reposition: a tunnel mouth, a new match
+            arrowY = fy;
+        } else if (d > 0.01f) {
+            // close a good part of the gap each second, but never faster than 40 m/s
+            float step = Math.min(d, Math.min(40f * dt, d * Math.min(1f, dt * 4f) + 0.2f));
+            arrowX += dx / d * step;
+            arrowY += dy / d * step;
+        }
+        arrowMs = now;
+    }
     /** True while the compass, not the direction of travel, is setting the heading. */
     private boolean headingWasCompass;
 
@@ -319,7 +343,8 @@ public class MainActivity extends Activity implements LocationListener {
                     lineView.setPos(renderPos);
                     mapView.setPos(renderPos);
                     stepMarkerOffset();
-                    mapView.setRawPos(rawFixX, rawFixY);
+                    mapView.setRawPos(Float.isNaN(arrowX) ? rawFixX : arrowX,
+                            Float.isNaN(arrowY) ? rawFixY : arrowY);
                     if (tunnelEntry) {
                         // Keep the estimate and the header in step with each other: with
                         // no fixes arriving, mileage, wording and the "next" countdown
@@ -346,6 +371,16 @@ public class MainActivity extends Activity implements LocationListener {
     private float prevFixX = Float.NaN, prevFixY = Float.NaN;
     /** The last fix exactly as it arrived, before it was matched to a line. */
     private float rawFixX = Float.NaN, rawFixY = Float.NaN;
+    /**
+     * Where the arrow is actually drawn, eased towards the fix.
+     *
+     * <p>Each fix lands several metres from the last even when nothing is moving, so
+     * drawing the raw one made the arrow hop between the rails and dragged the view up and
+     * down with it. This follows the fix closely but refuses to move faster than a train
+     * can, and snaps when the fix really has jumped somewhere else.
+     */
+    private float arrowX = Float.NaN, arrowY = Float.NaN;
+    private long arrowMs;
     private long prevFixMs;
     private float lineSpeedMph = -1f;
     private android.widget.LinearLayout speedOverlay;
@@ -3720,6 +3755,7 @@ public class MainActivity extends Activity implements LocationListener {
         }
         rawFixX = (float) xy[0];
         rawFixY = (float) xy[1];
+        updateArrow(rawFixX, rawFixY);
         prevFixX = (float) xy[0];
         prevFixY = (float) xy[1];
         prevFixMs = nowMs;
@@ -5918,9 +5954,10 @@ public class MainActivity extends Activity implements LocationListener {
         float[] onRoad = new float[2];
         // The fix itself, not the matched point. Matching snaps to the ELR centre line,
         // which on a two-track railway is halfway between the roads - the one place that
-        // cannot tell them apart. The arrow is drawn at the same point, for the same reason.
-        float roadX = Float.isNaN(rawFixX) ? pos.x : rawFixX;
-        float roadY = Float.isNaN(rawFixY) ? pos.y : rawFixY;
+        // cannot tell them apart. The eased point is used, not the raw one: a single fix a
+        // few metres off would otherwise switch the badge to a neighbouring road and back.
+        float roadX = Float.isNaN(arrowX) ? pos.x : arrowX;
+        float roadY = Float.isNaN(arrowY) ? pos.y : arrowY;
         // The direction of travel separates two tracks a fix cannot: Britain runs on the
         // left, so of two roads running together the left-hand one is ours.
         String name = mapView.trackNameUnder(roadX, roadY, radius, onRoad,
