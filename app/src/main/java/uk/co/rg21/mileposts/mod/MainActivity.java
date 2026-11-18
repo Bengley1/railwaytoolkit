@@ -93,6 +93,35 @@ public class MainActivity extends Activity implements LocationListener {
     private long lastCompassLogMs;
 
     /** Ease the drawn arrow towards a fix, without letting a wobble move it. */
+    /**
+     * Smooth the offset between the fix and the matched point.
+     *
+     * <p>The offset is what places the arrow on the road it is really on - the match sits on
+     * the ELR centre line - and it changes slowly. Smoothing only this leaves the arrow free
+     * to move every frame with the dead-reckoned position, instead of stepping once a fix.
+     */
+    private void updateArrowOffset(float fx, float fy) {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (pos == null || !pos.valid) return;
+        float ox = fx - pos.x, oy = fy - pos.y;
+        if (Float.isNaN(arrowOffX) || Float.isNaN(arrowOffY)) {
+            arrowOffX = ox;
+            arrowOffY = oy;
+            arrowOffMs = now;
+            return;
+        }
+        float dt = Math.max(0.05f, Math.min(3f, (now - arrowOffMs) / 1000f));
+        float alpha = 1f - (float) Math.exp(-dt / 1.5f);
+        if (Math.hypot(ox - arrowOffX, oy - arrowOffY) > 250f) {
+            arrowOffX = ox;            // a real jump: a new match, not a wobble
+            arrowOffY = oy;
+        } else {
+            arrowOffX += (ox - arrowOffX) * alpha;
+            arrowOffY += (oy - arrowOffY) * alpha;
+        }
+        arrowOffMs = now;
+    }
+
     private void updateArrow(float fx, float fy) {
         long now = android.os.SystemClock.elapsedRealtime();
         if (Float.isNaN(arrowX) || Float.isNaN(arrowY)) {
@@ -349,8 +378,16 @@ public class MainActivity extends Activity implements LocationListener {
                     lineView.setPos(renderPos);
                     mapView.setPos(renderPos);
                     stepMarkerOffset();
-                    mapView.setRawPos(Float.isNaN(arrowX) ? rawFixX : arrowX,
-                            Float.isNaN(arrowY) ? rawFixY : arrowY);
+                    // The arrow is the smoothed position - which the smoother already
+                    // dead-reckons every frame - plus the fix's offset from the match,
+                    // itself smoothed. Drawing the fix directly moved it once a second and
+                    // looked like stepping; this moves every frame and still sits at the fix.
+                    if (renderPos != null && renderPos.valid) {
+                        drawnX = renderPos.x + (Float.isNaN(arrowOffX) ? 0f : arrowOffX);
+                        drawnY = renderPos.y + (Float.isNaN(arrowOffY) ? 0f : arrowOffY);
+                    }
+                    mapView.setRawPos(Float.isNaN(drawnX) ? rawFixX : drawnX,
+                            Float.isNaN(drawnY) ? rawFixY : drawnY);
                     if (tunnelEntry) {
                         // Keep the estimate and the header in step with each other: with
                         // no fixes arriving, mileage, wording and the "next" countdown
@@ -387,6 +424,11 @@ public class MainActivity extends Activity implements LocationListener {
      */
     private float arrowX = Float.NaN, arrowY = Float.NaN;
     private long arrowMs;
+    /** Where the arrow was last drawn: the smoothed position plus the smoothed offset. */
+    private float drawnX = Float.NaN, drawnY = Float.NaN;
+    /** How far the fix sits from the matched point, smoothed; the arrow rides on top. */
+    private float arrowOffX = Float.NaN, arrowOffY = Float.NaN;
+    private long arrowOffMs;
     private long prevFixMs;
     private float lineSpeedMph = -1f;
     private android.widget.LinearLayout speedOverlay;
@@ -3761,7 +3803,7 @@ public class MainActivity extends Activity implements LocationListener {
         }
         rawFixX = (float) xy[0];
         rawFixY = (float) xy[1];
-        updateArrow(rawFixX, rawFixY);
+        updateArrowOffset(rawFixX, rawFixY);
         prevFixX = (float) xy[0];
         prevFixY = (float) xy[1];
         prevFixMs = nowMs;
@@ -5964,8 +6006,8 @@ public class MainActivity extends Activity implements LocationListener {
         // which on a two-track railway is halfway between the roads - the one place that
         // cannot tell them apart. The eased point is used, not the raw one: a single fix a
         // few metres off would otherwise switch the badge to a neighbouring road and back.
-        float roadX = Float.isNaN(arrowX) ? pos.x : arrowX;
-        float roadY = Float.isNaN(arrowY) ? pos.y : arrowY;
+        float roadX = Float.isNaN(drawnX) ? pos.x : drawnX;
+        float roadY = Float.isNaN(drawnY) ? pos.y : drawnY;
         // The direction of travel separates two tracks a fix cannot: Britain runs on the
         // left, so of two roads running together the left-hand one is ours.
         String name = mapView.trackNameUnder(roadX, roadY, radius, onRoad,
