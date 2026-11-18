@@ -322,6 +322,8 @@ public class MainActivity extends Activity implements LocationListener {
     private TextView destText;
     /** Configured train length in metres; 0 until the user sets one. */
     private float trainLengthM;
+    /** Where the TL button was pressed, so the finish line can be placed either side of it. */
+    private float markAnchorDist = Float.NaN;
     private boolean markRunning;
     private float markTravelledM;
     private long markLastTickMs;
@@ -888,8 +890,12 @@ public class MainActivity extends Activity implements LocationListener {
         // Travelling in the up direction means the chainage is falling, so "ahead" is a
         // subtraction. Adding it regardless put the finish line behind the train whenever
         // the mileage was running the other way.
-        if (!lastIncreasing) ahead = -ahead;
-        float target = pos.dist + ahead;
+        if (!facingIncreasing()) ahead = -ahead;
+        // Measured from where the button was pressed, not from the train: the mark is a
+        // place on the track, and turning the heading round has to move it to the other
+        // side of that place rather than leave it where the old direction put it.
+        float origin = Float.isNaN(markAnchorDist) ? pos.dist : markAnchorDist;
+        float target = origin + ahead;
         float[] xy = new float[2];
         if (!Locator.pointAt(data, pos.line, target, xy)) return;
         // The lookup falls back to the nearest part when the chainage lies outside the one
@@ -930,6 +936,7 @@ public class MainActivity extends Activity implements LocationListener {
             markRunning = false;
             markHandler.removeCallbacks(markTick);
             markTravelledM = 0f;
+            markAnchorDist = Float.NaN;
             hideMarkLine();
             updateTrainBtn();
             return;
@@ -941,6 +948,7 @@ public class MainActivity extends Activity implements LocationListener {
         markRunning = true;
         markTravelledM = 0f;
         markLastTickMs = 0L;
+        markAnchorDist = pos != null && pos.valid ? pos.dist : Float.NaN;
         // start the loop from where we are: the first fix then tells us how far the
         // track says we have gone since pressing the button
         markLastChainageM = pos != null && pos.valid ? pos.dist * 1609.344f : Float.NaN;
@@ -4452,7 +4460,7 @@ public class MainActivity extends Activity implements LocationListener {
                 }
             }
             lastBearingMs = now;
-            boolean forward = manualFlip != increasing;
+            boolean forward = facingIncreasing();
             mapView.setBearing(forward ? smoothBearing : smoothBearing + 180f);
         }
         if (mapView != null) {
@@ -4565,7 +4573,7 @@ public class MainActivity extends Activity implements LocationListener {
         if (maxSpeeds != null) {
             double rad = Math.toRadians(pos.bearing);
             float dx = (float) Math.sin(rad), dy = (float) Math.cos(rad);
-            if (!lastIncreasing) {
+            if (!facingIncreasing()) {
                 dx = -dx;
                 dy = -dy;
             }
@@ -4616,7 +4624,7 @@ public class MainActivity extends Activity implements LocationListener {
         }
         selectedTrack = -1;
         lineSpeedMph = speeds != null
-                ? speeds.limitAt(pos.line, pos.dist, lastIncreasing, true) : -1f;
+                ? speeds.limitAt(pos.line, pos.dist, facingIncreasing(), true) : -1f;
     }
 
     /** Google-nav style badge: current speed, plus the line speed when we know it. */    /** Google-nav style badge: current speed, plus the line speed when we know it. */
@@ -5637,7 +5645,7 @@ public class MainActivity extends Activity implements LocationListener {
             Locator.Pos sp = Locator.locateXY(data, sn.x, sn.y);
             if (!sp.valid) continue;
             float ahead = sp.dist - pos.dist;
-            if (!lastIncreasing) ahead = -ahead;
+            if (!facingIncreasing()) ahead = -ahead;
             if (ahead < 0.01f || ahead > maxMiles) continue;
             if (ahead < bestAhead) {
                 bestAhead = ahead;
@@ -5699,7 +5707,7 @@ public class MainActivity extends Activity implements LocationListener {
             Locator.Pos own = Locator.locateXY(data, f.x, f.y);
             if (!own.valid || !pos.line.equals(own.line) || own.offset > 30f) continue;
             float ahead = own.dist - pos.dist;
-            if (!lastIncreasing) ahead = -ahead;
+            if (!facingIncreasing()) ahead = -ahead;
             if (ahead > TUNNEL_ARM_AHEAD_M || ahead < -TUNNEL_ARM_BEHIND_M) continue;
             if (ahead < bestAhead) {
                 bestAhead = ahead;
@@ -5758,7 +5766,7 @@ public class MainActivity extends Activity implements LocationListener {
                 // No route: metres along it are unknown, so release on chainage progress
                 // instead. Without this the hold never expired and the badge sat on the
                 // station we had left while the train passed others.
-                float passed = (pos.dist - holdDistMi) * (lastIncreasing ? 1f : -1f);
+                float passed = (pos.dist - holdDistMi) * (facingIncreasing() ? 1f : -1f);
                 if (passed * 1609.344f > 200f) {
                     android.util.Log.d("NextDbg", "hold released (chainage passed by "
                             + Math.round(passed * 1609.344f) + " m)");
@@ -5776,10 +5784,10 @@ public class MainActivity extends Activity implements LocationListener {
             float ahead = RouteHolder.route == null ? metresAhead : nextStationAlongM;
             holdAlongM = Float.isNaN(along) ? ahead : along + ahead;
             if (Float.isNaN(along)) {
-                holdDistMi = pos != null ? pos.dist + (ahead / 1609.344f) * (lastIncreasing ? 1f : -1f)
+                holdDistMi = pos != null ? pos.dist + (ahead / 1609.344f) * (facingIncreasing() ? 1f : -1f)
                         : Float.MAX_VALUE;
             } else if (pos != null) {
-                holdDistMi = pos.dist + (ahead / 1609.344f) * (lastIncreasing ? 1f : -1f);
+                holdDistMi = pos.dist + (ahead / 1609.344f) * (facingIncreasing() ? 1f : -1f);
             }
             holdStopped = false;
             holdLine = pos != null ? pos.line : null;
@@ -5824,7 +5832,7 @@ public class MainActivity extends Activity implements LocationListener {
     private String nextStationBeyond(float minAheadM) {
         RailData.Wpt w = nextStationWptBeyond(minAheadM);
         if (w == null) return null;
-        float m = (w.dist - pos.dist) * 1609.344f * (lastIncreasing ? 1f : -1f);
+        float m = (w.dist - pos.dist) * 1609.344f * (facingIncreasing() ? 1f : -1f);
         return "Next: " + w.name + "   " + dist(Math.abs(m));
     }
 
@@ -5837,7 +5845,7 @@ public class MainActivity extends Activity implements LocationListener {
         float bestM = Float.MAX_VALUE;
         for (RailData.Wpt w : list) {
             if (!"G01".equals(w.group)) continue;
-            float m = (w.dist - pos.dist) * 1609.344f * (lastIncreasing ? 1f : -1f);
+            float m = (w.dist - pos.dist) * 1609.344f * (facingIncreasing() ? 1f : -1f);
             if (m < minAheadM) continue;
             if (m < bestM) {
                 bestM = m;
@@ -6036,6 +6044,18 @@ public class MainActivity extends Activity implements LocationListener {
      * <p>The badges have to use this rather than the raw travel bearing, or a flipped
      * heading leaves them naming a station as "behind" when the map now shows it ahead.
      */
+    /**
+     * Which way along the chainage we are facing: true when mileage increases ahead.
+     *
+     * <p>The 180 button turns this round with the heading. Everything that decides what is
+     * "ahead" - the next station, the approaching crossing, the tunnel warning, the finish
+     * mark - has to use this rather than the raw mileage direction, or a flipped heading
+     * leaves them all pointing the way we arrived.
+     */
+    private boolean facingIncreasing() {
+        return manualFlip != lastIncreasing;
+    }
+
     private float mapHeading() {
         if (Float.isNaN(smoothBearing)) return Float.NaN;
         boolean forward = manualFlip != lastIncreasing;
@@ -6057,6 +6077,7 @@ public class MainActivity extends Activity implements LocationListener {
         }
         android.util.Log.d("HeadingDbg", "heading turned by hand: manualFlip=" + manualFlip);
         updateHeader();          // the badges follow the new direction at once
+        if (markRunning) showMarkLine();   // and so does the finish line
     }
 
     /** Ease the drawn marker towards the track, so it does not jump when the road changes. */
@@ -6519,7 +6540,7 @@ public class MainActivity extends Activity implements LocationListener {
             Locator.Pos sp = Locator.locateXY(data, sn.x, sn.y);
             if (!sp.valid) continue;
             float ahead = sp.dist - pos.dist;
-            if (!lastIncreasing) ahead = -ahead;
+            if (!facingIncreasing()) ahead = -ahead;
             if (ahead < 0.01f || ahead > 0.5f) continue;   // ahead, within half a mile
             if (ahead < bestAhead) {
                 bestAhead = ahead;
@@ -7003,7 +7024,7 @@ public class MainActivity extends Activity implements LocationListener {
                 if (Math.abs(d) > 80f) continue;     // behind us, whichever way the chainage runs
             } else {
                 float ahead = w.dist - pos.dist;
-                if (!lastIncreasing) ahead = -ahead;
+                if (!facingIncreasing()) ahead = -ahead;
                 if (ahead <= 0.001f) continue;
             }
             float straight = (float) Math.hypot(w.x - pos.x, w.y - pos.y);
