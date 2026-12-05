@@ -52,10 +52,12 @@
             android:foregroundServiceType="location" />
 
         <!-- Brings a recording back if the process is killed while it runs, and re-arms
-             itself after a reboot. -->
+             itself after a reboot. In the recorder's process, so it can see whether the
+             session is alive: the state that says so is a singleton, per process. -->
         <receiver
             android:name=".RecordingWatchdog"
-            android:exported="false">
+            android:exported="false"
+            android:process=":recorder">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
             </intent-filter>

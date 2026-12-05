@@ -4068,19 +4068,23 @@ public class MainActivity extends Activity implements LocationListener {
             startForegroundService(stop);
         }
         resetGpxButtons();
+        android.util.Log.d("GpxUi", "stop sent to the service with the details");
         awaitFinishedFile(0);
     }
 
     /** Poll for the file the service is writing, then file it. */
     private void awaitFinishedFile(int attempt) {
         if (rec.hasFinishedFile()) {
+            android.util.Log.d("GpxUi", "finished file appeared: " + rec.finishedName());
             fileFinishedRecording();
             return;
         }
         if (attempt > 40) {            // twenty seconds: it is a file write, not a render
+            android.util.Log.w("GpxUi", "no finished file after 20 s");
             showMessage("The recording was stopped but its file did not appear.");
             return;
         }
+        if (attempt == 0) android.util.Log.d("GpxUi", "waiting for the finished file");
         new android.os.Handler(android.os.Looper.getMainLooper())
                 .postDelayed(() -> awaitFinishedFile(attempt + 1), 500);
     }
@@ -4116,8 +4120,11 @@ public class MainActivity extends Activity implements LocationListener {
             }
             rec.clearFinishedFiles();
             rec.clearWorkingCopy();
+            android.util.Log.d("GpxUi", "filed " + name + " to " + where
+                    + " (csv: " + csvWhere + ", problem: " + problem + ")");
             shareOrDone(uri, name, csvWhere, where, problem);
         } catch (Exception e) {
+            android.util.Log.w("GpxUi", "filing failed: " + e);
             showMessage("Could not save the recording: " + e.getMessage());
         }
     }
