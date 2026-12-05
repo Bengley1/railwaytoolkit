@@ -42,7 +42,7 @@ public class RecordingService extends Service implements LocationListener {
     private static final float AUTO_RESUME_MPS = 3.13f;
 
     /** Holds whether a recording was running, so a restart after a kill can resume it. */
-    private static final String PREFS = "recording";
+    static final String PREFS = "recording";
     private LocationManager lm;
     private PowerManager.WakeLock lock;
     private RailData data;
@@ -86,6 +86,7 @@ public class RecordingService extends Service implements LocationListener {
             case ACTION_STOP:
                 getSharedPreferences(PREFS, MODE_PRIVATE).edit()
                         .putBoolean("recActive", false).apply();
+                RecordingWatchdog.cancel(this);      // nothing left to bring back
                 GpxSession.get().stop();
                 stopSelf();
                 return START_NOT_STICKY;
@@ -93,8 +94,12 @@ public class RecordingService extends Service implements LocationListener {
                 break;
         }
 
+        String ds = intent == null ? null : intent.getStringExtra(EXTRA_DATASET);
         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-                .putBoolean("recActive", true).apply();
+                .putBoolean("recActive", true)
+                .putString("dataset", ds == null ? "linedata_gb.txt" : ds)
+                .apply();
+        RecordingWatchdog.arm(this);
         startInForeground("Recording");
         acquireLock();
         startLocationService(intent);
