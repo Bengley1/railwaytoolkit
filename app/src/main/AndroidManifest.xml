@@ -48,6 +48,7 @@
             <service
             android:name=".RecordingService"
             android:exported="false"
+            android:process=":recorder"
             android:foregroundServiceType="location" />
 
         <!-- Brings a recording back if the process is killed while it runs, and re-arms

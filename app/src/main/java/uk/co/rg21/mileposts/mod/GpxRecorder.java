@@ -90,6 +90,13 @@ public final class GpxRecorder {
     private long runningSinceMs;
     private long startMs;
     private long endMs;
+
+    /** When the recording stopped, or 0 while it is still running. */
+    public long endMs() {
+        return endMs;
+    }
+
+
     private long pauseStartedMs;
 
     private Mark currentStop;
@@ -195,6 +202,39 @@ public final class GpxRecorder {
             Log.w(TAG, "checkpoint failed: " + e);
         }
     }
+
+    // ----- state and finalising, for the process the screen is not in -------------
+
+    /** The shared record the screen reads: same file, same keys, one writer. */
+    private static final String STATE_PREFS = "recording";
+
+    /** Publish what the recording is doing, so the screen does not need this object. */
+    public void publishState(Context c) {
+        if (c == null) return;
+        android.content.SharedPreferences.Editor e = c
+                .getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE).edit();
+        e.putBoolean("recording", isRecording());
+        e.putBoolean("paused", isPaused());
+        e.putInt("points", isRecording() ? pointCount() : 0);
+        e.putFloat("miles", isRecording() ? (float) miles() : 0f);
+        e.putLong("startMs", isRecording() ? startMs : 0L);
+        e.putString("headcode", headcode == null ? "" : headcode);
+        e.putString("loco1", loco1 == null ? "" : loco1);
+        e.putString("loco2", loco2 == null ? "" : loco2);
+        e.putString("startPlace", startPlace == null ? "" : startPlace);
+        e.putString("endPlace", endPlace == null ? "" : endPlace);
+        e.apply();
+    }
+
+    /** Fill in what the driver confirmed, before the file is written. Called in the service. */
+    public void setDetails(String code, String l1, String l2, String from, String to) {
+        if (code != null && !code.isEmpty()) headcode = code;
+        if (l1 != null) loco1 = l1;
+        if (l2 != null) loco2 = l2;
+        if (from != null && !from.isEmpty()) startPlace = from;
+        if (to != null && !to.isEmpty()) endPlace = to;
+    }
+
 
     /** True when a working copy was left behind by an interrupted recording. */
     public static boolean hasRecoverable(Context c) {

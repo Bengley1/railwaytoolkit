@@ -36,6 +36,8 @@ public class RecordingService extends Service implements LocationListener {
     public static final String ACTION_PAUSE = "uk.co.rg21.mileposts.mod.REC_PAUSE";
     public static final String ACTION_RESUME = "uk.co.rg21.mileposts.mod.REC_RESUME";
     public static final String ACTION_STOP = "uk.co.rg21.mileposts.mod.REC_STOP";
+    /** A fix from the route simulator, which runs in the screen's process. */
+    public static final String ACTION_SIM_FIX = "uk.co.rg21.mileposts.mod.REC_SIMFIX";
     public static final String EXTRA_DATASET = "dataset";
 
     /** Movement above this resumes a paused recording (7 mph). */
@@ -43,6 +45,7 @@ public class RecordingService extends Service implements LocationListener {
 
     /** Holds whether a recording was running, so a restart after a kill can resume it. */
     static final String PREFS = "recording";
+    private long lastPublishMs;
     private LocationManager lm;
     private PowerManager.WakeLock lock;
     private RailData data;
@@ -72,6 +75,31 @@ public class RecordingService extends Service implements LocationListener {
             return START_STICKY;
         }
         String action = intent == null ? ACTION_START : intent.getStringExtra("action");
+        if (ACTION_SIM_FIX.equals(action)) {
+            GpxSession sim = GpxSession.get();
+            if (sim.recorder.isRecording() && data != null) {
+                float x = intent.getFloatExtra("x", 0f), y = intent.getFloatExtra("y", 0f);
+                Locator.Pos p = Locator.locateXY(data, x, y);
+                sim.update(x, y, intent.getFloatExtra("speed", 0f), p,
+                        System.currentTimeMillis());
+            }
+            return START_STICKY;
+        }
+        // The details the driver confirmed in the finish dialog arrive with the stop.
+        if (intent != null && ACTION_STOP.equals(action)) {
+            GpxSession s = GpxSession.get();
+            s.recorder.setDetails(intent.getStringExtra("headcode"),
+                    intent.getStringExtra("loco1"), intent.getStringExtra("loco2"),
+                    intent.getStringExtra("from"), intent.getStringExtra("to"));
+            String base = baseNameFor(s);
+            s.stop();
+            s.finaliseToFiles(this, base);
+            s.recorder.clearWorkingCopy();
+            s.recorder.publishState(this);
+            updateNotification("Saved " + base);
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         if (action == null) action = ACTION_START;
 
         switch (action) {
@@ -100,6 +128,10 @@ public class RecordingService extends Service implements LocationListener {
                 .putString("dataset", ds == null ? "linedata_gb.txt" : ds)
                 .apply();
         RecordingWatchdog.arm(this);
+        GpxSession gs = GpxSession.get();
+        gs.recorder.attach(this);
+        if (!gs.recorder.isRecording()) gs.start();
+        gs.recorder.publishState(this);
         startInForeground("Recording");
         acquireLock();
         startLocationService(intent);
@@ -110,6 +142,33 @@ public class RecordingService extends Service implements LocationListener {
     public void onCreate() {
         super.onCreate();
         createChannel();
+    }
+
+    /**
+     * "20261205 2056 - Ardwick to Crewe - 3Q81 - 37425": the name the file is known by.
+     * Built here because the service owns the recording, and the screen only asks for it.
+     */
+    private static String baseNameFor(GpxSession s) {
+        java.text.SimpleDateFormat df =
+                new java.text.SimpleDateFormat("yyyyMMdd HHmm", java.util.Locale.UK);
+        String when = df.format(new java.util.Date(s.recorder.startMs()));
+        String from = s.recorder.startPlace == null || s.recorder.startPlace.isEmpty()
+                ? s.startPlaceName() : s.recorder.startPlace;
+        String to = s.recorder.endPlace == null || s.recorder.endPlace.isEmpty()
+                ? s.endPlaceName() : s.recorder.endPlace;
+        if (from == null || from.isEmpty()) from = "Start";
+        if (to == null || to.isEmpty()) to = "End";
+        String locos = s.recorder.loco1 == null ? "" : s.recorder.loco1;
+        if (s.recorder.loco2 != null && !s.recorder.loco2.isEmpty()) {
+            locos = locos.isEmpty() ? s.recorder.loco2 : locos + " + " + s.recorder.loco2;
+        }
+        StringBuilder sb = new StringBuilder();
+        sb.append(when).append(" - ").append(from).append(" to ").append(to);
+        if (s.recorder.headcode != null && !s.recorder.headcode.isEmpty()) {
+            sb.append(" - ").append(s.recorder.headcode);
+        }
+        if (!locos.isEmpty()) sb.append(" - ").append(locos);
+        return sb.toString();
     }
 
     private void startLocationService(Intent intent) {
@@ -163,6 +222,12 @@ public class RecordingService extends Service implements LocationListener {
         // height, when the fix has one: kept for gradients later
         double ele = loc.hasAltitude() ? loc.getAltitude() : Double.NaN;
         session.update(x, y, speed, pos, System.currentTimeMillis(), ele);
+        // Keep the screen's copy of the state current, once a second at most.
+        long nowMs = System.currentTimeMillis();
+        if (nowMs - lastPublishMs > 1000L) {
+            lastPublishMs = nowMs;
+            session.recorder.publishState(this);
+        }
     }
 
     @Override

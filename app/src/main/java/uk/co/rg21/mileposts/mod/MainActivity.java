@@ -238,7 +238,7 @@ public class MainActivity extends Activity implements LocationListener {
 
                     // a pause left on by mistake must not cost the journey: the service
                     // resumes on movement, and the screen follows it here.
-                    if (GpxSession.active() && GpxSession.get().recorder.isPaused()
+                    if (rec.isRecording() && rec.isPaused()
                             && effectiveSpeedMps() > AUTO_RESUME_MPS) {
                         sendRec(RecordingService.ACTION_RESUME);
                         syncGpxButtons();
@@ -826,9 +826,8 @@ public class MainActivity extends Activity implements LocationListener {
         // leave the driver wondering where the night went: saved into Downloads under a name
         // that says what it is.
         new Thread(() -> {
-            GpxSession live = GpxSession.get();
-            if (live.recorder.isRecording()) return;      // a session is running: not stale
-            String recovered = GpxRecorder.recoverToDownloads(getApplicationContext());
+            if (rec.isRecording()) return;                // a session is running: not stale
+            String recovered = rec.recoverInterrupted();
             if (recovered == null) return;
             runOnUiThread(() -> android.widget.Toast.makeText(this,
                     "Recovered interrupted recording: " + recovered,
@@ -1472,7 +1471,8 @@ public class MainActivity extends Activity implements LocationListener {
     private String badgeLine;
     /** Set when the direction of travel has just flipped, so the bearing can snap. */
     /** GPX recording, and the buttons that drive it without opening a menu. */
-    private GpxRecorder gpx = GpxSession.get().recorder;
+    /** The recording, as this process can see it: it lives in the service. */
+    private final RecordingMirror rec = new RecordingMirror(this);
     private RecButton gpxBtn;
     /** Distance and time of the recording in progress, shown under the buttons. */
     private android.widget.TextView gpxStats;
@@ -3448,9 +3448,6 @@ public class MainActivity extends Activity implements LocationListener {
                         JunctionIndex.load(MainActivity.this, d);
                 runOnUiThread(() -> {
                     data = d;
-                    GpxSession.get().setData(d);
-                    GpxSession.get().setJunctions(j);
-                    GpxSession.get().setPlaces(PlaceIndex.load(MainActivity.this, d));
                     RouteHolder.data = d;
                     lineView.setData(d);
                     mapView.setData(d);
@@ -3531,8 +3528,8 @@ public class MainActivity extends Activity implements LocationListener {
         }
         // Coming back from the notification, or from the launcher: if a recording is
         // still live, make sure the service behind it is too, and show its state.
-        if (GpxSession.active()) {
-            sendRec(RecordingService.ACTION_START);
+        if (rec.isRecording()) {
+            sendRec(RecordingService.ACTION_START);   // make sure the service is still up
             syncGpxButtons();
             askForBackgroundLocation();
         }
@@ -3810,15 +3807,11 @@ public class MainActivity extends Activity implements LocationListener {
      * the service when the phone is locked - so nothing is lost in a pocket.
      */
     private void startGpx() {
-        if (GpxSession.get().recorder.isRecording()) {
+        if (rec.isRecording()) {
             // already recording: this press means pause or resume, never a fresh start
             toggleGpxPause();
             return;
         }
-        GpxSession session = GpxSession.reset();
-        session.setData(data);
-        session.start();
-        gpx = session.recorder;
         gpxPlacesSeen.clear();
 
         android.content.Intent i = new android.content.Intent(this, RecordingService.class)
@@ -3877,10 +3870,9 @@ public class MainActivity extends Activity implements LocationListener {
     }
 
     private void toggleGpxPause() {
-        GpxSession session = GpxSession.get();
-        if (!session.recorder.isRecording()) return;
+        if (!rec.isRecording()) return;
         boolean nowPaused;
-        if (session.recorder.isPaused()) {
+        if (rec.isPaused()) {
             sendRec(RecordingService.ACTION_RESUME);
             nowPaused = false;
         } else {
@@ -3904,11 +3896,10 @@ public class MainActivity extends Activity implements LocationListener {
 
     /** Stop: confirm first, since the button sits next to pause and a slip costs a run. */
     private void stopGpx() {
-        GpxSession session = GpxSession.get();
-        if (!session.recorder.isRecording()) return;
+        if (!rec.isRecording()) return;
         new android.app.AlertDialog.Builder(this)
                 .setTitle("Stop recording?")
-                .setMessage(session.recorder.pointCount()
+                .setMessage(rec.pointCount()
                         + " points so far. You will be asked for the headcode next.")
                 .setPositiveButton("Stop", (d, w) -> confirmStopGpx())
                 .setNegativeButton("Keep recording", null)
@@ -3916,9 +3907,7 @@ public class MainActivity extends Activity implements LocationListener {
     }
 
     private void confirmStopGpx() {
-        GpxSession session = GpxSession.get();
-        if (!session.recorder.isRecording()) return;
-        sendRec(RecordingService.ACTION_STOP);
+        if (!rec.isRecording()) return;
 
         float dp = getResources().getDisplayMetrics().density;
         LinearLayout box = new LinearLayout(this);
@@ -3932,8 +3921,8 @@ public class MainActivity extends Activity implements LocationListener {
         box.addView(title);
 
         android.widget.TextView sub = new android.widget.TextView(this);
-        sub.setText(session.recorder.pointCount() + " points  \u00b7  "
-                + GpxRecorder.local(session.recorder.startMs()));
+        sub.setText(rec.pointCount() + " points  \u00b7  "
+                + GpxRecorder.local(rec.startMs()));
         sub.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f);
         sub.setTextColor(0xFF9AA1A8);
         sub.setPadding(0, (int) (2 * dp), 0, (int) (14 * dp));
@@ -3942,9 +3931,9 @@ public class MainActivity extends Activity implements LocationListener {
         // Where the recording begins and ends, filled in from what the app worked out and
         // editable: a place name is the one part of the title only the driver can be sure of.
         final android.widget.EditText from =
-                gpxField(box, "From", "e.g. Crewe", session.startPlaceName());
+                gpxField(box, "From", "e.g. Crewe", rec.startPlace());
         final android.widget.EditText to =
-                gpxField(box, "To", "e.g. Stafford", session.endPlaceName());
+                gpxField(box, "To", "e.g. Stafford", rec.endPlace());
 
         // A shift can carry more than one headcode: the box can be added to as often as
         // needed, and the recording keeps them all.
@@ -3991,7 +3980,7 @@ public class MainActivity extends Activity implements LocationListener {
                             to.getText().toString().trim());
                 })
                 .setNegativeButton("Discard", (d, w) -> {
-                    GpxSession.reset();
+                    sendRec(RecordingService.ACTION_STOP);   // stop without filing anything
                     resetGpxButtons();
                 })
                 .setCancelable(false)
@@ -4045,8 +4034,6 @@ public class MainActivity extends Activity implements LocationListener {
 
         android.graphics.drawable.GradientDrawable g =
                 new android.graphics.drawable.GradientDrawable();
-        g.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
-        g.setCornerRadius(10 * dp);
         g.setColor(0xFF1A1E22);
         g.setStroke((int) dp, 0x33FFFFFF);
         e.setBackground(g);
@@ -4054,92 +4041,81 @@ public class MainActivity extends Activity implements LocationListener {
         return e;
     }
 
+    /**
+     * Stop the recording in the service and file what it writes.
+     *
+     * <p>The details the driver confirmed travel with the stop, because the service owns the
+     * recording now. It writes the finished GPX and CSV into app storage; this process then
+     * copies them where the driver chose, which is the only place the folder grant exists.
+     */
     private void finishGpx(String headcode, String loco1, String loco2,
                            String fromPlace, String toPlace) {
-        GpxSession session = GpxSession.get();
-        session.recorder.headcode = headcode;
-        session.recorder.loco1 = loco1;
-        session.recorder.loco2 = loco2;
-        // what the driver confirmed, falling back to what the app worked out
-        session.recorder.startPlace =
-                fromPlace == null || fromPlace.isEmpty() ? session.startPlaceName() : fromPlace;
-        session.recorder.endPlace =
-                toPlace == null || toPlace.isEmpty() ? session.endPlaceName() : toPlace;
+        android.content.Intent stop = new android.content.Intent(this, RecordingService.class)
+                .putExtra("action", RecordingService.ACTION_STOP)
+                .putExtra("headcode", headcode)
+                .putExtra("loco1", loco1)
+                .putExtra("loco2", loco2)
+                .putExtra("from", fromPlace)
+                .putExtra("to", toPlace);
+        try {
+            startService(stop);        // the service is already running: no FGS start needed
+        } catch (Exception e) {
+            startForegroundService(stop);
+        }
+        resetGpxButtons();
+        awaitFinishedFile(0);
+    }
 
-        String name = gpxFileName(session);
+    /** Poll for the file the service is writing, then file it. */
+    private void awaitFinishedFile(int attempt) {
+        if (rec.hasFinishedFile()) {
+            fileFinishedRecording();
+            return;
+        }
+        if (attempt > 40) {            // twenty seconds: it is a file write, not a render
+            showMessage("The recording was stopped but its file did not appear.");
+            return;
+        }
+        new android.os.Handler(android.os.Looper.getMainLooper())
+                .postDelayed(() -> awaitFinishedFile(attempt + 1), 500);
+    }
+
+    /** Copy the finished GPX and CSV where the driver chose, then tidy up. */
+    private void fileFinishedRecording() {
+        String name = rec.finishedName();
         String base = name.endsWith(".gpx") ? name.substring(0, name.length() - 4) : name;
         try {
-            // One place or the other, never both: the chosen folder replaces the default.
             String folder = prefs.getString("gpxFolderUri", "");
             android.net.Uri uri = null;
             String where = "Downloads/Railway Toolkit";
             String problem = null;
             if (!folder.isEmpty()) {
                 try {
-                    uri = session.recorder.saveToFolder(this, android.net.Uri.parse(folder), name);
+                    uri = rec.saveFinishedToFolder(android.net.Uri.parse(folder), name);
                     where = prefs.getString("gpxFolderName", "your chosen folder");
                 } catch (Exception e) {
-                    // The chosen folder can refuse a file - some cloud providers do. Saving
-                    // to Downloads instead is better than losing the journey.
-                    problem = e.getMessage();
+                    problem = e.getMessage();     // a cloud folder can refuse a file
                 }
             }
-            if (uri == null) {
-                uri = session.recorder.saveToDownloads(this, name);
-            }
-            // Saved: the working copy has done its job and is deleted, so it is never offered
-            // back as a recovery.
-            session.recorder.clearWorkingCopy();
+            if (uri == null) uri = rec.saveFinishedToDownloads(name);
+
             String csvFolder = prefs.getString("csvFolderUri", "");
-            String csvWhere;
+            String csvWhere = "app storage";
             if (!csvFolder.isEmpty()) {
                 try {
-                    session.writeCsvToFolder(this, android.net.Uri.parse(csvFolder), base);
-                    csvWhere = prefs.getString("csvFolderName", "your chosen folder");
-                } catch (Exception e) {
-                    java.io.File f = session.writeCsv(this, base);
-                    csvWhere = "app storage (" + e.getMessage() + ")";
+                    if (rec.saveFinishedCsvToFolder(android.net.Uri.parse(csvFolder), base + ".csv")) {
+                        csvWhere = prefs.getString("csvFolderName", "your chosen folder");
+                    }
+                } catch (Exception ignored) {
                 }
-            } else {
-                java.io.File f = session.writeCsv(this, base);
-                csvWhere = "app storage";
             }
-            resetGpxButtons();
+            rec.clearFinishedFiles();
+            rec.clearWorkingCopy();
             shareOrDone(uri, name, csvWhere, where, problem);
         } catch (Exception e) {
             showMessage("Could not save the recording: " + e.getMessage());
-            resetGpxButtons();
         }
     }
-
-    /** "[date] - [Start] to [End] - [Headcode] - [Loco1] + [Loco2]". */
-    private String gpxFileName(GpxSession session) {
-        java.text.SimpleDateFormat df =
-                new java.text.SimpleDateFormat("yyyyMMdd HHmm", java.util.Locale.UK);
-        String when = df.format(new java.util.Date(session.recorder.startMs()));
-
-        // What the driver confirmed in the finish dialog wins over what the app guessed:
-        // reading the guessed names here is why an edited place never reached the title.
-        String from = session.recorder.startPlace;
-        if (from == null || from.isEmpty()) from = session.startPlaceName();
-        String to = session.recorder.endPlace;
-        if (to == null || to.isEmpty()) to = session.endPlaceName();
-        if (from.isEmpty()) from = "Start";
-        if (to.isEmpty()) to = "End";
-
-        String locos = session.recorder.loco1;
-        if (!session.recorder.loco2.isEmpty()) {
-            locos = locos.isEmpty() ? session.recorder.loco2
-                    : locos + " + " + session.recorder.loco2;
-        }
-
-        StringBuilder sb = new StringBuilder();
-        sb.append(when).append(" - ").append(from).append(" to ").append(to);
-        if (!session.recorder.headcode.isEmpty()) sb.append(" - ").append(session.recorder.headcode);
-        if (!locos.isEmpty()) sb.append(" - ").append(locos);
-        return safeName(sb.toString()) + ".gpx";
-    }
-
     private static String safeName(String s) {
         return s.replaceAll("[\\\\/:*?\"<>|]", "-")
                 .replaceAll("\\s+", " ")
@@ -4278,18 +4254,17 @@ public class MainActivity extends Activity implements LocationListener {
     /** Miles covered and time spent recording, refreshed once a second. */
     private void updateGpxStats() {
         if (gpxStats == null) return;
-        GpxSession session = GpxSession.get();
-        if (!session.recorder.isRecording()) {
+        if (!rec.isRecording()) {
             gpxStats.setVisibility(View.GONE);
             return;
         }
-        long ms = session.recorder.elapsedMs();
+        long ms = rec.elapsedMs();
         long h = ms / 3600000L, m = (ms / 60000L) % 60L, sec = (ms / 1000L) % 60L;
         String time = h > 0
                 ? String.format(java.util.Locale.UK, "%d:%02d:%02d", h, m, sec)
                 : String.format(java.util.Locale.UK, "%d:%02d", m, sec);
         gpxStats.setText(String.format(java.util.Locale.UK, "%s\n%.1f mi", time,
-                session.recorder.miles()));
+                rec.miles()));
         gpxStats.setVisibility(View.VISIBLE);
     }
 
@@ -4353,9 +4328,8 @@ public class MainActivity extends Activity implements LocationListener {
     /** Make the controls say what the session is actually doing. */
     private void syncGpxButtons() {
         if (gpxBtn == null) return;
-        GpxSession session = GpxSession.get();
-        boolean recording = session.recorder.isRecording();
-        boolean paused = session.recorder.isPaused();
+        boolean recording = rec.isRecording();
+        boolean paused = rec.isPaused();
 
         gpxBtn.setState(!recording ? RecButton.IDLE
                 : paused ? RecButton.PAUSED : RecButton.RECORDING);
@@ -4402,9 +4376,15 @@ public class MainActivity extends Activity implements LocationListener {
         // A simulated run has no GPS fixes for the service to hear, so the screen feeds
         // the recording itself in that case. With real fixes the service does it, and
         // feeding both would double every point.
-        if (simRunning && GpxSession.active()) {
-            GpxSession.get().update(x, y, effectiveSpeedMps(), pos,
-                    System.currentTimeMillis());
+        if (simRunning && rec.isRecording()) {
+            // The recorder lives in the service now, so a simulated fix has to be sent there.
+            try {
+                startService(new android.content.Intent(this, RecordingService.class)
+                        .putExtra("action", RecordingService.ACTION_SIM_FIX)
+                        .putExtra("x", x).putExtra("y", y)
+                        .putExtra("speed", effectiveSpeedMps()));
+            } catch (Exception ignored) {
+            }
         }
         RouteHolder.hasPos = true;
         RouteHolder.simX = x;

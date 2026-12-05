@@ -513,6 +513,52 @@ public final class GpxSession {
         return segments;
     }
 
+    /**
+     * Write the finished GPX and CSV into app storage and record where they are.
+     *
+     * <p>Filed here because the service owns the recording; the screen then copies them to
+     * Drive or the chosen folder, which is the only place a folder permission lives.
+     *
+     * @return the base name, or null if it could not be written
+     */
+    public String finaliseToFiles(Context c, String baseName) {
+        if (c == null || baseName == null || baseName.isEmpty()) return null;
+        try {
+            java.io.File dir = c.getFilesDir();
+            java.io.File gpxFile = new java.io.File(dir, "final-" + baseName + ".gpx");
+            String gpx = recorder.buildGpx(baseName);
+            try (java.io.FileOutputStream out = new java.io.FileOutputStream(gpxFile)) {
+                out.write(gpx.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                out.getFD().sync();
+            }
+            java.io.File csvFile = null;
+            try {
+                csvFile = writeCsv(c, "final-" + baseName);
+            } catch (Exception ignored) {
+            }
+            android.content.SharedPreferences.Editor e = c
+                    .getSharedPreferences(RecordingMirror.PREFS, Context.MODE_PRIVATE).edit();
+            e.putString("finalGpxPath", gpxFile.getAbsolutePath());
+            e.putString("finalCsvPath", csvFile != null && csvFile.isFile()
+                    ? csvFile.getAbsolutePath() : "");
+            e.putString("finalName", baseName + ".gpx");
+            e.putInt("finalPoints", recorder.pointCount());
+            e.putFloat("finalMiles", (float) recorder.miles());
+            e.putLong("finalStartedMs", recorder.startMs());
+            e.putLong("finalEndedMs", recorder.endMs());
+            e.putLong("stopMs", recorder.endMs());
+            e.putBoolean("recording", false);
+            e.putBoolean("paused", false);
+            e.apply();
+            android.util.Log.d("GpxDbg", "finalised " + gpxFile.getName()
+                    + " (" + gpx.length() + " bytes)");
+            return baseName;
+        } catch (Exception ex) {
+            android.util.Log.w("GpxDbg", "finalise failed: " + ex);
+            return null;
+        }
+    }
+
     // ------------------------------------------------------------------ CSV
 
     /** Same base name as the GPX, written beside the app's own files, not shared. */
