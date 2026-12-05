@@ -222,6 +222,16 @@ public final class GpxRecorder {
     /** Publish what the recording is doing, so the screen does not need this object. */
     public void publishState(Context c) {
         if (c == null) return;
+        // Keep any finished-file details that are already published: this runs once a second
+        // while recording and once more at the end, and must never erase the hand-off.
+        java.util.Properties kept = new java.util.Properties();
+        java.io.File prior = new java.io.File(c.getFilesDir(), STATE_FILE);
+        if (prior.isFile()) {
+            try (java.io.FileInputStream in = new java.io.FileInputStream(prior)) {
+                kept.load(in);
+            } catch (Exception ignored) {
+            }
+        }
         StringBuilder sb = new StringBuilder(512);
         sb.append("recording=").append(isRecording() ? 1 : 0).append('\n');
         sb.append("paused=").append(isPaused() ? 1 : 0).append('\n');
@@ -235,6 +245,11 @@ public final class GpxRecorder {
         sb.append("loco2=").append(oneLine(loco2)).append('\n');
         sb.append("startPlace=").append(oneLine(startPlace)).append('\n');
         sb.append("endPlace=").append(oneLine(endPlace)).append('\n');
+        for (String name : new String[]{"finalGpxPath", "finalCsvPath", "finalName",
+                "finalPoints", "finalMiles", "finalStartedMs", "finalEndedMs"}) {
+            String v = kept.getProperty(name);
+            if (v != null && !v.isEmpty()) sb.append(name).append('=').append(v).append('\n');
+        }
         writeStateFile(c, sb.toString());
     }
 

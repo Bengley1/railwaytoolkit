@@ -93,9 +93,14 @@ public class RecordingService extends Service implements LocationListener {
                     intent.getStringExtra("from"), intent.getStringExtra("to"));
             String base = baseNameFor(s);
             s.stop();
-            s.finaliseToFiles(this, base);
+            s.finaliseToFiles(this, base);       // publishes the finished file's details
             s.recorder.clearWorkingCopy();
-            s.recorder.publishState(this);
+            // No publishState here: it would rewrite the state file and drop the final* keys
+            // that finaliseToFiles has just written, leaving the screen waiting for a file
+            // that exists.
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                    .putBoolean("recActive", false).apply();
+            RecordingWatchdog.cancel(this);      // nothing left to bring back
             updateNotification("Saved " + base);
             stopSelf();
             return START_NOT_STICKY;
