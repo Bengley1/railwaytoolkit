@@ -139,6 +139,108 @@ public final class GpxRecorder {
 
     // ------------------------------------------------------------------ control
 
+    /**
+     * Context for the working copy, so a recording survives the process being killed.
+     * Held weakly: the recorder outlives screens.
+     */
+    private java.lang.ref.WeakReference<Context> appCtx;
+    /** When the working copy was last written. */
+    private long lastCheckpointMs;
+
+    /** Name of the working copy, in app storage, rewritten while recording. */
+    public static final String WORK_FILE = "recording-in-progress.gpx";
+
+    /** Give the recorder a context so it can keep a working copy on disk. */
+    public void attach(Context c) {
+        appCtx = c == null ? null : new java.lang.ref.WeakReference<>(c.getApplicationContext());
+    }
+
+    private Context ctx() {
+        return appCtx == null ? null : appCtx.get();
+    }
+
+    /**
+     * Rewrite the working copy, at most once every fifteen seconds.
+     *
+     * <p>Until now the file was built once, when recording stopped, so anything that killed
+     * the process lost the whole session - which is exactly what a night's recording was
+     * lost to. Now the GPX being built is written out as it goes, so a kill costs seconds.
+     * Written to a temporary name and renamed, so a kill mid-write cannot leave a truncated
+     * file behind.
+     */
+    private void checkpoint() {
+        Context c = ctx();
+        if (c == null) return;
+        long now = System.currentTimeMillis();
+        if (now - lastCheckpointMs < 15000L) return;
+        lastCheckpointMs = now;
+        try {
+            String gpx = buildGpx("Recording in progress");
+            java.io.File dir = c.getFilesDir();
+            java.io.File tmp = new java.io.File(dir, WORK_FILE + ".tmp");
+            java.io.File live = new java.io.File(dir, WORK_FILE);
+            try (java.io.FileOutputStream out = new java.io.FileOutputStream(tmp)) {
+                out.write(gpx.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                out.getFD().sync();
+            }
+            if (!tmp.renameTo(live)) {
+                // rename can fail if the target exists on some storage; replace explicitly
+                //noinspection ResultOfMethodCallIgnored
+                live.delete();
+                //noinspection ResultOfMethodCallIgnored
+                tmp.renameTo(live);
+            }
+            Log.d(TAG, "checkpoint: " + fixes.size() + " points, " + gpx.length() + " bytes");
+        } catch (Exception e) {
+            Log.w(TAG, "checkpoint failed: " + e);
+        }
+    }
+
+    /** True when a working copy was left behind by an interrupted recording. */
+    public static boolean hasRecoverable(Context c) {
+        if (c == null) return false;
+        java.io.File f = new java.io.File(c.getFilesDir(), WORK_FILE);
+        return f.isFile() && f.length() > 200;
+    }
+
+    /**
+     * Save the working copy left by an interrupted recording into Downloads and clear it.
+     *
+     * @return the name it was saved as, or null if there was nothing to recover
+     */
+    public static String recoverToDownloads(Context c) {
+        if (c == null) return null;
+        java.io.File f = new java.io.File(c.getFilesDir(), WORK_FILE);
+        if (!f.isFile() || f.length() <= 200) return null;
+        String stamp = new java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.UK)
+                .format(new java.util.Date(f.lastModified()));
+        String name = "Recovered-" + stamp + ".gpx";
+        try {
+            ContentValues v = new ContentValues();
+            v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+            v.put(MediaStore.MediaColumns.MIME_TYPE, "application/gpx+xml");
+            v.put(MediaStore.MediaColumns.RELATIVE_PATH,
+                    Environment.DIRECTORY_DOWNLOADS + "/Railway Toolkit");
+            Uri uri = c.getContentResolver()
+                    .insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+            if (uri == null) return null;
+            try (OutputStream out = c.getContentResolver().openOutputStream(uri);
+                 java.io.FileInputStream in = new java.io.FileInputStream(f)) {
+                if (out == null) return null;
+                byte[] buf = new byte[65536];
+                int n;
+                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            }
+            //noinspection ResultOfMethodCallIgnored
+            f.delete();
+            Log.d(TAG, "recovered interrupted recording as " + name);
+            return name;
+        } catch (Exception e) {
+            Log.w(TAG, "recovery failed: " + e);
+            return null;
+        }
+    }
+
     public void start() {
         fixes.clear();
         marks.clear();
@@ -172,6 +274,16 @@ public final class GpxRecorder {
         paused = false;
         runningSinceMs = System.currentTimeMillis();
         Log.d(TAG, "resumed");
+    }
+
+    /** Remove the working copy: the recording has been saved properly. */
+    public void clearWorkingCopy() {
+        Context c = ctx();
+        if (c == null) return;
+        java.io.File live = new java.io.File(c.getFilesDir(), WORK_FILE);
+        if (live.isFile() && live.delete()) {
+            Log.d(TAG, "working copy cleared");
+        }
     }
 
     public void stop() {
@@ -255,6 +367,7 @@ public final class GpxRecorder {
             f.hasEle = true;
         }
         fixes.add(f);
+        checkpoint();
         // Stops are the session's business now: it knows the place name and counts visits.
         // This used to add a second, unnamed "Stop" marker for every stand.
     }

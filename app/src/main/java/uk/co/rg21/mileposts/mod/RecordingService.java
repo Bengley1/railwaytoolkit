@@ -120,6 +120,7 @@ public class RecordingService extends Service implements LocationListener {
     @Override
     public void onLocationChanged(Location loc) {
         GpxSession session = GpxSession.get();
+        session.recorder.attach(this);          // so the working copy can be kept
         if (!session.recorder.isRecording() || data == null) return;
 
         double[] xy = Projection.toGrid(data.projection, loc.getLongitude(), loc.getLatitude());

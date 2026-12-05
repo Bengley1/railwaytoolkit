@@ -822,6 +822,19 @@ public class MainActivity extends Activity implements LocationListener {
         root.addView(linePrompt, promptLp);
         addGpxButtons(root, bottomInset);   // record, stop and the readout, no menu needed
 
+        // An interrupted recording leaves a working copy behind. Offer it back rather than
+        // leave the driver wondering where the night went: saved into Downloads under a name
+        // that says what it is.
+        new Thread(() -> {
+            GpxSession live = GpxSession.get();
+            if (live.recorder.isRecording()) return;      // a session is running: not stale
+            String recovered = GpxRecorder.recoverToDownloads(getApplicationContext());
+            if (recovered == null) return;
+            runOnUiThread(() -> android.widget.Toast.makeText(this,
+                    "Recovered interrupted recording: " + recovered,
+                    android.widget.Toast.LENGTH_LONG).show());
+        }, "recover-gpx").start();
+
 
         searchBox.addTextChangedListener(new android.text.TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
@@ -4011,6 +4024,9 @@ public class MainActivity extends Activity implements LocationListener {
             if (uri == null) {
                 uri = session.recorder.saveToDownloads(this, name);
             }
+            // Saved: the working copy has done its job and is deleted, so it is never offered
+            // back as a recovery.
+            session.recorder.clearWorkingCopy();
             String csvFolder = prefs.getString("csvFolderUri", "");
             String csvWhere;
             if (!csvFolder.isEmpty()) {
