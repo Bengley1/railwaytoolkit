@@ -26,8 +26,17 @@ import android.util.Log;
 public final class RecordingWatchdog extends BroadcastReceiver {
 
     private static final String TAG = "RecDbg";
-    /** How often to look: five minutes of lost recording at worst, twelve wakeups an hour. */
-    private static final long PERIOD_MS = 5 * 60 * 1000L;
+    /**
+     * How often to look.
+     *
+     * <p>One minute, because at 125 mph five minutes is ten miles of railway. When the screen
+     * is on, or the phone is charging, this is honoured closely. In Doze - which is where a
+     * phone spends the night - Android coalesces these alarms to roughly one per nine minutes
+     * per app, whatever is asked for, so the overnight case is bounded by that rather than by
+     * this number. The alarm is a backstop; the real defence is that the process should not be
+     * killed in the first place.
+     */
+    private static final long PERIOD_MS = 60 * 1000L;
     private static final int REQUEST = 4711;
 
     @Override
