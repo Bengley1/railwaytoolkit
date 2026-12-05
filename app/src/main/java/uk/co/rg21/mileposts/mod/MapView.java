@@ -962,6 +962,23 @@ public class MapView extends View {
         return true;
     }
 
+    /**
+     * Give back what the imagery is holding.
+     *
+     * <p>Pixels live in native memory, and the tile cache is the biggest single user of it -
+     * a hundred and twenty-eight megabytes at its cap. When the phone is in a pocket and the
+     * recording runs in the service, none of that imagery can be seen, and holding it is what
+     * got the process killed by the low-memory killer overnight. Called when the screen goes
+     * away, and when Android says memory is short.
+     */
+    public void trimMemory(boolean aggressive) {
+        if (tiles != null) {
+            if (aggressive) tiles.clear();
+            else tiles.trimTo(16 * 1024 * 1024);
+            android.util.Log.d("Tiles", "trimmed: " + (aggressive ? "cleared" : "to 16 MB"));
+        }
+    }
+
     public void setSatellite(boolean on) {
         android.util.Log.d("Tiles", "setSatellite " + on);
         satellite = on;

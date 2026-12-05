@@ -78,6 +78,21 @@ public final class TileLayer {
         onLoaded = r;
     }
 
+    /** Drop everything: the imagery cannot be seen while the phone is in a pocket. */
+    public void clear() {
+        cache.evictAll();
+    }
+
+    /**
+     * Shrink the cache towards a byte budget, evicting least-recently-used tiles.
+     *
+     * <p>{@link LruCache} only evicts on insert, so asking the system for memory back means
+     * filling it to the new size; a value of zero clears it.
+     */
+    public void trimTo(int bytes) {
+        cache.resize(bytes <= 0 ? 1 : bytes);
+    }
+
     public void draw(Canvas canvas, String projection, float centreX, float centreY,
                      float mpp, int w, int h, float anchorY) {
         draw(canvas, projection, centreX, centreY, mpp, w, h, anchorY, 1f);

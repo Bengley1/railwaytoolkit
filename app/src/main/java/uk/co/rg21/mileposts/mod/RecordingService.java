@@ -41,20 +41,35 @@ public class RecordingService extends Service implements LocationListener {
     /** Movement above this resumes a paused recording (7 mph). */
     private static final float AUTO_RESUME_MPS = 3.13f;
 
+    /** Holds whether a recording was running, so a restart after a kill can resume it. */
+    private static final String PREFS = "recording";
     private LocationManager lm;
     private PowerManager.WakeLock lock;
     private RailData data;
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        // A null intent means Android restarted us after a kill. With no session in this
-        // process there is nothing to record, and pretending otherwise produced a
-        // notification that, when tapped, appeared to stop a recording that had already
-        // gone. Stop quietly instead.
+        // A null intent means Android restarted us after a kill. If a recording was running
+        // when the process died, start it again by itself: the phone is in a pocket and the
+        // driver will not notice a silent stop, so the only useful behaviour is to carry on.
+        // The interrupted file is kept for recovery; the new session records into a new one.
         if (intent == null && !GpxSession.active()) {
-            Log.d(TAG, "restarted with no session; stopping");
-            stopSelf();
-            return START_NOT_STICKY;
+            boolean wasRecording = getSharedPreferences(PREFS, MODE_PRIVATE)
+                    .getBoolean("recActive", false);
+            if (!wasRecording) {
+                Log.d(TAG, "restarted with no session; stopping");
+                stopSelf();
+                return START_NOT_STICKY;
+            }
+            Log.d(TAG, "restarted after a kill while recording: resuming");
+            GpxSession fresh = GpxSession.reset();
+            fresh.recorder.attach(this);
+            fresh.start();
+            startInForeground("Recording (resumed)");
+            acquireLock();
+            startLocationService(null);
+            updateNotification("Recording (resumed)");
+            return START_STICKY;
         }
         String action = intent == null ? ACTION_START : intent.getStringExtra("action");
         if (action == null) action = ACTION_START;
@@ -69,6 +84,8 @@ public class RecordingService extends Service implements LocationListener {
                 updateNotification("Recording");
                 return START_STICKY;
             case ACTION_STOP:
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                        .putBoolean("recActive", false).apply();
                 GpxSession.get().stop();
                 stopSelf();
                 return START_NOT_STICKY;
@@ -76,6 +93,8 @@ public class RecordingService extends Service implements LocationListener {
                 break;
         }
 
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .putBoolean("recActive", true).apply();
         startInForeground("Recording");
         acquireLock();
         startLocationService(intent);

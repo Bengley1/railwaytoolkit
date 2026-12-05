@@ -3570,6 +3570,32 @@ public class MainActivity extends Activity implements LocationListener {
         invalidateOptionsMenu();
     }
 
+    /**
+     * The system asking for memory back before it starts killing.
+     *
+     * <p>It asks in increasing severity; answering means the process survives. Overnight the
+     * phone is in a pocket with the screen off, so the imagery is worth nothing and its
+     * pixels - the largest single user of memory in the app - are given up entirely.
+     */
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (mapView == null) return;
+        boolean aggressive = level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
+                || level == android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN
+                || level == android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND;
+        mapView.trimMemory(aggressive);
+        android.util.Log.d("MemDbg", "onTrimMemory " + level
+                + (aggressive ? " (cleared imagery)" : " (trimmed)"));
+    }
+
+    @Override
+    public void onLowMemory() {
+        super.onLowMemory();
+        if (mapView != null) mapView.trimMemory(true);
+        android.util.Log.d("MemDbg", "onLowMemory: imagery cleared");
+    }
+
     @Override
     protected void onPause() {
         super.onPause();
@@ -3577,6 +3603,10 @@ public class MainActivity extends Activity implements LocationListener {
         cancelFrame();
         // and the simulated whine has no business playing over whatever comes next
         if (engineSound != null) engineSound.stop();
+        // Off screen with the recording running in the service, the imagery is dead weight:
+        // free it so the low-memory killer has no reason to take the process overnight.
+        if (mapView != null) mapView.trimMemory(true);
+        android.util.Log.d("MemDbg", "onPause: imagery cleared");
         // The location updates are deliberately left registered. Releasing the receiver on
         // every pause made it re-acquire from cold on return - five to twenty seconds of
         // apparent "no GPS" in open air, where a tracker that keeps its listener never sees

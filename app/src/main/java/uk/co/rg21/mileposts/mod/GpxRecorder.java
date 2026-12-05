@@ -210,8 +210,21 @@ public final class GpxRecorder {
      */
     public static String recoverToDownloads(Context c) {
         if (c == null) return null;
-        java.io.File f = new java.io.File(c.getFilesDir(), WORK_FILE);
-        if (!f.isFile() || f.length() <= 200) return null;
+        // Interrupted sessions first, then any live working copy: each becomes its own file,
+        // because a night split across two recordings is better than a night lost.
+        java.io.File dir = c.getFilesDir();
+        java.io.File[] kept = dir.listFiles((d, name) ->
+                name.startsWith("interrupted-") && name.endsWith(".gpx"));
+        String last = null;
+        if (kept != null) {
+            java.util.Arrays.sort(kept);
+            for (java.io.File k : kept) {
+                String saved = copyToDownloads(c, k, "Recovered-" + nameStamp(k) + ".gpx");
+                if (saved != null) last = saved;
+            }
+        }
+        java.io.File f = new java.io.File(dir, WORK_FILE);
+        if (!f.isFile() || f.length() <= 200) return last;
         String stamp = new java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.UK)
                 .format(new java.util.Date(f.lastModified()));
         String name = "Recovered-" + stamp + ".gpx";
@@ -241,7 +254,54 @@ public final class GpxRecorder {
         }
     }
 
+    private static String nameStamp(java.io.File f) {
+        return new java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.UK)
+                .format(new java.util.Date(f.lastModified()));
+    }
+
+    /** Copy one working file into Downloads under the given name; returns the name or null. */
+    private static String copyToDownloads(Context c, java.io.File from, String name) {
+        try {
+            ContentValues v = new ContentValues();
+            v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+            v.put(MediaStore.MediaColumns.MIME_TYPE, "application/gpx+xml");
+            v.put(MediaStore.MediaColumns.RELATIVE_PATH,
+                    Environment.DIRECTORY_DOWNLOADS + "/Railway Toolkit");
+            Uri uri = c.getContentResolver()
+                    .insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+            if (uri == null) return null;
+            try (OutputStream out = c.getContentResolver().openOutputStream(uri);
+                 java.io.FileInputStream in = new java.io.FileInputStream(from)) {
+                if (out == null) return null;
+                byte[] buf = new byte[65536];
+                int n;
+                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            }
+            //noinspection ResultOfMethodCallIgnored
+            from.delete();
+            Log.d(TAG, "recovered " + from.getName() + " as " + name);
+            return name;
+        } catch (Exception e) {
+            Log.w(TAG, "recovery of " + from.getName() + " failed: " + e);
+            return null;
+        }
+    }
+
     public void start() {
+        // An earlier session that was killed left its working copy behind. Move it out of the
+        // way before this one starts checkpointing over it, or the first checkpoint would
+        // destroy the very recording we are trying to save.
+        Context c0 = ctx();
+        if (c0 != null) {
+            java.io.File live = new java.io.File(c0.getFilesDir(), WORK_FILE);
+            if (live.isFile() && live.length() > 200) {
+                java.io.File kept = new java.io.File(c0.getFilesDir(),
+                        "interrupted-" + live.lastModified() + ".gpx");
+                if (live.renameTo(kept)) {
+                    Log.d(TAG, "kept interrupted recording as " + kept.getName());
+                }
+            }
+        }
         fixes.clear();
         marks.clear();
         log.clear();
