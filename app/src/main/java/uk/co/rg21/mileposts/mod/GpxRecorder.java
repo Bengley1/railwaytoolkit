@@ -208,22 +208,80 @@ public final class GpxRecorder {
     /** The shared record the screen reads: same file, same keys, one writer. */
     private static final String STATE_PREFS = "recording";
 
+    /**
+     * The state file the screen reads.
+     *
+     * <p>Not shared preferences: those are cached per process, so what the service writes in
+     * its own process is invisible to the screen's. That is why the pause and stop buttons
+     * never appeared - the screen was reading a snapshot taken before the recording started,
+     * and would have gone on doing so. A small file, rewritten atomically, has no such
+     * problem.
+     */
+    public static final String STATE_FILE = "rec-state.txt";
+
     /** Publish what the recording is doing, so the screen does not need this object. */
     public void publishState(Context c) {
         if (c == null) return;
-        android.content.SharedPreferences.Editor e = c
-                .getSharedPreferences(STATE_PREFS, Context.MODE_PRIVATE).edit();
-        e.putBoolean("recording", isRecording());
-        e.putBoolean("paused", isPaused());
-        e.putInt("points", isRecording() ? pointCount() : 0);
-        e.putFloat("miles", isRecording() ? (float) miles() : 0f);
-        e.putLong("startMs", isRecording() ? startMs : 0L);
-        e.putString("headcode", headcode == null ? "" : headcode);
-        e.putString("loco1", loco1 == null ? "" : loco1);
-        e.putString("loco2", loco2 == null ? "" : loco2);
-        e.putString("startPlace", startPlace == null ? "" : startPlace);
-        e.putString("endPlace", endPlace == null ? "" : endPlace);
-        e.apply();
+        StringBuilder sb = new StringBuilder(512);
+        sb.append("recording=").append(isRecording() ? 1 : 0).append('\n');
+        sb.append("paused=").append(isPaused() ? 1 : 0).append('\n');
+        sb.append("points=").append(isRecording() ? pointCount() : 0).append('\n');
+        sb.append("miles=").append(String.format(java.util.Locale.UK, "%.2f",
+                isRecording() ? miles() : 0.0)).append('\n');
+        sb.append("startMs=").append(isRecording() ? startMs : 0L).append('\n');
+        sb.append("stopMs=").append(endMs).append('\n');
+        sb.append("headcode=").append(oneLine(headcode)).append('\n');
+        sb.append("loco1=").append(oneLine(loco1)).append('\n');
+        sb.append("loco2=").append(oneLine(loco2)).append('\n');
+        sb.append("startPlace=").append(oneLine(startPlace)).append('\n');
+        sb.append("endPlace=").append(oneLine(endPlace)).append('\n');
+        writeStateFile(c, sb.toString());
+    }
+
+    /** Publish the state after the file has been written, including where it is. */
+    public void publishFinal(Context c, String gpxPath, String csvPath, String fileName) {
+        if (c == null) return;
+        StringBuilder sb = new StringBuilder(640);
+        sb.append("recording=0\npaused=0\npoints=0\nmiles=0.00\nstartMs=0\n");
+        sb.append("stopMs=").append(endMs).append('\n');
+        sb.append("headcode=").append(oneLine(headcode)).append('\n');
+        sb.append("loco1=").append(oneLine(loco1)).append('\n');
+        sb.append("loco2=").append(oneLine(loco2)).append('\n');
+        sb.append("startPlace=").append(oneLine(startPlace)).append('\n');
+        sb.append("endPlace=").append(oneLine(endPlace)).append('\n');
+        sb.append("finalGpxPath=").append(oneLine(gpxPath)).append('\n');
+        sb.append("finalCsvPath=").append(oneLine(csvPath)).append('\n');
+        sb.append("finalName=").append(oneLine(fileName)).append('\n');
+        sb.append("finalPoints=").append(pointCount()).append('\n');
+        sb.append("finalMiles=").append(String.format(java.util.Locale.UK, "%.2f", miles()))
+          .append('\n');
+        sb.append("finalStartedMs=").append(startMs).append('\n');
+        sb.append("finalEndedMs=").append(endMs).append('\n');
+        writeStateFile(c, sb.toString());
+    }
+
+    private static String oneLine(String s) {
+        return s == null ? "" : s.replace('\n', ' ').replace('\r', ' ');
+    }
+
+    /** Write the state file: to a temporary name first, then rename, so it is never partial. */
+    static void writeStateFile(Context c, String body) {
+        try {
+            java.io.File dir = c.getFilesDir();
+            java.io.File tmp = new java.io.File(dir, STATE_FILE + ".tmp");
+            java.io.File live = new java.io.File(dir, STATE_FILE);
+            try (java.io.FileOutputStream out = new java.io.FileOutputStream(tmp)) {
+                out.write(body.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            }
+            if (!tmp.renameTo(live)) {
+                //noinspection ResultOfMethodCallIgnored
+                live.delete();
+                //noinspection ResultOfMethodCallIgnored
+                tmp.renameTo(live);
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "state file: " + e);
+        }
     }
 
     /** Fill in what the driver confirmed, before the file is written. Called in the service. */

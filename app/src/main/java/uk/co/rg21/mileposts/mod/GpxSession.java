@@ -536,20 +536,10 @@ public final class GpxSession {
                 csvFile = writeCsv(c, "final-" + baseName);
             } catch (Exception ignored) {
             }
-            android.content.SharedPreferences.Editor e = c
-                    .getSharedPreferences(RecordingMirror.PREFS, Context.MODE_PRIVATE).edit();
-            e.putString("finalGpxPath", gpxFile.getAbsolutePath());
-            e.putString("finalCsvPath", csvFile != null && csvFile.isFile()
-                    ? csvFile.getAbsolutePath() : "");
-            e.putString("finalName", baseName + ".gpx");
-            e.putInt("finalPoints", recorder.pointCount());
-            e.putFloat("finalMiles", (float) recorder.miles());
-            e.putLong("finalStartedMs", recorder.startMs());
-            e.putLong("finalEndedMs", recorder.endMs());
-            e.putLong("stopMs", recorder.endMs());
-            e.putBoolean("recording", false);
-            e.putBoolean("paused", false);
-            e.apply();
+            // Published to the state file, which is how the screen learns the file is ready.
+            recorder.publishFinal(c, gpxFile.getAbsolutePath(),
+                    csvFile != null && csvFile.isFile() ? csvFile.getAbsolutePath() : "",
+                    baseName + ".gpx");
             android.util.Log.d("GpxDbg", "finalised " + gpxFile.getName()
                     + " (" + gpx.length() + " bytes)");
             return baseName;

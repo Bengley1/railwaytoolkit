@@ -42,92 +42,146 @@ public final class RecordingMirror {
         return app().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
+    /**
+     * The state the service last published, read from its file.
+     *
+     * <p>Deliberately a file and not shared preferences: preferences are cached per process,
+     * so the screen would read a snapshot from before the recording began and never see it
+     * start.
+     */
+    private java.util.Properties state() {
+        java.util.Properties pr = new java.util.Properties();
+        Context c = app();
+        if (c == null) return pr;
+        java.io.File f = new java.io.File(c.getFilesDir(), GpxRecorder.STATE_FILE);
+        if (!f.isFile()) return pr;
+        try (java.io.FileInputStream in = new java.io.FileInputStream(f)) {
+            pr.load(in);
+        } catch (Exception ignored) {
+        }
+        return pr;
+    }
+
+    private boolean flag(String key) {
+        return "1".equals(state().getProperty(key, "0"));
+    }
+
+    private String text(String key) {
+        return state().getProperty(key, "");
+    }
+
+    private long number(String key) {
+        try {
+            return Long.parseLong(state().getProperty(key, "0"));
+        } catch (Exception e) {
+            return 0L;
+        }
+    }
+
     public boolean isRecording() {
-        return p().getBoolean("recording", false);
+        return flag("recording");
     }
 
     public boolean isPaused() {
-        return p().getBoolean("paused", false);
+        return flag("paused");
     }
 
     public int pointCount() {
-        return p().getInt("points", 0);
+        return (int) number("points");
     }
 
     public long elapsedMs() {
-        long start = p().getLong("startMs", 0L);
+        long start = number("startMs");
         if (start <= 0L) return 0L;
-        long end = p().getLong("stopMs", 0L);
+        long end = number("stopMs");
         return (end > start ? end : System.currentTimeMillis()) - start;
     }
 
     public float miles() {
-        return p().getFloat("miles", 0f);
+        try {
+            return Float.parseFloat(state().getProperty("miles", "0"));
+        } catch (Exception e) {
+            return 0f;
+        }
     }
 
     public long startMs() {
-        return p().getLong("startMs", 0L);
+        return number("startMs");
     }
 
     public String headcode() {
-        return p().getString("headcode", "");
+        return text("headcode");
     }
 
     public String loco1() {
-        return p().getString("loco1", "");
+        return text("loco1");
     }
 
     public String loco2() {
-        return p().getString("loco2", "");
+        return text("loco2");
     }
 
     public String startPlace() {
-        return p().getString("startPlace", "");
+        return text("startPlace");
     }
 
     public String endPlace() {
-        return p().getString("endPlace", "");
+        return text("endPlace");
     }
 
     /** True when the service has written a finished GPX and it has not been filed yet. */
     public boolean hasFinishedFile() {
-        String path = p().getString("finalGpxPath", "");
+        String path = text("finalGpxPath");
         return !path.isEmpty() && new java.io.File(path).isFile();
     }
 
     public String finishedGpxPath() {
-        return p().getString("finalGpxPath", "");
+        return text("finalGpxPath");
     }
 
     public String finishedCsvPath() {
-        return p().getString("finalCsvPath", "");
+        return text("finalCsvPath");
     }
 
     public String finishedName() {
-        return p().getString("finalName", "");
+        return text("finalName");
     }
 
     public int finishedPoints() {
-        return p().getInt("finalPoints", 0);
+        return (int) number("finalPoints");
     }
 
     public float finishedMiles() {
-        return p().getFloat("finalMiles", 0f);
+        return (float) milesOf("finalMiles");
     }
 
     public long finishedStartedMs() {
-        return p().getLong("finalStartedMs", 0L);
+        return number("finalStartedMs");
     }
 
     public long finishedEndedMs() {
-        return p().getLong("finalEndedMs", 0L);
+        return number("finalEndedMs");
+    }
+
+    private double milesOf(String key) {
+        try {
+            return Double.parseDouble(state().getProperty(key, "0"));
+        } catch (Exception e) {
+            return 0d;
+        }
     }
 
     /** Called by the screen once the finished file has been saved where it belongs. */
     public void clearFinished() {
-        p().edit().remove("finalGpxPath").remove("finalCsvPath").remove("finalName")
-                .remove("finalPoints").remove("finalMiles").remove("finalStartedMs")
-                .remove("finalEndedMs").apply();
+        // Rewrite the state file without the finished-file keys, rather than editing
+        // preferences the service cannot see and does not use.
+        java.util.Properties pr = state();
+        StringBuilder sb = new StringBuilder(512);
+        for (String name : pr.stringPropertyNames()) {
+            if (name.startsWith("final")) continue;
+            sb.append(name).append('=').append(pr.getProperty(name, "")).append('\n');
+        }
+        GpxRecorder.writeStateFile(app(), sb.toString());
     }
 
     // ---- filing the finished file, which is the screen's job: it holds the folder grant --

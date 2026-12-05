@@ -3825,6 +3825,11 @@ public class MainActivity extends Activity implements LocationListener {
 
         gpxStopBtn.setVisibility(View.VISIBLE);
         syncGpxButtons();
+        // The service writes its state a moment after this press, in its own process. Watch
+        // for it rather than waiting a second for the tick, so pause and stop appear at once.
+        for (int d = 1; d <= 10; d++) {
+            gpxBtn.postDelayed(this::syncGpxButtons, 200L * d);
+        }
         android.widget.Toast.makeText(this, "Recording started",
                 android.widget.Toast.LENGTH_SHORT).show();
         ensureBatteryExemption();
@@ -4335,12 +4340,13 @@ public class MainActivity extends Activity implements LocationListener {
                 : paused ? RecButton.PAUSED : RecButton.RECORDING);
         gpxStopBtn.setVisibility(recording ? View.VISIBLE : View.GONE);
         updateGpxStats();
-        if (recording && !gpxStatsTicking) {
-            // the clock has to be read to advance; one pending tick is enough
+        // Keep ticking whether or not we believe a recording is running. The state lives in
+        // another process, written a moment after the button is pressed, so a single sync at
+        // press time reads "not recording" and the pause and stop buttons never appear.
+        if (!gpxStatsTicking) {
             gpxStatsTicking = true;
             gpxBtn.postDelayed(() -> {
                 gpxStatsTicking = false;
-                updateGpxStats();
                 syncGpxButtons();
             }, 1000L);
         }
