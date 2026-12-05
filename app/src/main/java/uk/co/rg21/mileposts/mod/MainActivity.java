@@ -3534,6 +3534,7 @@ public class MainActivity extends Activity implements LocationListener {
         if (GpxSession.active()) {
             sendRec(RecordingService.ACTION_START);
             syncGpxButtons();
+            askForBackgroundLocation();
         }
         String ds = prefs.getString("dataset", "linedata_gb.txt");
         if (!ds.equals(dataset)) {
@@ -3544,6 +3545,38 @@ public class MainActivity extends Activity implements LocationListener {
         applyOptions();
         if (RouteHolder.route != null) applyRoute();
         startLocation();
+    }
+
+    /**
+     * Ask for background location once, the first time a recording starts.
+     *
+     * <p>Android 14+ will not let a location foreground service start from the background -
+     * which is exactly what the watchdog does after a kill - unless the app may access
+     * location in the background. Asking at the moment recording begins is the only point
+     * where the request makes sense to the person answering it.
+     */
+    private void askForBackgroundLocation() {
+        if (android.os.Build.VERSION.SDK_INT < 29) return;
+        if (checkSelfPermission("android.permission.ACCESS_BACKGROUND_LOCATION")
+                == android.content.pm.PackageManager.PERMISSION_GRANTED) return;
+        if (prefs.getBoolean("askedBgLocation", false)) return;
+        prefs.edit().putBoolean("askedBgLocation", true).apply();
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Keep recording if the app is killed")
+                .setMessage("Android only lets the recording restart itself in the background"
+                        + " if Railway Toolkit can use your location all the time.\n\n"
+                        + "Choose \"Allow all the time\" on the next screen - otherwise a"
+                        + " recording that is killed stays stopped until you notice.")
+                .setPositiveButton("Open settings", (d, w) -> {
+                    try {
+                        startActivity(new android.content.Intent(
+                                android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                android.net.Uri.parse("package:" + getPackageName())));
+                    } catch (Exception ignored) {
+                    }
+                })
+                .setNegativeButton("Not now", null)
+                .show();
     }
 
     /** Draw the planned route and put the map in front of it. */
