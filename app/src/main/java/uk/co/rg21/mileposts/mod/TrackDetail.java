@@ -252,31 +252,63 @@ public final class TrackDetail {
         return trackUnder(x, y, maxDist, margin, outXY, travelDeg, preferred, false);
     }
 
+    /** Two neighbouring tracks further apart than this belong to separate formations. */
+    private static final float FORMATION_GAP = 7f;
+    /**
+     * How far either side the rest of the formation is looked for, whatever the fix's own
+     * accuracy: on a four-track railway paired by use the line that settles the direction can
+     * be ten metres or more across from the one we are on.
+     */
+    private static final float FORMATION_REACH = 25f;
+    /** cos 35 degrees: a track turned further than this from our way is not one we run along. */
+    private static final float PARALLEL_COS = 0.819f;
+    /** How much nearer another road of our direction must be before the answer leaves ours. */
+    private static final float KEEP_MARGIN = 1.0f;
+
     /**
      * The road under the train.
      *
-     * <p>Every matching record is a candidate in its own right and none are ever merged,
-     * joined or collapsed together. The choice is a comparison between the nearest record and
-     * the nearest record running the other way - of those two the left-hand one is ours,
-     * because Britain runs on the left - and on anything wider than a double line the fix
-     * still has to separate the pair that runs the same way, which it can at that spacing.
+     * <p>Distances are measured to the tracks' segments, not their vertices. The geometry is
+     * simplified, so on plain line the vertices are typically 40 m apart and often hundreds;
+     * measuring to the nearest vertex put the right track twenty metres away while the
+     * neighbour happened to have one alongside, and in the gaps neither was found at all.
      *
+     * <p>With a direction of travel the choice is made in two steps:
+     * <ol>
+     * <li>Which way we are going, Up or Down. The running lines alongside us are put in order
+     *     across the formation, and Britain runs on the left, so the leftmost Up or Down line
+     *     of the formation is one of ours. This holds on double track and on four tracks
+     *     whether they are paired by direction or by use, and it does not depend on the fix
+     *     being good: it only needs the tracks to be in range.</li>
+     * <li>Which of our direction's lines. On double track there is only one. On four tracks
+     *     there are two, a few metres apart, and the one nearer the fix is taken - with a
+     *     little preference for the road already shown, so that scatter does not flick the
+     *     badge between them.</li>
+     * </ol>
+     * Each track is measured sideways in its own direction rather than the train's, so the
+     * order across the formation stays right on curves where the measured heading lags.
+     *
+     * @param preferred     the road currently shown, or null
      * @param preferRunning kept for callers; running lines are always preferred when present
      */
     public String trackUnder(float x, float y, float maxDist, float margin, float[] outXY,
                              float travelDeg, String preferred, boolean preferRunning) {
         if (!loaded) return null;
 
-        int[] idx = new int[64];
-        float[] dist = new float[64];
-        float[] px = new float[64];
-        float[] py = new float[64];
+        float reach = Math.max(maxDist, FORMATION_REACH);
+        int cap = 256;
+        int[] idx = new int[cap];
+        float[] dist = new float[cap];
+        float[] px = new float[cap];
+        float[] py = new float[cap];
+        float[] ux = new float[cap];
+        float[] uy = new float[cap];
         int found = 0;
 
-        int c0 = Math.max(0, (int) ((x - maxDist - originX - gridX0) / cell));
-        int c1 = Math.min(cols - 1, (int) ((x + maxDist - originX - gridX0) / cell));
-        int r0 = Math.max(0, (int) ((y - maxDist - originY - gridY0) / cell));
-        int r1 = Math.min(rows - 1, (int) ((y + maxDist - originY - gridY0) / cell));
+        int c0 = Math.max(0, (int) ((x - reach - originX - gridX0) / cell));
+        int c1 = Math.min(cols - 1, (int) ((x + reach - originX - gridX0) / cell));
+        int r0 = Math.max(0, (int) ((y - reach - originY - gridY0) / cell));
+        int r1 = Math.min(rows - 1, (int) ((y + reach - originY - gridY0) / cell));
         stamp++;
         if (stamp == Integer.MAX_VALUE) {
             java.util.Arrays.fill(seen, 0);
@@ -291,15 +323,22 @@ public final class TrackDetail {
                     if (seen[i] == stamp) continue;
                     seen[i] = stamp;
                     if (classOf[i] == 0) continue;
+                    int bx0 = bbox[i * 4], by0 = bbox[i * 4 + 1];
+                    int bx1 = bbox[i * 4 + 2], by1 = bbox[i * 4 + 3];
+                    if (originX + bx1 < x - reach || originX + bx0 > x + reach) continue;
+                    if (originY + by1 < y - reach || originY + by0 > y + reach) continue;
                     int n = decode(i);
+                    if (n < 1) continue;
                     float d = distanceTo(x, y, n);
-                    if (d > maxDist) continue;
+                    if (d > reach) continue;
                     if (weightOf[i] >= 2) runningSeen = true;
-                    if (found < idx.length) {
+                    if (found < cap) {
                         idx[found] = i;
                         dist[found] = d;
                         px[found] = nearestX;
                         py[found] = nearestY;
+                        ux[found] = nearestUx;
+                        uy[found] = nearestUy;
                         found++;
                     }
                 }
@@ -318,39 +357,84 @@ public final class TrackDetail {
                 dist[w] = dist[i];
                 px[w] = px[i];
                 py[w] = py[i];
+                ux[w] = ux[i];
+                uy[w] = uy[i];
                 w++;
             }
             found = w;
             if (found == 0) return null;
         }
 
+        int nearest = 0;
+        for (int i = 1; i < found; i++) if (dist[i] < dist[nearest]) nearest = i;
+        // The wider reach is only for seeing the rest of the formation; the road we name
+        // must still be within the distance the caller trusts the fix to.
+        if (dist[nearest] > maxDist) return null;
 
-        int best = 0;
-        for (int i = 1; i < found; i++) if (dist[i] < dist[best]) best = i;
-        int bestDir = directionOf(classOf[idx[best]]);
-
-        // The nearest road running the OTHER way, at a comparable distance. That pair is the
-        // two roads of this formation; anything further off is another part of the railway.
-        int other = -1;
-        if (!Float.isNaN(travelDeg) && (bestDir == 1 || bestDir == 2)) {
-            for (int i = 0; i < found; i++) {
-                int d2 = directionOf(classOf[idx[i]]);
-                if (d2 != 1 && d2 != 2) continue;
-                if (d2 == bestDir) continue;
-                if (dist[i] > dist[best] + 15f) continue;
-                if (other < 0 || dist[i] < dist[other]) other = i;
-            }
-        }
-
-        int pick = best;
+        int pick = nearest;
         String why = "nearest";
-        if (other >= 0) {
+        if (!Float.isNaN(travelDeg)) {
             double t = Math.toRadians(travelDeg);
-            double tx = Math.sin(t), ty = Math.cos(t);
-            double offBest = tx * (py[best] - y) - ty * (px[best] - x);
-            double offOther = tx * (py[other] - y) - ty * (px[other] - x);
-            pick = offBest >= offOther ? best : other;
-            why = "left-of-pair";
+            float tx = (float) Math.sin(t), ty = (float) Math.cos(t);
+            // The tracks running alongside us, each with its sideways offset from the fix,
+            // positive to the left of the way we are going.
+            int[] par = new int[found];
+            float[] off = new float[found];
+            int np = 0;
+            for (int i = 0; i < found; i++) {
+                float dot = ux[i] * tx + uy[i] * ty;
+                if (Math.abs(dot) < PARALLEL_COS) continue;
+                float s = dot < 0 ? -1f : 1f;
+                float left = s * (ux[i] * (py[i] - y) - uy[i] * (px[i] - x));
+                // insertion sort, rightmost first: there are only ever a handful
+                int j = np++;
+                while (j > 0 && off[j - 1] > left) {
+                    off[j] = off[j - 1];
+                    par[j] = par[j - 1];
+                    j--;
+                }
+                off[j] = left;
+                par[j] = i;
+            }
+            if (np > 0) {
+                int k = 0;
+                for (int j = 1; j < np; j++) if (dist[par[j]] < dist[par[k]]) k = j;
+                // the formation: everything joined to the nearest track by ordinary gaps
+                int lo = k, hi = k;
+                while (lo > 0 && off[lo] - off[lo - 1] <= FORMATION_GAP) lo--;
+                while (hi < np - 1 && off[hi + 1] - off[hi] <= FORMATION_GAP) hi++;
+                // which way we are going: the leftmost Up or Down line of the formation.
+                // Reversible lines say nothing about it and are passed over.
+                int dir = 0;
+                for (int j = hi; j >= lo && dir == 0; j--) {
+                    int d = directionOf(classOf[idx[par[j]]]);
+                    if (d == 1 || d == 2) dir = d;
+                }
+                if (dir != 0) {
+                    int bestJ = -1;
+                    for (int j = lo; j <= hi; j++) {
+                        if (directionOf(classOf[idx[par[j]]]) != dir) continue;
+                        if (bestJ < 0 || Math.abs(off[j]) < Math.abs(off[bestJ])) bestJ = j;
+                    }
+                    if (preferred != null && bestJ >= 0
+                            && !preferred.equals(CLASS_NAMES[classOf[idx[par[bestJ]]]])) {
+                        for (int j = lo; j <= hi; j++) {
+                            if (directionOf(classOf[idx[par[j]]]) != dir) continue;
+                            if (!preferred.equals(CLASS_NAMES[classOf[idx[par[j]]]])) continue;
+                            if (Math.abs(off[j]) <= Math.abs(off[bestJ]) + KEEP_MARGIN) {
+                                bestJ = j;
+                                break;
+                            }
+                        }
+                    }
+                    pick = par[bestJ];
+                    why = "left-of-formation (" + (hi - lo + 1) + " tracks)";
+                } else {
+                    // no Up or Down line here at all - a reversible single, say
+                    pick = par[k];
+                    why = "nearest-parallel";
+                }
+            }
         }
 
         String answer = CLASS_NAMES[classOf[idx[pick]]];
@@ -361,15 +445,14 @@ public final class TrackDetail {
         if (lastAnswer != null && !lastAnswer.equals(answer)) {
             android.util.Log.d("RoadDbg", "CHANGE " + lastAnswer + " -> " + answer
                     + " | n=" + found + " hdg=" + Math.round(travelDeg) + " why=" + why
-                    + " | best " + CLASS_NAMES[classOf[idx[best]]] + " d=" + Math.round(dist[best])
-                    + (other >= 0 ? " | other " + CLASS_NAMES[classOf[idx[other]]]
-                        + " d=" + Math.round(dist[other]) : ""));
+                    + " | nearest " + CLASS_NAMES[classOf[idx[nearest]]]
+                    + " d=" + Math.round(dist[nearest] * 10f) / 10f
+                    + " | picked d=" + Math.round(dist[pick] * 10f) / 10f);
         }
         lastAnswer = answer;
         return answer;
     }
 
-    /**
     /**
      * Distance to the nearest piece of track carrying this road name, or NaN if there is
      * none within range. Used only to keep hold of a road that lay outside the search radius
@@ -1262,16 +1345,40 @@ public final class TrackDetail {
         return false;
     }
 
-    private float nearestX, nearestY;
+    /** Set by {@link #distanceTo}: the nearest point on the polyline, and its direction there. */
+    private float nearestX, nearestY, nearestUx, nearestUy;
 
+    /**
+     * Shortest distance from a point to the decoded polyline in the shared buffers, measured
+     * to its segments. The vertices of a simplified straight can be hundreds of metres apart,
+     * so the nearest vertex says almost nothing about how far away the track is.
+     */
     private float distanceTo(float x, float y, int n) {
         float best = Float.MAX_VALUE;
-        for (int i = 0; i < n; i++) {
-            float d = (float) Math.hypot(xs[i] - x, ys[i] - y);
+        nearestUx = 0f;
+        nearestUy = 0f;
+        if (n == 1) {
+            nearestX = xs[0];
+            nearestY = ys[0];
+            return (float) Math.hypot(xs[0] - x, ys[0] - y);
+        }
+        for (int j = 1; j < n; j++) {
+            float ax = xs[j - 1], ay = ys[j - 1];
+            float dx = xs[j] - ax, dy = ys[j] - ay;
+            float l2 = dx * dx + dy * dy;
+            float t = l2 <= 0f ? 0f : ((x - ax) * dx + (y - ay) * dy) / l2;
+            t = Math.max(0f, Math.min(1f, t));
+            float fx = ax + t * dx, fy = ay + t * dy;
+            float d = (float) Math.hypot(x - fx, y - fy);
             if (d < best) {
                 best = d;
-                nearestX = xs[i];
-                nearestY = ys[i];
+                nearestX = fx;
+                nearestY = fy;
+                if (l2 > 0f) {
+                    float l = (float) Math.sqrt(l2);
+                    nearestUx = dx / l;
+                    nearestUy = dy / l;
+                }
             }
         }
         return best;
