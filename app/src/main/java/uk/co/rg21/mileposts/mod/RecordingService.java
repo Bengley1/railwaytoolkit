@@ -52,6 +52,8 @@ public class RecordingService extends Service implements LocationListener {
     private LocationManager lm;
     private PowerManager.WakeLock lock;
     private volatile RailData data;
+    /** The same gate and smoothing as the screen: recorded points are the journey itself. */
+    private final FixFilter fixFilter = new FixFilter();
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
@@ -171,7 +173,10 @@ public class RecordingService extends Service implements LocationListener {
         RecordingWatchdog.arm(this);
         GpxSession gs = GpxSession.get();
         gs.recorder.attach(this);
-        if (!gs.recorder.isRecording()) gs.start();
+        if (!gs.recorder.isRecording()) {
+            gs.start();
+            fixFilter.reset();
+        }
         gs.recorder.publishState(this);
         startInForeground("Recording");
         acquireLock();
@@ -213,6 +218,7 @@ public class RecordingService extends Service implements LocationListener {
         GpxSession fresh = GpxSession.reset();
         fresh.recorder.attach(this);
         fresh.start();                                // moves the working copy aside
+        fixFilter.reset();
         // Only the copy this start has just moved aside belongs to this recording. Any other
         // interrupted file is an earlier journey waiting to be recovered, and reading it back
         // in here would attach it to this recording.
@@ -496,8 +502,16 @@ public class RecordingService extends Service implements LocationListener {
         double[] xy = Projection.toGrid(data.projection, loc.getLongitude(), loc.getLatitude());
         if (xy == null) return;
         float x = (float) xy[0], y = (float) xy[1];
-        Locator.Pos pos = Locator.locateXY(data, x, y);
         float speed = loc.hasSpeed() ? loc.getSpeed() : 0f;
+        // The same gate and smoothing as the screen: a noisy fix recorded is a kink in the
+        // GPX that nothing later can remove.
+        float[] kept = fixFilter.accept(x, y,
+                loc.hasAccuracy() ? loc.getAccuracy() : Float.NaN, speed,
+                android.os.SystemClock.elapsedRealtime());
+        if (kept == null) return;
+        x = kept[0];
+        y = kept[1];
+        Locator.Pos pos = Locator.locateXY(data, x, y);
 
         // A pause left on by mistake must not cost the journey: movement above 7 mph
         // resumes by itself, whether the app is on screen or the phone is in a pocket.

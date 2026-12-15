@@ -158,6 +158,11 @@ public class MainActivity extends Activity implements LocationListener {
      * authoritative {@link #pos} stays untouched for chainage and the header.
      */
     private final FixSmoother smoother = new FixSmoother();
+    /**
+     * Gate and steadier for incoming fixes: poor accuracy and impossible jumps are left out,
+     * and accepted positions are smoothed before they are matched to the line.
+     */
+    private final FixFilter fixFilter = new FixFilter();
     private final Locator.Pos renderPos = new Locator.Pos();
     private boolean frameScheduled;
     /** When the frame loop last read the recording state for the auto-resume check. */
@@ -3797,6 +3802,7 @@ public class MainActivity extends Activity implements LocationListener {
             if (!haveGpsFix) {
                 haveGpsFix = true;
                 dropNetworkLocation();
+                fixFilter.reset();      // the network seed is not a position to smooth from
             }
         }
         if (lastFix != null && loc.getTime() < lastFix.getTime()) return;
@@ -3844,32 +3850,45 @@ public class MainActivity extends Activity implements LocationListener {
             android.util.Log.d("SpeedDbg", "ignored " + Math.round(loc.getSpeed() * 2.23694f)
                     + " mph +/-" + Math.round(loc.getSpeedAccuracyMetersPerSecond() * 2.23694f));
         }
-        RouteHolder.hasPos = true;
-        RouteHolder.lastLat = loc.getLatitude();
-        RouteHolder.lastLon = loc.getLongitude();
         if (data == null) {
+            RouteHolder.hasPos = true;
+            RouteHolder.lastLat = loc.getLatitude();
+            RouteHolder.lastLon = loc.getLongitude();
             updateHeader();
             return;
         }
         double[] xy = Projection.toGrid(data.projection, loc.getLongitude(), loc.getLatitude());
         if (xy == null) { updateHeader(); return; }
+        // Leave out fixes too poor to trust or that jump impossibly far, and steady the ones
+        // that pass before they are matched to the line. Noise would otherwise move the
+        // position, the mileage and the recorded points together.
+        long nowMs = android.os.SystemClock.elapsedRealtime();
+        float hAccM = loc.hasAccuracy() ? loc.getAccuracy() : Float.NaN;
+        float[] kept = fixFilter.accept((float) xy[0], (float) xy[1], hAccM, speedMps, nowMs);
+        if (kept == null) {
+            android.util.Log.d("LocDbg", "fix left out: +/-"
+                    + (Float.isNaN(hAccM) ? "?" : Math.round(hAccM)) + " m");
+            return;
+        }
+        RouteHolder.hasPos = true;
+        RouteHolder.lastLat = loc.getLatitude();
+        RouteHolder.lastLon = loc.getLongitude();
         // A fix with no speed still says where we are, so infer one from the ground
         // covered since the previous fix and "stopped" stays answerable.
-        long nowMs = android.os.SystemClock.elapsedRealtime();
         if (!Float.isNaN(prevFixX) && prevFixMs > 0L && nowMs > prevFixMs) {
-            float moved = (float) Math.hypot(xy[0] - prevFixX, xy[1] - prevFixY);
+            float moved = (float) Math.hypot(kept[0] - prevFixX, kept[1] - prevFixY);
             impliedMps = moved * 1000f / (nowMs - prevFixMs);
         }
-        rawFixX = (float) xy[0];
-        rawFixY = (float) xy[1];
+        rawFixX = kept[0];
+        rawFixY = kept[1];
         updatePickPoint(rawFixX, rawFixY);
         updateArrowOffset(rawFixX, rawFixY);
-        prevFixX = (float) xy[0];
-        prevFixY = (float) xy[1];
+        prevFixX = kept[0];
+        prevFixY = kept[1];
         prevFixMs = nowMs;
         lastFixClockMs = nowMs;
         gpsLost = false;
-        applyPosition((float) xy[0], (float) xy[1]);
+        applyPosition(kept[0], kept[1]);
         if (routeNeedsRebuild && RouteHolder.destination != null
                 && RouteHolder.route == null) {
             buildRoute();          // the network was rebuilt under the route
