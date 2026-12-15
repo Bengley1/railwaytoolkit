@@ -36,6 +36,8 @@ public class RecordingService extends Service implements LocationListener {
     public static final String ACTION_PAUSE = "uk.co.rg21.mileposts.mod.REC_PAUSE";
     public static final String ACTION_RESUME = "uk.co.rg21.mileposts.mod.REC_RESUME";
     public static final String ACTION_STOP = "uk.co.rg21.mileposts.mod.REC_STOP";
+    /** Stop and throw the recording away: no file is written, nothing is handed over. */
+    public static final String ACTION_DISCARD = "uk.co.rg21.mileposts.mod.REC_DISCARD";
     /** A fix from the route simulator, which runs in the screen's process. */
     public static final String ACTION_SIM_FIX = "uk.co.rg21.mileposts.mod.REC_SIMFIX";
     public static final String EXTRA_DATASET = "dataset";
@@ -46,6 +48,7 @@ public class RecordingService extends Service implements LocationListener {
     /** Holds whether a recording was running, so a restart after a kill can resume it. */
     static final String PREFS = "recording";
     private long lastPublishMs;
+    private long lastPlaceMs;
     private LocationManager lm;
     private PowerManager.WakeLock lock;
     private RailData data;
@@ -85,9 +88,25 @@ public class RecordingService extends Service implements LocationListener {
             }
             return START_STICKY;
         }
+        // Discard: stop, drop the working copy, and write no finished file - a file written
+        // here was never filed, and then turned up as the NEXT recording's save.
+        if (intent != null && ACTION_DISCARD.equals(action)) {
+            GpxSession s = GpxSession.get();
+            s.stop();
+            s.recorder.clearWorkingCopy();
+            s.recorder.publishState(this);
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                    .putBoolean("recActive", false).apply();
+            RecordingWatchdog.cancel(this);
+            Log.d(TAG, "recording discarded");
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         // The details the driver confirmed in the finish dialog arrive with the stop.
         if (intent != null && ACTION_STOP.equals(action)) {
             GpxSession s = GpxSession.get();
+            // which stop this is, so the screen files this file and not an older one
+            s.recorder.stopId = intent.getStringExtra("stopId");
             s.recorder.setDetails(intent.getStringExtra("headcode"),
                     intent.getStringExtra("loco1"), intent.getStringExtra("loco2"),
                     intent.getStringExtra("from"), intent.getStringExtra("to"));
@@ -229,6 +248,18 @@ public class RecordingService extends Service implements LocationListener {
         session.update(x, y, speed, pos, System.currentTimeMillis(), ele);
         // Keep the screen's copy of the state current, once a second at most.
         long nowMs = System.currentTimeMillis();
+        // The place names the stop dialog offers. They used to be worked out by the screen
+        // at stop; now the recording lives here, nothing worked them out and the From and
+        // To boxes came up empty. The start is named once, the end kept current.
+        if (nowMs - lastPlaceMs > 15000L) {
+            lastPlaceMs = nowMs;
+            if (session.recorder.startPlace == null || session.recorder.startPlace.isEmpty()) {
+                String sp = session.startPlaceName();
+                if (sp != null && !sp.isEmpty()) session.recorder.startPlace = sp;
+            }
+            String ep = session.endPlaceName();
+            if (ep != null && !ep.isEmpty()) session.recorder.endPlace = ep;
+        }
         if (nowMs - lastPublishMs > 1000L) {
             lastPublishMs = nowMs;
             session.recorder.publishState(this);

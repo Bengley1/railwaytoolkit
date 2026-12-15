@@ -135,6 +135,11 @@ public final class RecordingMirror {
         return !path.isEmpty() && new java.io.File(path).isFile();
     }
 
+    /** The stop the finished file answers, as sent with that stop; empty if none was. */
+    public String finishedId() {
+        return text("finalId");
+    }
+
     public String finishedGpxPath() {
         return text("finalGpxPath");
     }

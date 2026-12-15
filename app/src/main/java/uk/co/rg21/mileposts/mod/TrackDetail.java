@@ -303,67 +303,8 @@ public final class TrackDetail {
         float[] py = new float[cap];
         float[] ux = new float[cap];
         float[] uy = new float[cap];
-        int found = 0;
-
-        int c0 = Math.max(0, (int) ((x - reach - originX - gridX0) / cell));
-        int c1 = Math.min(cols - 1, (int) ((x + reach - originX - gridX0) / cell));
-        int r0 = Math.max(0, (int) ((y - reach - originY - gridY0) / cell));
-        int r1 = Math.min(rows - 1, (int) ((y + reach - originY - gridY0) / cell));
-        stamp++;
-        if (stamp == Integer.MAX_VALUE) {
-            java.util.Arrays.fill(seen, 0);
-            stamp = 1;
-        }
-        boolean runningSeen = false;
-        for (int r = r0; r <= r1; r++) {
-            for (int cc = c0; cc <= c1; cc++) {
-                int ci = r * cols + cc;
-                for (int k = cellStart[ci]; k < cellStart[ci + 1]; k++) {
-                    int i = cellItems[k];
-                    if (seen[i] == stamp) continue;
-                    seen[i] = stamp;
-                    if (classOf[i] == 0) continue;
-                    int bx0 = bbox[i * 4], by0 = bbox[i * 4 + 1];
-                    int bx1 = bbox[i * 4 + 2], by1 = bbox[i * 4 + 3];
-                    if (originX + bx1 < x - reach || originX + bx0 > x + reach) continue;
-                    if (originY + by1 < y - reach || originY + by0 > y + reach) continue;
-                    int n = decode(i);
-                    if (n < 1) continue;
-                    float d = distanceTo(x, y, n);
-                    if (d > reach) continue;
-                    if (weightOf[i] >= 2) runningSeen = true;
-                    if (found < cap) {
-                        idx[found] = i;
-                        dist[found] = d;
-                        px[found] = nearestX;
-                        py[found] = nearestY;
-                        ux[found] = nearestUx;
-                        uy[found] = nearestUy;
-                        found++;
-                    }
-                }
-            }
-        }
+        int found = gatherRoads(x, y, reach, idx, dist, px, py, ux, uy);
         if (found == 0) return null;
-
-        // A running line is where trains run. Sidings, loops and crossovers are not, and at a
-        // station they lie near enough to be mistaken for the road under us, so they are
-        // discarded whenever a running line is in range. Nothing is merged by this.
-        if (runningSeen) {
-            int w = 0;
-            for (int i = 0; i < found; i++) {
-                if (weightOf[idx[i]] < 2) continue;
-                idx[w] = idx[i];
-                dist[w] = dist[i];
-                px[w] = px[i];
-                py[w] = py[i];
-                ux[w] = ux[i];
-                uy[w] = uy[i];
-                w++;
-            }
-            found = w;
-            if (found == 0) return null;
-        }
 
         int nearest = 0;
         for (int i = 1; i < found; i++) if (dist[i] < dist[nearest]) nearest = i;
@@ -451,6 +392,124 @@ public final class TrackDetail {
         }
         lastAnswer = answer;
         return answer;
+    }
+
+    /**
+     * Every road within {@code reach} of a point, measured to its segments, with the nearest
+     * point on it and its direction there. A running line is where trains run; sidings,
+     * loops and crossovers are not, and at a station they lie near enough to be mistaken for
+     * the road under us, so they are dropped whenever a running line is in range. Nothing is
+     * merged by this.
+     *
+     * @return how many were written into the arrays, which must all be the same length
+     */
+    private int gatherRoads(float x, float y, float reach, int[] idx, float[] dist,
+                            float[] px, float[] py, float[] ux, float[] uy) {
+        int cap = idx.length;
+        int found = 0;
+        int c0 = Math.max(0, (int) ((x - reach - originX - gridX0) / cell));
+        int c1 = Math.min(cols - 1, (int) ((x + reach - originX - gridX0) / cell));
+        int r0 = Math.max(0, (int) ((y - reach - originY - gridY0) / cell));
+        int r1 = Math.min(rows - 1, (int) ((y + reach - originY - gridY0) / cell));
+        stamp++;
+        if (stamp == Integer.MAX_VALUE) {
+            java.util.Arrays.fill(seen, 0);
+            stamp = 1;
+        }
+        boolean runningSeen = false;
+        for (int r = r0; r <= r1; r++) {
+            for (int cc = c0; cc <= c1; cc++) {
+                int ci = r * cols + cc;
+                for (int k = cellStart[ci]; k < cellStart[ci + 1]; k++) {
+                    int i = cellItems[k];
+                    if (seen[i] == stamp) continue;
+                    seen[i] = stamp;
+                    if (classOf[i] == 0) continue;
+                    int bx0 = bbox[i * 4], by0 = bbox[i * 4 + 1];
+                    int bx1 = bbox[i * 4 + 2], by1 = bbox[i * 4 + 3];
+                    if (originX + bx1 < x - reach || originX + bx0 > x + reach) continue;
+                    if (originY + by1 < y - reach || originY + by0 > y + reach) continue;
+                    int n = decode(i);
+                    if (n < 1) continue;
+                    float d = distanceTo(x, y, n);
+                    if (d > reach) continue;
+                    if (weightOf[i] >= 2) runningSeen = true;
+                    if (found < cap) {
+                        idx[found] = i;
+                        dist[found] = d;
+                        px[found] = nearestX;
+                        py[found] = nearestY;
+                        ux[found] = nearestUx;
+                        uy[found] = nearestUy;
+                        found++;
+                    }
+                }
+            }
+        }
+        if (runningSeen) {
+            int w = 0;
+            for (int i = 0; i < found; i++) {
+                if (weightOf[idx[i]] < 2) continue;
+                idx[w] = idx[i];
+                dist[w] = dist[i];
+                px[w] = px[i];
+                py[w] = py[i];
+                ux[w] = ux[i];
+                uy[w] = uy[i];
+                w++;
+            }
+            found = w;
+        }
+        return found;
+    }
+
+    /** One road of the formation beside the train, as offered for calibration. */
+    public static final class FormationRoad {
+        /** The road's name, as the badge shows it. */
+        public final String name;
+        /** Sideways distance from the point asked about, positive to the left of travel. */
+        public final float across;
+
+        FormationRoad(String name, float across) {
+            this.name = name;
+            this.across = across;
+        }
+    }
+
+    /**
+     * The running lines alongside a point, in order from the leftmost to the rightmost as
+     * seen facing the way we are going. Each road appears once, at its nearest record, and
+     * each is measured sideways in its own direction so the order holds on curves. Empty
+     * when there is no detail, no direction, or nothing in range.
+     */
+    public java.util.List<FormationRoad> formationAt(float x, float y, float travelDeg) {
+        java.util.ArrayList<FormationRoad> out = new java.util.ArrayList<>();
+        if (!loaded || Float.isNaN(travelDeg)) return out;
+        int cap = 256;
+        int[] idx = new int[cap];
+        float[] dist = new float[cap];
+        float[] px = new float[cap];
+        float[] py = new float[cap];
+        float[] ux = new float[cap];
+        float[] uy = new float[cap];
+        int found = gatherRoads(x, y, FORMATION_REACH, idx, dist, px, py, ux, uy);
+        double t = Math.toRadians(travelDeg);
+        float tx = (float) Math.sin(t), ty = (float) Math.cos(t);
+        java.util.HashMap<String, float[]> byName = new java.util.HashMap<>();
+        for (int i = 0; i < found; i++) {
+            float dot = ux[i] * tx + uy[i] * ty;
+            if (Math.abs(dot) < PARALLEL_COS) continue;
+            float s = dot < 0 ? -1f : 1f;
+            float left = s * (ux[i] * (py[i] - y) - uy[i] * (px[i] - x));
+            String name = CLASS_NAMES[classOf[idx[i]]];
+            float[] have = byName.get(name);
+            if (have == null || dist[i] < have[1]) byName.put(name, new float[] {left, dist[i]});
+        }
+        for (java.util.Map.Entry<String, float[]> e : byName.entrySet()) {
+            out.add(new FormationRoad(e.getKey(), e.getValue()[0]));
+        }
+        java.util.Collections.sort(out, (a, b) -> Float.compare(b.across, a.across));
+        return out;
     }
 
     /**

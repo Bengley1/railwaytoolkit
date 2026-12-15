@@ -1008,6 +1008,13 @@ public class MapView extends View {
         invalidate();
     }
 
+    /** The running lines beside a point, leftmost first as seen facing {@code travelDeg}. */
+    public java.util.List<TrackDetail.FormationRoad> formationAt(float x, float y,
+                                                                 float travelDeg) {
+        if (detail == null || !detail.isLoaded()) return new java.util.ArrayList<>();
+        return detail.formationAt(x, y, travelDeg);
+    }
+
     /** The road under the train, or null when the fix cannot tell two roads apart. */
     public String trackNameAt(float x, float y) {
         return trackNameUnder(x, y, null);

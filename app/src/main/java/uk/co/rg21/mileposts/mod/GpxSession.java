@@ -558,7 +558,9 @@ public final class GpxSession {
         SimpleDateFormat time = new SimpleDateFormat("HH:mm:ss", Locale.UK);
 
         StringBuilder sb = new StringBuilder(16 * 1024);
-        sb.append("Recording,").append(csv(baseName)).append('\n');
+        // the hand-off writes this as "final-<name>.csv"; the recording is called <name>
+        String title = baseName.startsWith("final-") ? baseName.substring(6) : baseName;
+        sb.append("Recording,").append(csv(title)).append('\n');
         sb.append("Start,").append(csv(GpxRecorder.local(recorder.startMs()))).append('\n');
         sb.append("End,").append(csv(GpxRecorder.local(System.currentTimeMillis()))).append('\n');
         sb.append("Headcode,").append(csv(recorder.headcode)).append('\n');

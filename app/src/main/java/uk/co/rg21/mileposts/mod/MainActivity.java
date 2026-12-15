@@ -160,6 +160,8 @@ public class MainActivity extends Activity implements LocationListener {
     private final FixSmoother smoother = new FixSmoother();
     private final Locator.Pos renderPos = new Locator.Pos();
     private boolean frameScheduled;
+    /** When the frame loop last read the recording state for the auto-resume check. */
+    private long lastAutoResumeCheckMs;
     /** True while fixes have stopped arriving. */
     private boolean gpsLost;
     /** Tunnel marker on our current ELR within the arming window, if any. */
@@ -179,6 +181,10 @@ public class MainActivity extends Activity implements LocationListener {
     private static final long GPS_LOST_MS = 15000L;
     /** Movement above this resumes a paused recording by itself (7 mph). */
     private static final float AUTO_RESUME_MPS = 3.13f;
+    /** A GPS speed the chip rates worse than this (m/s, about 7 mph) is not shown. */
+    private static final float SPEED_ACCURACY_LIMIT_MPS = 3.0f;
+    /** A junction this close to our line is ours, whichever line runs nearest to it. */
+    private static final float SHARED_FEATURE_M = 10f;
     /** How many recent road answers are weighed against each other. */
     /** Consecutive fixes with no road found before the badge gives up. */
     private static final int ROAD_MISSES_BEFORE_CLEAR = 8;
@@ -238,8 +244,14 @@ public class MainActivity extends Activity implements LocationListener {
 
                     // a pause left on by mistake must not cost the journey: the service
                     // resumes on movement, and the screen follows it here.
-                    if (rec.isRecording() && rec.isPaused()
-                            && effectiveSpeedMps() > AUTO_RESUME_MPS) {
+                    // The state is a file written by the service's process: read it once a
+                    // second, not on every frame, and only when we are actually moving.
+                    if (effectiveSpeedMps() > AUTO_RESUME_MPS
+                            && now - lastAutoResumeCheckMs > 1000L) {
+                        lastAutoResumeCheckMs = now;
+                    }
+                    if (lastAutoResumeCheckMs == now
+                            && rec.isRecording() && rec.isPaused()) {
                         sendRec(RecordingService.ACTION_RESUME);
                         syncGpxButtons();
                     }
@@ -327,6 +339,8 @@ public class MainActivity extends Activity implements LocationListener {
     private float trainLengthM;
     /** Where the TL button was pressed, so the finish line can be placed either side of it. */
     private float markAnchorDist = Float.NaN;
+    /** True once the finish line for the running countdown is actually on the map. */
+    private boolean markLineDrawn;
     private boolean markRunning;
     private float markTravelledM;
     private long markLastTickMs;
@@ -344,6 +358,13 @@ public class MainActivity extends Activity implements LocationListener {
     /** The last few answers for which road we are on: one fix is noisy, a run of them is not. */
     private final java.util.ArrayDeque<String> roadVotes = new java.util.ArrayDeque<>();
     private String roadNow;
+    /**
+     * Set by "Calibrate line": metres to the LEFT of travel from the fix to the road the
+     * driver said we are on. NaN when not calibrated. Measured across the direction of
+     * travel, so after changing ends it still describes a driver sat on the left; lasts
+     * until the app restarts or it is cleared or redone from the same dialog.
+     */
+    private float calibAcross = Float.NaN;
 
     /** Where the named road runs, relative to the position, and where the marker is heading. */
     private float roadOffX, roadOffY, markerOffX, markerOffY;
@@ -917,8 +938,16 @@ public class MainActivity extends Activity implements LocationListener {
         // The lookup falls back to the nearest part when the chainage lies outside the one
         // it matched, which can land the line somewhere else entirely. A mark that is not
         // roughly the right distance ahead is worse than no mark at all, so it is dropped.
+        // Measured from where the button was pressed, which is where the distance counts
+        // from: measured from the train, a retry made after moving off found the line
+        // "too close" and dropped it.
         float want = trainLengthM + MARK_MARGIN_M;
-        float got = (float) Math.hypot(xy[0] - pos.x, xy[1] - pos.y);
+        float[] from = new float[2];
+        if (!Locator.pointAt(data, pos.line, origin, from)) {
+            from[0] = pos.x;
+            from[1] = pos.y;
+        }
+        float got = (float) Math.hypot(xy[0] - from[0], xy[1] - from[1]);
         if (got < want * 0.5f || got > want * 2f) {
             android.util.Log.d("TrainMark", "finish line would be " + Math.round(got)
                     + " m away, expected about " + Math.round(want) + " m: not drawn");
@@ -928,8 +957,12 @@ public class MainActivity extends Activity implements LocationListener {
         // does not guarantee that when the lookup has fallen back to another part of the
         // line, and a finish line behind the train is exactly what was reported.
         float speedNow = effectiveSpeedMps();
-        if (speedNow > 1.5f && got > 15f) {
-            double th = Math.toRadians(pos.bearing);
+        float travelHdg = currentHeading();
+        if (speedNow > 1.5f && got > 15f && !Float.isNaN(travelHdg)) {
+            // The way the train is MOVING. pos.bearing is only the way the line happens to
+            // be drawn in the data, which is backwards on half the railway and rejected a
+            // correct finish line whenever the train ran against it.
+            double th = Math.toRadians(travelHdg);
             float forward = (float) (Math.sin(th) * (xy[0] - pos.x)
                     + Math.cos(th) * (xy[1] - pos.y));
             if (forward <= 0f) {
@@ -938,11 +971,13 @@ public class MainActivity extends Activity implements LocationListener {
             }
         }
         mapView.setMarkLine(xy[0], xy[1], pos.bearing);
+        markLineDrawn = true;
         android.util.Log.d("TrainMark", "finish line at " + Math.round(want)
                 + " m along " + pos.line + (lastIncreasing ? " (increasing)" : " (decreasing)"));
     }
 
     private void hideMarkLine() {
+        markLineDrawn = false;
         if (mapView != null) mapView.clearMarkLine();
     }
 
@@ -1032,6 +1067,11 @@ public class MainActivity extends Activity implements LocationListener {
      */
     private void reconcileMark() {
         if (!markRunning || pos == null || !pos.valid) return;
+        // The line used to get one attempt, at the press. If that fix was poor, or the
+        // direction not yet known, the countdown ran on with no line on the map. Keep
+        // trying on each fix until it is there.
+        if (Float.isNaN(markAnchorDist)) markAnchorDist = pos.dist;
+        if (!markLineDrawn) showMarkLine();
         float trackM = pos.dist * 1609.344f;
         if (Float.isNaN(markLastChainageM)) {
             markLastChainageM = trackM;
@@ -1473,6 +1513,8 @@ public class MainActivity extends Activity implements LocationListener {
     /** GPX recording, and the buttons that drive it without opening a menu. */
     /** The recording, as this process can see it: it lives in the service. */
     private final RecordingMirror rec = new RecordingMirror(this);
+    /** The id sent with the stop now waiting for its file, or null. */
+    private String pendingStopId;
     private RecButton gpxBtn;
     /** Distance and time of the recording in progress, shown under the buttons. */
     private android.widget.TextView gpxStats;
@@ -3532,6 +3574,13 @@ public class MainActivity extends Activity implements LocationListener {
             sendRec(RecordingService.ACTION_START);   // make sure the service is still up
             syncGpxButtons();
             askForBackgroundLocation();
+        } else if (pendingStopId == null && rec.hasFinishedFile()) {
+            // Stopped from the notification, which has no dialog: the service wrote the file
+            // under the names it worked out, and nobody filed it. File it now rather than
+            // leave it in app storage to be lost.
+            android.util.Log.d("GpxUi", "filing a recording stopped from the notification: "
+                    + rec.finishedName());
+            fileFinishedRecording();
         }
         String ds = prefs.getString("dataset", "linedata_gb.txt");
         if (!ds.equals(dataset)) {
@@ -3758,9 +3807,37 @@ public class MainActivity extends Activity implements LocationListener {
         // not every fix from the chip carries a speed; keeping the last one stops the
         // readout reading as "stopped", which would both zero it and claim we are
         // standing at whatever station happens to be alongside
-        if (loc.hasSpeed()) {
+        // The speed shown is the chip's own Doppler speed, nothing derived. Two kinds of
+        // reading are not used: one from a fix more than a few seconds old (a fix replayed
+        // after loading data or ending a simulation would put back a minutes-old speed), and
+        // one the chip itself rates as poor, where the last good speed is the truer reading.
+        // SpeedDbg logs both, so a jump seen on a run can be checked against what came in.
+        long fixAgeMs = (android.os.SystemClock.elapsedRealtimeNanos()
+                - loc.getElapsedRealtimeNanos()) / 1_000_000L;
+        boolean poorSpeed = loc.hasSpeedAccuracy()
+                && loc.getSpeedAccuracyMetersPerSecond() > SPEED_ACCURACY_LIMIT_MPS;
+        if (loc.hasSpeed() && fixAgeMs < 3000L && !poorSpeed) {
+            float was = speedMps;
             speedMps = loc.getSpeed();
+            // A speed within twice its own uncertainty is noise, not movement. Indoors the
+            // chip reports 1-2 m/s at +/-2 m/s, which read as a few mph and pushed the arrow
+            // along the line while the phone sat on a desk.
+            if (loc.hasSpeedAccuracy()
+                    && speedMps <= 2f * loc.getSpeedAccuracyMetersPerSecond()) {
+                speedMps = 0f;
+            }
             haveSpeedFix = true;
+            if (Math.abs(speedMps - was) > 2.2f) {      // a jump of 5 mph or more in a second
+                android.util.Log.d("SpeedDbg", "speed " + Math.round(was * 2.23694f) + " -> "
+                        + Math.round(speedMps * 2.23694f) + " mph (raw "
+                        + Math.round(loc.getSpeed() * 2.23694f) + " mph +/-"
+                        + (loc.hasSpeedAccuracy() ? Math.round(
+                                loc.getSpeedAccuracyMetersPerSecond() * 2.23694f) : -1)
+                        + ", hAcc " + Math.round(loc.getAccuracy()) + " m)");
+            }
+        } else if (loc.hasSpeed() && poorSpeed) {
+            android.util.Log.d("SpeedDbg", "ignored " + Math.round(loc.getSpeed() * 2.23694f)
+                    + " mph +/-" + Math.round(loc.getSpeedAccuracyMetersPerSecond() * 2.23694f));
         }
         RouteHolder.hasPos = true;
         RouteHolder.lastLat = loc.getLatitude();
@@ -3985,7 +4062,7 @@ public class MainActivity extends Activity implements LocationListener {
                             to.getText().toString().trim());
                 })
                 .setNegativeButton("Discard", (d, w) -> {
-                    sendRec(RecordingService.ACTION_STOP);   // stop without filing anything
+                    sendRec(RecordingService.ACTION_DISCARD);   // stop, and write nothing
                     resetGpxButtons();
                 })
                 .setCancelable(false)
@@ -4057,6 +4134,7 @@ public class MainActivity extends Activity implements LocationListener {
                            String fromPlace, String toPlace) {
         android.content.Intent stop = new android.content.Intent(this, RecordingService.class)
                 .putExtra("action", RecordingService.ACTION_STOP)
+                .putExtra("stopId", pendingStopId = String.valueOf(System.currentTimeMillis()))
                 .putExtra("headcode", headcode)
                 .putExtra("loco1", loco1)
                 .putExtra("loco2", loco2)
@@ -4074,13 +4152,18 @@ public class MainActivity extends Activity implements LocationListener {
 
     /** Poll for the file the service is writing, then file it. */
     private void awaitFinishedFile(int attempt) {
-        if (rec.hasFinishedFile()) {
+        // Only the file this stop asked for: an older hand-off still lying in the state was
+        // found first and filed with the old run's name, and the new file was then lost.
+        if (rec.hasFinishedFile() && pendingStopId != null
+                && pendingStopId.equals(rec.finishedId())) {
+            pendingStopId = null;
             android.util.Log.d("GpxUi", "finished file appeared: " + rec.finishedName());
             fileFinishedRecording();
             return;
         }
         if (attempt > 40) {            // twenty seconds: it is a file write, not a render
             android.util.Log.w("GpxUi", "no finished file after 20 s");
+            pendingStopId = null;
             showMessage("The recording was stopped but its file did not appear.");
             return;
         }
@@ -4468,9 +4551,14 @@ public class MainActivity extends Activity implements LocationListener {
             // a metre of movement is enough to know which way we are going. Waiting for
             // speed left the map rotated 180 degrees for the first couple of hundred
             // metres of a run, so the train appeared to set off backwards.
-            if (Math.abs(moved) > 0.0006f && Math.abs(moved) < 1f) {
+            // Not while stopped: standing still, the fix wanders tens of metres up and down
+            // the line, and each backward step read as a reversal and turned the map round.
+            if (!stopped && Math.abs(moved) > 0.0006f && Math.abs(moved) < 1f) {
                 if ((moved > 0f) != increasing) {
                     directionChanged = true;
+                    // a finish line placed for the old direction is on the wrong side of
+                    // the anchor: take it down, and the next fix redraws it ahead
+                    if (markRunning) hideMarkLine();
                 }
                 increasing = moved > 0f;
                 lastIncreasing = increasing;
@@ -4571,11 +4659,29 @@ public class MainActivity extends Activity implements LocationListener {
         if (simRunning || RouteHolder.simulating || !pos.valid) {
             smoother.reset();
             cancelFrame();
+            // No frame loop here, so the arrow has to be placed now - and before setPos,
+            // which centres the map on it. Simulating, the arrow is the simulated point;
+            // otherwise the match is unusable and the arrow stays on the fix itself. Without
+            // this a simulation drew the arrow at the last real fix and left it there.
+            if (simRunning || RouteHolder.simulating) {
+                drawnX = renderPos.x;
+                drawnY = renderPos.y;
+                mapView.setRawPos(drawnX, drawnY);
+            } else if (!Float.isNaN(rawFixX)) {
+                mapView.setRawPos(rawFixX, rawFixY);
+            }
             lineView.setPos(renderPos);
             mapView.setPos(renderPos);
             return;
         }
-        if (smoother.onFix(data, pos.line, pos.dist, speedMps, now)) scheduleFrame();
+        // Always draw at least one frame per fix. The arrow is only moved by the frame loop,
+        // and onFix answers false whenever it snaps rather than slides - the first fix, a gap
+        // over five seconds, a jump - so a slow or patchy stream of fixes (a cold start,
+        // walking pace with the 1 m update distance) left the arrow frozen while the mileage
+        // carried on. The frame keeps going only while the smoother says there is motion.
+        float accM = lastFix != null && lastFix.hasAccuracy() ? lastFix.getAccuracy() : Float.NaN;
+        smoother.onFix(data, pos.line, pos.dist, speedMps, accM, now);
+        scheduleFrame();
         smoother.step(now, renderPos);
         lineView.setPos(renderPos);
         mapView.setPos(renderPos);
@@ -5654,6 +5760,8 @@ public class MainActivity extends Activity implements LocationListener {
     /** "in 1.4 miles" normally, counting down in yards inside a quarter mile. */
     /** Chainage as miles and yards, or as a decimal mileage. */
     private String mileageText(float miles) {
+        // A mileage is never negative: every line starts at zero. Also catches -0.00.
+        if (!(miles > 0f)) miles = 0f;
         if (prefs.getBoolean("decimalMiles", false)) {
             return String.format(java.util.Locale.UK, "%.2f miles", miles);
         }
@@ -5716,10 +5824,19 @@ public class MainActivity extends Activity implements LocationListener {
             if (sn == null || sn.offTrack > 30f) continue;
             // the feature must actually belong to our line: if the nearest track overall
             // is a different one, it is somebody else's junction however close it sits
+            // A junction is where lines meet, so which of them is digitised nearest
+            // the junction point is down to a few metres. Ours is good enough when the
+            // point lies right on our line too: Yarnfield and Searchlight Lane sit a few
+            // metres nearer another ELR than ours, and were never announced.
             Locator.Pos own = Locator.locateXY(data, f.x, f.y);
-            if (!own.valid || !pos.line.equals(own.line)) continue;
-            if (own.offset > 30f) continue;
-            Locator.Pos sp = Locator.locateXY(data, sn.x, sn.y);
+            boolean ours = own.valid && pos.line.equals(own.line) && own.offset <= 30f;
+            if (!ours) {
+                Locator.Pos mine = Locator.locateXY(data, f.x, f.y, pos.line);
+                ours = mine.valid && mine.offset <= SHARED_FEATURE_M;
+            }
+            if (!ours) continue;
+            // and its mileage on OUR line: the nearest line's would be another ELR's
+            Locator.Pos sp = Locator.locateXY(data, sn.x, sn.y, pos.line);
             if (!sp.valid) continue;
             float ahead = sp.dist - pos.dist;
             if (!facingIncreasing()) ahead = -ahead;
@@ -5945,6 +6062,81 @@ public class MainActivity extends Activity implements LocationListener {
      * which of them the fix is nearest. Where the fix cannot separate two roads - a station
      * throat, or two lines converging - the badge is hidden rather than guessing.
      */
+    /**
+     * "Calibrate line": the driver says which road we are on, and from then on the picker
+     * asks about the point that puts us on it.
+     *
+     * <p>The choices are the running lines actually alongside, leftmost first as seen
+     * facing the way we are going - the same order the driver sees out of the window - so a
+     * choice is a track, not a name to be looked for. The offset is measured from the raw
+     * pick point, so calibrating again replaces the old offset rather than adding to it.
+     */
+    private void showCalibrateLine() {
+        float hdg = currentHeading();
+        if (pos == null || !pos.valid || Float.isNaN(pickX) || Float.isNaN(hdg)) {
+            android.widget.Toast.makeText(this,
+                    "Needs a GPS fix and a direction of travel first",
+                    android.widget.Toast.LENGTH_LONG).show();
+            return;
+        }
+        final java.util.List<TrackDetail.FormationRoad> roads =
+                mapView.formationAt(pickX, pickY, hdg);
+        if (roads.isEmpty()) {
+            android.widget.Toast.makeText(this, "No track detail here to calibrate against",
+                    android.widget.Toast.LENGTH_LONG).show();
+            return;
+        }
+        int n = roads.size();
+        String[] labels = new String[n];
+        for (int i = 0; i < n; i++) {
+            String where = n == 1 ? "only line"
+                    : i == 0 ? "leftmost"
+                    : i == n - 1 ? "rightmost"
+                    : ordinal(i + 1) + " from left";
+            String now = roads.get(i).name.equals(roadNow) ? "   ← shown now" : "";
+            labels[i] = roads.get(i).name + "   (" + where + ")" + now;
+        }
+        android.app.AlertDialog.Builder b = new android.app.AlertDialog.Builder(this)
+                .setTitle("Which line are you on?")
+                .setItems(labels, (d, which) -> applyCalibration(roads.get(which)))
+                .setNegativeButton("Cancel", null);
+        if (!Float.isNaN(calibAcross)) {
+            b.setNeutralButton("Clear calibration", (d, w) -> {
+                calibAcross = Float.NaN;
+                android.util.Log.d("RoadDbg", "calibration cleared");
+                android.widget.Toast.makeText(this, "Calibration cleared",
+                        android.widget.Toast.LENGTH_SHORT).show();
+            });
+        }
+        b.show();
+    }
+
+    private static String ordinal(int k) {
+        switch (k) {
+            case 2: return "2nd";
+            case 3: return "3rd";
+            default: return k + "th";
+        }
+    }
+
+    private void applyCalibration(TrackDetail.FormationRoad road) {
+        calibAcross = road.across;
+        roadNow = road.name;
+        roadVotes.clear();
+        for (int i = 0; i < ROAD_VOTES; i++) roadVotes.addLast(road.name);
+        roadMisses = 0;
+        mapView.setTrackLine(road.name);
+        android.util.Log.d("RoadDbg", "calibrated onto " + road.name + ": offset "
+                + Math.round(road.across * 10f) / 10f + " m left of travel");
+        String msg = "Calibrated: " + road.name;
+        if (Math.abs(road.across) > 8f) {
+            msg += " (the GPS is " + Math.round(Math.abs(road.across))
+                    + " m out here - recalibrate if it drifts)";
+        }
+        android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_LONG).show();
+        updateTrackLine();
+    }
+
     private void updateTrackLine() {
         if (mapView == null) return;
         if (pos == null || !pos.valid) {
@@ -5990,6 +6182,15 @@ public class MainActivity extends Activity implements LocationListener {
         // centre line and calls it the distance to the track.
         float roadX = Float.isNaN(pickX) ? pos.x : pickX;
         float roadY = Float.isNaN(pickY) ? pos.y : pickY;
+        // A calibration says how far, sideways, the fix sits from the road we are really on:
+        // the phone at the driver's seat rather than mid-cab, plus whatever the GPS and the
+        // track geometry are out by here. Ask about that point instead of the fix.
+        float calHdg = currentHeading();
+        if (!Float.isNaN(calibAcross) && !Float.isNaN(calHdg)) {
+            double th = Math.toRadians(calHdg);
+            roadX += calibAcross * (float) -Math.cos(th);     // left of travel
+            roadY += calibAcross * (float) Math.sin(th);
+        }
         // The direction of travel separates two tracks a fix cannot: Britain runs on the
         // left, so of two roads running together the left-hand one is ours.
         String name = mapView.trackNameUnder(roadX, roadY, radius, onRoad,
@@ -6666,10 +6867,19 @@ public class MainActivity extends Activity implements LocationListener {
             if (sn == null || sn.offTrack > 30f) continue;
             // the feature must actually belong to our line: if the nearest track overall
             // is a different one, it is somebody else's junction however close it sits
+            // A junction is where lines meet, so which of them is digitised nearest
+            // the junction point is down to a few metres. Ours is good enough when the
+            // point lies right on our line too: Yarnfield and Searchlight Lane sit a few
+            // metres nearer another ELR than ours, and were never announced.
             Locator.Pos own = Locator.locateXY(data, f.x, f.y);
-            if (!own.valid || !pos.line.equals(own.line)) continue;
-            if (own.offset > 30f) continue;
-            Locator.Pos sp = Locator.locateXY(data, sn.x, sn.y);
+            boolean ours = own.valid && pos.line.equals(own.line) && own.offset <= 30f;
+            if (!ours) {
+                Locator.Pos mine = Locator.locateXY(data, f.x, f.y, pos.line);
+                ours = mine.valid && mine.offset <= SHARED_FEATURE_M;
+            }
+            if (!ours) continue;
+            // and its mileage on OUR line: the nearest line's would be another ELR's
+            Locator.Pos sp = Locator.locateXY(data, sn.x, sn.y, pos.line);
             if (!sp.valid) continue;
             float ahead = sp.dist - pos.dist;
             if (!facingIncreasing()) ahead = -ahead;
@@ -7535,6 +7745,7 @@ public class MainActivity extends Activity implements LocationListener {
         if (RouteHolder.route != null) menu.add(0, 5, 4, "Stop route");
         if (DEPARTURES_ENABLED) menu.add(0, 17, 6, "Refresh timetable");
         if (DEPARTURES_ENABLED) menu.add(0, 16, 6, "Departures\u2026");
+        if (mapMode) menu.add(0, 40, 4, "Calibrate line…");
         menu.add(0, 30, 4, "Statistics");
         menu.add(0, 2, 4, "Settings");
         return true;
@@ -7547,6 +7758,10 @@ public class MainActivity extends Activity implements LocationListener {
             prefs.edit().putBoolean("mapMode", mapMode).apply();
             invalidateOptionsMenu();
             applyOptions();
+            return true;
+        }
+        if (item.getItemId() == 40) {
+            showCalibrateLine();
             return true;
         }
         if (item.getItemId() == 22) {

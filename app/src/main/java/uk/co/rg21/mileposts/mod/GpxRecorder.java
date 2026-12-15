@@ -141,6 +141,8 @@ public final class GpxRecorder {
     /** Where the run began and ended, in words, for the file name. */
     public String startPlace = "";
     public String endPlace = "";
+    /** Set by the stop that finalises this recording, and handed back with its file. */
+    public String stopId;
     public String loco1 = "";
     public String loco2 = "";
 
@@ -245,7 +247,10 @@ public final class GpxRecorder {
         sb.append("loco2=").append(oneLine(loco2)).append('\n');
         sb.append("startPlace=").append(oneLine(startPlace)).append('\n');
         sb.append("endPlace=").append(oneLine(endPlace)).append('\n');
-        for (String name : new String[]{"finalGpxPath", "finalCsvPath", "finalName",
+        // Not while a new recording runs, though: a hand-off still lying here then belongs
+        // to an earlier run, and carried forward it was filed as this run's save.
+        if (isRecording()) kept.clear();
+        for (String name : new String[]{"finalId", "finalGpxPath", "finalCsvPath", "finalName",
                 "finalPoints", "finalMiles", "finalStartedMs", "finalEndedMs"}) {
             String v = kept.getProperty(name);
             if (v != null && !v.isEmpty()) sb.append(name).append('=').append(v).append('\n');
@@ -264,6 +269,7 @@ public final class GpxRecorder {
         sb.append("loco2=").append(oneLine(loco2)).append('\n');
         sb.append("startPlace=").append(oneLine(startPlace)).append('\n');
         sb.append("endPlace=").append(oneLine(endPlace)).append('\n');
+        sb.append("finalId=").append(oneLine(stopId)).append('\n');
         sb.append("finalGpxPath=").append(oneLine(gpxPath)).append('\n');
         sb.append("finalCsvPath=").append(oneLine(csvPath)).append('\n');
         sb.append("finalName=").append(oneLine(fileName)).append('\n');
@@ -415,6 +421,14 @@ public final class GpxRecorder {
                 }
             }
         }
+        // The same recorder serves every recording in the service's process, so the last
+        // run's details must not carry into this one's file.
+        headcode = "";
+        loco1 = "";
+        loco2 = "";
+        startPlace = "";
+        endPlace = "";
+        stopId = null;
         fixes.clear();
         marks.clear();
         log.clear();

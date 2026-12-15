@@ -62,6 +62,8 @@ public final class GpxLibrary {
         public String file;
         /** Where the file lives, so it can be opened, rewritten or removed. */
         public String uri;
+        /** The folder the file was listed in, so a rename writes it back there. Not cached. */
+        public transient String parentUri;
         /** Size and modification time: together they say whether the file changed. */
         public long size, modified;
 
@@ -305,6 +307,7 @@ public final class GpxLibrary {
                     // it still needs one, or it cannot be opened, edited or deleted.
                     hit.file = name;
                     hit.uri = doc.toString();
+                    hit.parentUri = DocumentsContract.buildDocumentUriUsingTree(tree, docId).toString();
                     s.cached++;
                     s.recordings.add(hit);
                     continue;
@@ -313,6 +316,7 @@ public final class GpxLibrary {
                 if (r != null) {
                     r.file = name;
                     r.uri = doc.toString();
+                    r.parentUri = DocumentsContract.buildDocumentUriUsingTree(tree, docId).toString();
                     r.size = size;
                     r.modified = modified;
                     s.parsed++;
@@ -964,59 +968,69 @@ public final class GpxLibrary {
     }
 
     /**
-     * Change what a recording says about itself, and its name to match.
+     * Change what a recording says about itself, everywhere it says it.
      *
-     * <p>Only the metadata is touched - the name, headcode and traction - because those are
-     * what the file's title is made of. The track and the marks are left exactly as they
-     * were: this edits a label, not a journey. If the label changes the file name, a new
-     * file is written beside the old one and the old one removed, so the folder stays
-     * consistent with what the recordings say.
+     * <p>The details live in three places, and an edit has to reach all of them or the next
+     * read brings the old ones back: the file name (which the list and the statistics read
+     * the route from), the GPX metadata (headcode, traction, places, and both name tags),
+     * and the CSV written beside it (its header lines, and its name). Only the metadata is
+     * touched; the track and the marks are left exactly as they were.
+     *
+     * <p>If the name changes, the new file is written in the same folder the old one was
+     * listed in, and the old one is only removed once the new one is safely written.
      */
     public static boolean retitle(Context ctx, SharedPreferences prefs, Recording r,
                                   String start, String end, String headcode,
                                   String loco1, String loco2) throws Exception {
         if (r.uri == null) throw new Exception("no file address");
+        start = start == null ? "" : start.trim();
+        end = end == null ? "" : end.trim();
+        headcode = headcode == null ? "" : headcode.trim();
+        loco1 = loco1 == null ? "" : loco1.trim();
+        loco2 = loco2 == null ? "" : loco2.trim();
 
         String text = new String(read(ctx, r.uri), java.nio.charset.StandardCharsets.UTF_8);
         StringBuilder sb = new StringBuilder(text);
 
         String when = new java.text.SimpleDateFormat("yyyyMMdd HHmm", Locale.UK)
                 .format(new java.util.Date(r.startMs));
-        String locos = loco1 == null ? "" : loco1.trim();
-        if (loco2 != null && !loco2.trim().isEmpty()) {
-            locos = locos.isEmpty() ? loco2.trim() : locos + " + " + loco2.trim();
-        }
+        // the date and time are the one part of the name an edit does not change: keep them
+        // from the existing name when it has them, rather than trust a start time that a
+        // file from another recorder may not carry
+        String oldName = r.file != null && r.file.endsWith(".gpx")
+                ? r.file.substring(0, r.file.length() - 4) : (r.file == null ? "" : r.file);
+        if (oldName.matches("^\\d{8} \\d{4}( - .*)?$")) when = oldName.substring(0, 13);
+        String locos = loco1;
+        if (!loco2.isEmpty()) locos = locos.isEmpty() ? loco2 : locos + " + " + loco2;
         StringBuilder title = new StringBuilder();
-        title.append(when).append(" - ").append(start.trim()).append(" to ").append(end.trim());
-        if (headcode != null && !headcode.trim().isEmpty()) {
-            title.append(" - ").append(headcode.trim());
-        }
+        title.append(when).append(" - ").append(start).append(" to ").append(end);
+        if (!headcode.isEmpty()) title.append(" - ").append(headcode);
         if (!locos.isEmpty()) title.append(" - ").append(locos);
         String base = safeName(title.toString());
 
-        replaceFirst(sb, "<name>[^<]*</name>", "<name>" + esc(base) + "</name>");
-        replaceFirst(sb, "<rg21:headcode>[^<]*</rg21:headcode>",
-                "<rg21:headcode>" + esc(headcode == null ? "" : headcode.trim())
-                        + "</rg21:headcode>");
-        replaceFirst(sb, "<rg21:loco1>[^<]*</rg21:loco1>",
-                "<rg21:loco1>" + esc(loco1 == null ? "" : loco1.trim()) + "</rg21:loco1>");
-        replaceFirst(sb, "<rg21:loco2>[^<]*</rg21:loco2>",
-                "<rg21:loco2>" + esc(loco2 == null ? "" : loco2.trim()) + "</rg21:loco2>");
+        // both names: the file's own and the track's
+        replaceGroup(sb, "(<metadata>\\s*<name>)[^<]*(</name>)", esc(base));
+        replaceGroup(sb, "(<trk>\\s*<name>)[^<]*(</name>)", esc(base));
+        setMeta(sb, "headcode", headcode);
+        setMeta(sb, "loco1", loco1);
+        setMeta(sb, "loco2", loco2);
+        setMeta(sb, "startPlace", start);
+        setMeta(sb, "endPlace", end);
 
         byte[] out = sb.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
         String target = base + ".gpx";
         boolean renamed = !target.equals(r.file);
 
         if (renamed) {
-            String fresh = writeNew(ctx, prefs, target, out);
+            if (existsBeside(ctx, r, target)) {
+                throw new Exception("a recording called \"" + base + "\" is already in the folder");
+            }
+            String fresh = writeNew(ctx, prefs, r.parentUri, target, out);
             if (fresh == null) throw new Exception("could not write " + target);
-            delete(ctx, r);
-            // The CSV written beside it carries the same name; renaming only the GPX left a
-            // pair of files disagreeing about what the recording is called.
-            String oldBase = r.file != null && r.file.endsWith(".gpx")
-                    ? r.file.substring(0, r.file.length() - 4) : r.file;
-            if (oldBase != null && !oldBase.isEmpty()) {
-                renameCsv(ctx, prefs, oldBase, base);
+            if (!delete(ctx, r)) {
+                // Two copies would count the journey twice in the statistics: say so.
+                throw new Exception("saved as \"" + base + "\", but the old file could not be"
+                        + " removed - delete \"" + r.file + "\" from the folder");
             }
             Log.d(TAG, "retitled " + r.file + " -> " + target);
         } else {
@@ -1027,12 +1041,56 @@ public final class GpxLibrary {
             }
             Log.d(TAG, "retitled in place: " + r.file);
         }
+        // the CSV beside it: its header says the same things, under the same name
+        if (!oldName.isEmpty()) {
+            updateCsv(ctx, prefs, oldName, base, start, end, headcode, loco1, loco2);
+        }
         return renamed;
     }
 
-    private static void replaceFirst(StringBuilder sb, String regex, String with) {
+    /** Replace the text between the two groups of the first match. */
+    private static void replaceGroup(StringBuilder sb, String regex, String with) {
         java.util.regex.Matcher m = java.util.regex.Pattern.compile(regex).matcher(sb);
-        if (m.find()) sb.replace(m.start(), m.end(), with);
+        if (m.find()) sb.replace(m.end(1), m.start(2), with);
+    }
+
+    /**
+     * Set one of our metadata values, adding it when the file does not have it - a file
+     * from another recorder, or from before a field existed, would otherwise keep the old
+     * value however often it was edited.
+     */
+    private static void setMeta(StringBuilder sb, String tag, String value) {
+        String open = "<rg21:" + tag + ">", close = "</rg21:" + tag + ">";
+        String el = open + esc(value) + close;
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile(java.util.regex.Pattern.quote(open) + "[^<]*"
+                        + java.util.regex.Pattern.quote(close)).matcher(sb);
+        if (m.find()) {
+            sb.replace(m.start(), m.end(), el);
+            return;
+        }
+        int metaEnd = sb.indexOf("</metadata>");
+        if (metaEnd < 0) {
+            // no metadata at all: add a block straight after the opening gpx tag
+            int gpx = sb.indexOf("<gpx");
+            int gt = gpx < 0 ? -1 : sb.indexOf(">", gpx);
+            if (gt < 0) return;
+            sb.insert(gt + 1, "\n  <metadata>\n  </metadata>");
+            metaEnd = sb.indexOf("</metadata>");
+        }
+        int extEnd = sb.lastIndexOf("</extensions>", metaEnd);
+        int metaStart = sb.lastIndexOf("<metadata", metaEnd);
+        if (extEnd > metaStart && extEnd >= 0) {
+            sb.insert(extEnd, "  " + el + "\n    ");
+        } else {
+            sb.insert(metaEnd, "  <extensions>\n      " + el + "\n    </extensions>\n  ");
+        }
+        // our prefix has to be declared for the file to stay valid XML
+        int gpx = sb.indexOf("<gpx");
+        int gt = gpx < 0 ? -1 : sb.indexOf(">", gpx);
+        if (gt > 0 && sb.substring(gpx, gt).indexOf("xmlns:rg21") < 0) {
+            sb.insert(gt, " xmlns:rg21=\"https://rg21.co.uk/gpx/1\"");
+        }
     }
 
     private static String esc(String s) {
@@ -1040,17 +1098,82 @@ public final class GpxLibrary {
                 .replace(">", "&gt;").replace("\"", "&quot;");
     }
 
+    /** True when the folder the recording is in already holds a file of that name. */
+    private static boolean existsBeside(Context ctx, Recording r, String name) {
+        if (r.parentUri == null) return false;
+        try {
+            Uri parent = Uri.parse(r.parentUri);
+            Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(parent,
+                    DocumentsContract.getDocumentId(parent));
+            try (Cursor c = ctx.getContentResolver().query(children,
+                    new String[]{DocumentsContract.Document.COLUMN_DISPLAY_NAME},
+                    null, null, null)) {
+                if (c == null) return false;
+                while (c.moveToNext()) {
+                    if (name.equalsIgnoreCase(c.getString(0))) return true;
+                }
+            }
+        } catch (Exception e) {
+            Log.d(TAG, "could not list beside " + r.file + ": " + e);
+        }
+        return false;
+    }
+
+    private static String csvField(String s) {
+        if (s == null) return "";
+        return s.contains(",") || s.contains("\"") ? "\"" + s.replace("\"", "\"\"") + "\"" : s;
+    }
+
+    /** The CSV's header with the edited details put in; the journey lines are untouched. */
+    private static byte[] editCsv(byte[] in, String base, String start, String end,
+                                  String headcode, String loco1, String loco2) {
+        String text = new String(in, java.nio.charset.StandardCharsets.UTF_8);
+        String[] lines = text.split("\n", -1);
+        java.util.Map<String, String> set = new java.util.LinkedHashMap<>();
+        set.put("Recording", base);
+        set.put("Headcode", headcode);
+        set.put("Locomotive 1", loco1);
+        set.put("Locomotive 2", loco2);
+        set.put("Start location", start);
+        set.put("End location", end);
+        StringBuilder out = new StringBuilder(text.length() + 64);
+        boolean header = true;
+        for (int i = 0; i < lines.length; i++) {
+            String l = lines[i];
+            if (l.trim().isEmpty()) header = false;       // the header ends at the blank line
+            if (header) {
+                int comma = l.indexOf(',');
+                String key = comma > 0 ? l.substring(0, comma) : l;
+                if (set.containsKey(key)) l = key + "," + csvField(set.get(key));
+            }
+            out.append(l);
+            if (i < lines.length - 1) out.append('\n');
+        }
+        return out.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    }
+
     /**
-     * Rename the CSV that belongs to a recording, so retitling does not leave the second
-     * file under the old name. Looks in app storage and in the chosen CSV folder.
+     * Bring the recording's CSV into line with an edit: its header rewritten, and its name
+     * changed to match when the recording's changed. Looks in app storage and in the
+     * chosen CSV folder.
      */
-    private static void renameCsv(Context ctx, SharedPreferences prefs,
-                                  String fromBase, String toBase) {
+    private static void updateCsv(Context ctx, SharedPreferences prefs, String fromBase,
+                                  String toBase, String start, String end, String headcode,
+                                  String loco1, String loco2) {
         File dir = ctx.getFilesDir();
         File old = new File(dir, fromBase + ".csv");
         if (old.exists()) {
-            File dest = new File(dir, toBase + ".csv");
-            if (!old.renameTo(dest)) Log.w(TAG, "could not rename " + old.getName());
+            try {
+                byte[] edited = editCsv(java.nio.file.Files.readAllBytes(old.toPath()),
+                        toBase, start, end, headcode, loco1, loco2);
+                File dest = new File(dir, toBase + ".csv");
+                java.nio.file.Files.write(dest.toPath(), edited);
+                if (!dest.equals(old) && !old.delete()) {
+                    Log.w(TAG, "could not remove " + old.getName());
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "could not edit " + old.getName() + ": " + e);
+            }
         }
         try {
             String tree = prefs.getString("csvFolderUri", "");
@@ -1075,29 +1198,38 @@ public final class GpxLibrary {
                     }
                 }
             }
-            if (oldDoc == null) return;
+            if (oldDoc == null) {
+                Log.d(TAG, "no csv called " + fromBase + ".csv to update");
+                return;
+            }
             byte[] bytes;
             try (InputStream in = cr.openInputStream(oldDoc)) {
                 if (in == null) return;
-                java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
-                byte[] buf = new byte[16384];
-                int n;
-                while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
-                bytes = bos.toByteArray();
+                bytes = in.readAllBytes();
+            }
+            byte[] edited = editCsv(bytes, toBase, start, end, headcode, loco1, loco2);
+            if (fromBase.equals(toBase)) {
+                try (java.io.OutputStream os = cr.openOutputStream(oldDoc, "wt")) {
+                    if (os != null) os.write(edited);
+                }
+                Log.d(TAG, "csv updated in place: " + toBase);
+                return;
             }
             Uri parent = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDoc);
             Uri created = DocumentsContract.createDocument(cr, parent, "text/csv", toBase + ".csv");
             if (created == null) return;
             try (java.io.OutputStream os = cr.openOutputStream(created)) {
                 if (os == null) return;
-                os.write(bytes);
+                os.write(edited);
             }
             try {
                 DocumentsContract.deleteDocument(cr, oldDoc);
-            } catch (Exception ignored) {
+            } catch (Exception e) {
+                Log.w(TAG, "csv renamed but the old one stayed: " + e);
             }
+            Log.d(TAG, "csv " + fromBase + " -> " + toBase);
         } catch (Exception e) {
-            Log.w(TAG, "could not rename the csv: " + e);
+            Log.w(TAG, "could not update the csv: " + e);
         }
     }
 
@@ -1105,15 +1237,20 @@ public final class GpxLibrary {
         return s.replaceAll("[\\\\/:*?\"<>|]", "-").replaceAll("\\s+", " ").trim();
     }
 
-    /** Create a file in the same folder the recordings come from. */
-    private static String writeNew(Context ctx, SharedPreferences prefs, String name,
-                                   byte[] data) {
+    /**
+     * Create a file in the folder the recording was listed in, or failing that the top of
+     * the chosen folder: a recording filed in a subfolder must not move out of it when it
+     * is renamed.
+     */
+    private static String writeNew(Context ctx, SharedPreferences prefs, String parentUri,
+                                   String name, byte[] data) {
         try {
             String tree = prefs.getString("gpxFolderUri", "");
             if (tree != null && !tree.isEmpty()) {
                 Uri treeUri = Uri.parse(tree);
                 String treeDoc = DocumentsContract.getTreeDocumentId(treeUri);
-                Uri parent = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDoc);
+                Uri parent = parentUri != null ? Uri.parse(parentUri)
+                        : DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDoc);
                 Uri created = DocumentsContract.createDocument(
                         ctx.getContentResolver(), parent, "application/gpx+xml", name);
                 if (created == null) return null;

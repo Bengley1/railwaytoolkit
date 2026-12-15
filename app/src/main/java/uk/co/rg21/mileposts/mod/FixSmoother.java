@@ -47,6 +47,13 @@ final class FixSmoother {
     private static final float JUMP_RESET_M = 200f;
     /** Chainage change below this (miles) is noise, not direction. */
     private static final float DIRECTION_DEADBAND_MI = 0.002f;
+    /**
+     * While stopped, a fix within this distance of the held position is scatter, not
+     * movement, and the marker stays put. Indoors or under a station roof the fix wanders
+     * thirty metres and more either way with the phone lying still; moving off releases the
+     * hold through the speed long before the position has gone this far.
+     */
+    private static final float STILL_HOLD_M = 100f;
     /** A gap this long means the state is stale. */
     private static final long STALE_GAP_MS = 5000L;
     /** Residual correction small enough to stop animating. */
@@ -66,6 +73,13 @@ final class FixSmoother {
     private float rate;      // filtered chainage rate, miles per millisecond
     private float dir;       // +1 up the mileage, -1 down it, 0 unknown
     private float corr;      // decaying offset from the filtered estimate
+    /** Accuracy (m) of the fix the shown position came from, NaN if unknown. */
+    private float heldAcc = Float.NaN;
+    private long heldAccMs;
+    /** While stopped, the held fix is trusted a little less as it ages: ten centimetres a second. */
+    private static final float HOLD_AGEING_M_PER_S = 0.1f;
+    /** A new fix must be this much tighter than the held one to replace it. */
+    private static final float HOLD_BETTER_RATIO = 0.75f;
     /** Set while fixes have stopped arriving, which is normally a tunnel. */
     private boolean gpsLost;
 
@@ -94,12 +108,15 @@ final class FixSmoother {
         rate = 0f;
         dir = 0f;
         corr = 0f;
+        heldAcc = Float.NaN;
         gpsLost = false;
         data = null;
         line = null;
     }
 
-    private void adopt(float measured, long nowMs) {
+    private void adopt(float measured, float accM, long nowMs) {
+        heldAcc = accM;
+        heldAccMs = nowMs;
         dist = measured;
         lastMeas = measured;
         rate = 0f;
@@ -115,10 +132,12 @@ final class FixSmoother {
      * @param lineName   matched line (as carried on {@code Locator.Pos.line})
      * @param measured   chainage of this fix, in miles
      * @param speedMps   the platform's speed for this fix, in m/s
+     * @param accM       the fix's horizontal accuracy in metres, NaN if unknown
      * @return true if motion is expected to continue, so a frame loop is worth
      *         running
      */
-    boolean onFix(RailData d, String lineName, float measured, float speedMps, long nowMs) {
+    boolean onFix(RailData d, String lineName, float measured, float speedMps, float accM,
+                  long nowMs) {
         data = d;
         line = lineName;
 
@@ -128,13 +147,44 @@ final class FixSmoother {
 
         if (!haveFix) {
             haveFix = true;
-            adopt(measured, nowMs);
+            adopt(measured, accM, nowMs);
             return false;
         }
 
         long dt = nowMs - lastFixMs;
+
+        // Standing still: hold the marker where it is rather than chase the scatter, which
+        // indoors or under a station roof is tens of metres. It moves only to a fix better
+        // than the one it is holding - so a poor first fix is replaced as the signal
+        // improves - or to one so far off that we must really have moved. Speed is already
+        // zero when it was smaller than its own error, and moving off releases the hold.
+        if (sp < MIN_SPEED_MPS && dt > 0L) {
+            float offM = Math.abs(measured - dist) * (float) M_PER_MILE;
+            float farM = Math.max(STILL_HOLD_M, Float.isNaN(accM) ? 0f : 2f * accM);
+            if (offM < farM) {
+                if (dt <= MAX_EXTRAPOLATE_MS && rate != 0f) {
+                    dist += rate * dt;    // just stopped: keep what was already shown
+                }
+                float aged = Float.isNaN(heldAcc) ? Float.POSITIVE_INFINITY
+                        : heldAcc + HOLD_AGEING_M_PER_S * (nowMs - heldAccMs) / 1000f;
+                if (!Float.isNaN(accM) && accM < aged * HOLD_BETTER_RATIO) {
+                    android.util.Log.d("HoldDbg", "stopped: better fix +/-" + Math.round(accM)
+                            + " m (held +/-" + Math.round(aged) + "), moving "
+                            + Math.round(offM) + " m");
+                    corr += dist - measured;   // glide across rather than jump
+                    dist = measured;
+                    heldAcc = accM;
+                    heldAccMs = nowMs;
+                }
+                rate = 0f;
+                lastMeas = measured;
+                lastFixMs = nowMs;
+                return true;
+            }
+        }
+
         if (dt <= 0L || dt > STALE_GAP_MS) {
-            adopt(measured, nowMs);
+            adopt(measured, accM, nowMs);
             return false;
         }
 
@@ -144,7 +194,7 @@ final class FixSmoother {
 
         if (Math.abs(residual) > JUMP_RESET_M / (float) M_PER_MILE) {
             // a reacquire: snap rather than slide the marker across the map
-            adopt(measured, nowMs);
+            adopt(measured, accM, nowMs);
             return false;
         }
 
@@ -160,6 +210,8 @@ final class FixSmoother {
         rate = dir == 0f ? 0f : dir * (sp / (float) M_PER_MILE / 1000f);
         lastMeas = measured;
         lastFixMs = nowMs;
+        heldAcc = accM;            // what a stop that follows will be measured against
+        heldAccMs = nowMs;
 
         // carry the difference as a decaying offset instead of jumping
         corr = rendered - dist;
@@ -195,7 +247,7 @@ final class FixSmoother {
             float lo = Float.MAX_VALUE, hi = -Float.MAX_VALUE;
             for (RailData.Part p : data.parts) {
                 if (!line.equals(p.line) || p.length <= 0f) continue;
-                lo = Math.min(lo, Math.min(p.start, p.end));
+                lo = Math.max(0f, Math.min(lo, Math.min(p.start, p.end)));
                 hi = Math.max(hi, Math.max(p.start, p.end));
             }
             if (lo <= hi) {

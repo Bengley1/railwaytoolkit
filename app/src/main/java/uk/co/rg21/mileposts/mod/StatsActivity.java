@@ -73,7 +73,8 @@ public class StatsActivity extends Activity {
         lp.topMargin = pad;
         root.addView(refresh, lp);
 
-        load();
+        // no load() here: onResume follows at once, and two scans ran side by side,
+        // both writing the summary cache
     }
 
     @Override

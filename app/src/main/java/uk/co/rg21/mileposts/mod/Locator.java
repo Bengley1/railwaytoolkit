@@ -40,6 +40,14 @@ public final class Locator {
 
     /** Same match, for a point already in the dataset's grid. */
     public static Pos locateXY(RailData d, float x, float y) {
+        return locateXY(d, x, y, null);
+    }
+
+    /**
+     * The same, considering only the parts of one line when {@code onlyLine} is given: where
+     * a point lies in relation to OUR line, rather than to whichever line is nearest.
+     */
+    public static Pos locateXY(RailData d, float x, float y, String onlyLine) {
         Pos pos = new Pos();
         if (d == null || d.parts.isEmpty()) return pos;
         pos.inBounds = true;
@@ -51,6 +59,7 @@ public final class Locator {
 
         for (RailData.Part p : d.parts) {
             if (p.pts.size() < 2 || p.length <= 0f) continue;
+            if (onlyLine != null && !onlyLine.equals(p.line)) continue;
             if (x < p.minX - MATCH_LIMIT_M || x > p.maxX + MATCH_LIMIT_M
                     || y < p.minY - MATCH_LIMIT_M || y > p.maxY + MATCH_LIMIT_M) continue;
 
@@ -67,7 +76,10 @@ public final class Locator {
                 if (t < 0f) t = 0f; else if (t > 1f) t = 1f;
                 float px = a.x + t * dx, py = a.y + t * dy;
                 float dist = (float) Math.hypot(x - px, y - py);
-                float chain = p.start + (cum + t * seg) / p.length * (p.end - p.start);
+                // Some sections are drawn a little past the ELR's zero (STY starts at -0.0672),
+                // but no line has negative mileage: there it reads zero.
+                float chain = Math.max(0f,
+                        p.start + (cum + t * seg) / p.length * (p.end - p.start));
                 float brg = (float) Math.toDegrees(Math.atan2(dx, dy));
 
                 if (dist < overallDist) {
