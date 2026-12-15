@@ -848,6 +848,25 @@ public final class GpxRecorder {
         return marks;
     }
 
+    /**
+     * Elevation of the fix nearest a time, in metres, or NaN if no nearby fix had one.
+     * Marks carry no height of their own, but each happens at a fix, so this gives the CSV
+     * an elevation for the place.
+     */
+    public double elevationAt(long timeMs) {
+        Fix best = null;
+        long bestD = Long.MAX_VALUE;
+        for (Fix f : fixes) {
+            if (!f.hasEle) continue;
+            long d = Math.abs(f.timeMs - timeMs);
+            if (d < bestD) {
+                bestD = d;
+                best = f;
+            }
+        }
+        return best == null || bestD > 30000L ? Double.NaN : best.ele;
+    }
+
     public boolean isEmpty() {
         return fixes.isEmpty();
     }

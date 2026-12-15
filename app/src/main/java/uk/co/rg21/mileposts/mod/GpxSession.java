@@ -594,25 +594,30 @@ public final class GpxSession {
         StringBuilder sb = new StringBuilder(16 * 1024);
         // the hand-off writes this as "final-<name>.csv"; the recording is called <name>
         String title = baseName.startsWith("final-") ? baseName.substring(6) : baseName;
-        sb.append("Recording,").append(csv(title)).append('\n');
-        sb.append("Start,").append(csv(GpxRecorder.local(recorder.startMs()))).append('\n');
-        sb.append("End,").append(csv(GpxRecorder.local(System.currentTimeMillis()))).append('\n');
-        sb.append("Headcode,").append(csv(recorder.headcode)).append('\n');
-        sb.append("Locomotive 1,").append(csv(recorder.loco1)).append('\n');
-        sb.append("Locomotive 2,").append(csv(recorder.loco2)).append('\n');
+
+        // One table throughout: one header and the same eleven columns in every row. The
+        // recording's own details are the first rows, with the value in the Name column, and
+        // an ELR stretch or a mark follows as rows of the same table. Every row has the same
+        // number of columns, so a spreadsheet puts each kind of data in the same column all
+        // the way down instead of moving it about.
+        sb.append("Type,Name,ELR,Mileage,Date,Arrive,Depart,Stopped,Latitude,Longitude,"
+                + "Elevation\n");
+        csvRow(sb, "Recording", title);
+        csvRow(sb, "Start", GpxRecorder.local(recorder.startMs()));
+        csvRow(sb, "End", GpxRecorder.local(System.currentTimeMillis()));
+        csvRow(sb, "Headcode", recorder.headcode);
+        csvRow(sb, "Locomotive 1", recorder.loco1);
+        csvRow(sb, "Locomotive 2", recorder.loco2);
         // the names the driver confirmed, falling back to the ones the app worked out
         String startPlace = recorder.startPlace == null || recorder.startPlace.isEmpty()
                 ? startPlaceName() : recorder.startPlace;
         String endPlace = recorder.endPlace == null || recorder.endPlace.isEmpty()
                 ? endPlaceName() : recorder.endPlace;
-        sb.append("Start location,").append(csv(startPlace)).append('\n');
-        sb.append("End location,").append(csv(endPlace)).append('\n');
-        sb.append("Track points,").append(recorder.pointCount()).append('\n');
+        csvRow(sb, "Start location", startPlace);
+        csvRow(sb, "End location", endPlace);
+        csvRow(sb, "Track points", String.valueOf(recorder.pointCount()));
         String gaps = recorder.gapNote().trim();
-        if (!gaps.isEmpty()) sb.append("Note,").append(csv(gaps)).append('\n');
-        sb.append('\n');
-
-        sb.append("Type,Name,ELR,Mileage,Date,Arrive,Depart,Stopped,Latitude,Longitude\n");
+        if (!gaps.isEmpty()) csvRow(sb, "Note", gaps);
 
         for (Segment s : segments) {
             sb.append("ELR,").append(csv(s.line)).append(',')
@@ -621,19 +626,20 @@ public final class GpxSession {
               .append(csv(date.format(new Date(s.fromMs)))).append(',')
               .append(csv(time.format(new Date(s.fromMs)))).append(',')
               .append(csv(time.format(new Date(s.toMs)))).append(',')
-              .append("NO,,\n");
+              .append("NO,,,\n");
         }
 
         for (GpxRecorder.Mark m : recorder.marksView()) {
             sb.append(csv(m.kind)).append(',')
               .append(csv(m.name)).append(',')
-              .append(",,,")
+              .append(",,")
               .append(csv(date.format(new Date(m.arriveMs)))).append(',')
               .append(csv(time.format(new Date(m.arriveMs)))).append(',')
               .append(m.stopped ? csv(time.format(new Date(m.departMs))) : "").append(',')
               .append(m.stopped ? "YES" : "NO").append(',')
               .append(String.format(Locale.UK, "%.6f", m.lat)).append(',')
-              .append(String.format(Locale.UK, "%.6f", m.lon)).append('\n');
+              .append(String.format(Locale.UK, "%.6f", m.lon)).append(',')
+              .append(elevation(recorder.elevationAt(m.arriveMs))).append('\n');
         }
 
         try (FileOutputStream fos = new FileOutputStream(out)) {
@@ -641,6 +647,18 @@ public final class GpxSession {
         }
         Log.d(TAG, "csv written " + out.getName() + " (" + sb.length() + " chars)");
         return out;
+    }
+
+    /** A metadata row of the one CSV table: kind and value, then the other columns empty. */
+    private static void csvRow(StringBuilder sb, String type, String value) {
+        sb.append(csv(type)).append(',').append(csv(value));
+        for (int i = 2; i < 11; i++) sb.append(',');
+        sb.append('\n');
+    }
+
+    /** Metres to one decimal for the CSV, or empty when the fix carried no height. */
+    private static String elevation(double e) {
+        return Double.isNaN(e) ? "" : String.format(Locale.UK, "%.1f", e);
     }
 
     /** The same CSV, written into a folder the user chose instead of app storage. */

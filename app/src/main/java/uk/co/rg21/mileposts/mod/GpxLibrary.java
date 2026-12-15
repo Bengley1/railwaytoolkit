@@ -1137,14 +1137,23 @@ public final class GpxLibrary {
         set.put("Start location", start);
         set.put("End location", end);
         StringBuilder out = new StringBuilder(text.length() + 64);
+        // One table now: the metadata rows are the first rows of it. Those are the rows whose
+        // first field is one of the keys; the ELR and mark rows after them are left alone.
+        // A file in the old layout keeps its old layout when edited.
+        boolean table = lines.length > 0 && lines[0].startsWith("Type,Name,");
+        String pad = "";
+        if (table) for (int i = 0; i < 9; i++) pad += ',';   // the empty columns after the value
         boolean header = true;
         for (int i = 0; i < lines.length; i++) {
             String l = lines[i];
-            if (l.trim().isEmpty()) header = false;       // the header ends at the blank line
+            if (l.trim().isEmpty() || l.startsWith("ELR,") || l.startsWith("stop,")
+                    || l.startsWith("station,") || l.startsWith("junction,")) {
+                header = false;                           // the data rows have begun
+            }
             if (header) {
                 int comma = l.indexOf(',');
                 String key = comma > 0 ? l.substring(0, comma) : l;
-                if (set.containsKey(key)) l = key + "," + csvField(set.get(key));
+                if (set.containsKey(key)) l = key + "," + csvField(set.get(key)) + pad;
             }
             out.append(l);
             if (i < lines.length - 1) out.append('\n');
