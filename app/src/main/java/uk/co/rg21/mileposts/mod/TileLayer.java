@@ -71,6 +71,8 @@ public final class TileLayer {
             new java.util.concurrent.atomic.AtomicInteger();
     private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
     private volatile Runnable onLoaded;
+    /** The canvas transform for this frame (tilt and rotation), for working out tile screen size. */
+    private final android.graphics.Matrix viewMatrix = new android.graphics.Matrix();
     private int lastZ = -1;
     private int lastDrawCount = 0;
 
@@ -201,6 +203,10 @@ public final class TileLayer {
                      boolean tiltOn, float boxMinX, float boxMinY,
                      float boxMaxX, float boxMaxY) {
         if (mpp <= 0) return;
+        // Tiles are drawn in flat screen coordinates and the canvas transform (tilt, rotation,
+        // heading offset) is what compresses the far field. Reading it here tells us how many
+        // pixels each tile will actually occupy.
+        canvas.getMatrix(viewMatrix);
 
         // The area to draw. Tilted, it is the box the view actually covers, handed down
         // from the transform itself; flat, it is the screen plus a margin for the rotation.
@@ -312,8 +318,27 @@ public final class TileLayer {
                     if (Math.max(Math.abs(dx), Math.abs(dy)) != r) continue;
                     int tx = midTx + dx, ty = midTy + dy;
                     if (tx < x0 || tx > x1 || ty < y0 || ty > y1) continue;
-                    int lz = drawZ;
-                    int lx = tx, ly = ty;
+                    // A tile compressed to fewer than half its pixels on screen does not
+                    // need its own level: the ancestor that still covers those pixels is
+                    // requested instead, shared by all the fine tiles in it.
+                    float[] sb = screenBox(viewMatrix, projection, drawZ, tx, ty,
+                            centreX, centreY, mpp, w, h);
+                    if (sb == null) continue;
+                    // Only tiles that will actually be seen: the flat bounding box of the
+                    // tilted view is far larger than the screen itself, and asking for all
+                    // of it filled the cache with tiles nobody can see.
+                    if (sb[2] < -8f || sb[0] > w + 8f || sb[3] < -8f || sb[1] > h + 8f) continue;
+                    int s = shiftFor(Math.max(sb[2] - sb[0], sb[3] - sb[1]));
+                    int lz = drawZ - s, lx = tx, ly = ty;
+                    if (s > 0) {
+                        lx = tx >> s;
+                        ly = ty >> s;
+                        if (lz < 3) {
+                            lz = drawZ;
+                            lx = tx;
+                            ly = ty;
+                        }
+                    }
                     if (cache.get(key(lz, lx, ly)) != null) continue;
                     if (pending.contains(key(lz, lx, ly))) continue;
                     request(lz, lx, ly);
@@ -325,6 +350,7 @@ public final class TileLayer {
         int drawn = 0;
         int requested = queued;
         java.util.HashSet<String> drawnCoarse = new java.util.HashSet<>();
+        int fineCount = 0, coarseCount = 0;
 
         for (int tx = x0; tx <= x1; tx++) {
             for (int ty = y0; ty <= y1; ty++) {
@@ -349,23 +375,22 @@ public final class TileLayer {
                 // the area that can be seen, worked out from the transform itself
                 if (right < minPx || left > maxPx || bottom < minPy || top > maxPy) continue;
 
-                // Full detail everywhere the view reaches: any level split showed as a band
-                // of soft imagery partway up the screen.
-                int wantShift = 0;
-                int levelZ = drawZ;
-                int levelX = tx, levelY = ty;
-                Bitmap bmp = cache.get(key(levelZ, levelX, levelY));
-                // A missing tile falls back to its nearest cached ancestor, stretched to
-                // fit the same square. That way there is never a hole in the imagery: the
-                // coarse levels are few, cheap and stay in cache, so something is always
-                // there to draw.
-                int shift = wantShift;
-                Bitmap draw = bmp;
+                // What the canvas transform (tilt and rotation) does to this tile's quad:
+                // if it misses the screen, drawing and requesting it is wasted.
+                float[] mb = mappedBox(viewMatrix, p0, p1, p2, p3);
+                if (mb[2] < -8f || mb[0] > w + 8f || mb[3] < -8f || mb[1] > h + 8f) continue;
+                // A far-field tile may be squeezed to a few pixels by the tilt, so its own
+                // level has more detail than can be seen. Start at the nearest coarser level
+                // that still covers those pixels; a missing ancestor falls back further
+                // upwards, so there is never a hole in the imagery.
+                int shift = shiftFor(Math.max(mb[2] - mb[0], mb[3] - mb[1]));
+                if (shift == 0) fineCount++; else coarseCount++;
+                Bitmap draw = null;
                 while (draw == null && shift < 6) {
-                    shift++;
                     int az = drawZ - shift;
                     if (az < 3) break;
                     draw = cache.get(key(az, tx >> shift, ty >> shift));
+                    if (draw == null) shift++;
                 }
                 if (draw == null) continue;
                 float[] src;
@@ -391,10 +416,58 @@ public final class TileLayer {
         // for tiles instead of blanking the map
         if (z != lastZ || Math.abs(drawn - lastDrawCount) > 6) {
             android.util.Log.d("Tiles", "z=" + drawZ + " drawn=" + drawn
+                    + " fine=" + fineCount + " coarse=" + coarseCount
+                    + " cacheK=" + (cache.size() / 1024) + " maxK=" + (cache.maxSize() / 1024)
                     + " requested=" + requested);
             if (drawZ == z) lastZ = z;
             lastDrawCount = drawn;
         }
+    }
+
+    /**
+     * How many levels down a tile can be drawn at and still cover the pixels it occupies.
+     * 0 when the tile is shown at 128 px or more, rising to 5 for a few pixels.
+     */
+    private static int shiftFor(float screenPx) {
+        if (!(screenPx > 0f) || screenPx >= 128f) return 0;
+        int s = 0;
+        float size = 256f;
+        while (s < 5 && size / 2f >= screenPx) {
+            size /= 2f;
+            s++;
+        }
+        return s;
+    }
+
+    /** Bounding box {minX, minY, maxX, maxY} of a tile's quad after the canvas transform. */
+    private static float[] mappedBox(android.graphics.Matrix vm, float[] p0, float[] p1,
+                                     float[] p2, float[] p3) {
+        float[] pts = {p0[0], p0[1], p1[0], p1[1], p2[0], p2[1], p3[0], p3[1]};
+        vm.mapPoints(pts);
+        float minX = Float.MAX_VALUE, maxX = -Float.MAX_VALUE;
+        float minY = Float.MAX_VALUE, maxY = -Float.MAX_VALUE;
+        for (int i = 0; i < 8; i += 2) {
+            if (pts[i] < minX) minX = pts[i];
+            if (pts[i] > maxX) maxX = pts[i];
+            if (pts[i + 1] < minY) minY = pts[i + 1];
+            if (pts[i + 1] > maxY) maxY = pts[i + 1];
+        }
+        return new float[]{minX, minY, maxX, maxY};
+    }
+
+    /** The same, worked out from the tile's geography (used before the tile is drawn). */
+    private float[] screenBox(android.graphics.Matrix vm, String projection, int z, int tx,
+                              int ty, float centreX, float centreY, float mpp, int w, int h) {
+        double[] tl = tileToLatLon(tx, ty, z);
+        double[] tr = tileToLatLon(tx + 1, ty, z);
+        double[] br = tileToLatLon(tx + 1, ty + 1, z);
+        double[] bl = tileToLatLon(tx, ty + 1, z);
+        float[] p0 = toScreen(projection, tl[1], tl[0], centreX, centreY, mpp, w, h);
+        float[] p1 = toScreen(projection, tr[1], tr[0], centreX, centreY, mpp, w, h);
+        float[] p2 = toScreen(projection, br[1], br[0], centreX, centreY, mpp, w, h);
+        float[] p3 = toScreen(projection, bl[1], bl[0], centreX, centreY, mpp, w, h);
+        if (p0 == null || p1 == null || p2 == null || p3 == null) return null;
+        return mappedBox(vm, p0, p1, p2, p3);
     }
 
     private static String key(int z, int x, int y) {
