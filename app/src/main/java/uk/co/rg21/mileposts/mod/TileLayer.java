@@ -36,12 +36,18 @@ public final class TileLayer {
     // 1024-entry cache the visible set no longer fitted, so tiles were evicted and
     // re-requested every frame, which showed up as constant flicker.
     /**
-     * The tile cache. This has to stay modest: tiles are decoded natively, and running the
-     * process out of memory does not raise an OutOfMemoryError that can be caught -
-     * allocator failure aborts the process outright. At 16 bits a tile is about 131 kB, so
-     * this is around 1,000 of them, which covers the view and its neighbourhood.
+     * The memory cache is a share of the heap rather than a fixed size. 128 MB was nearly
+     * all of this phone's Java heap (138 MB), which is what the low-memory killer reacted
+     * to; half the heap, capped at 64 MB, still holds the visible tilted view - a few
+     * hundred tiles at the close zooms - while leaving room for everything else. Tiles
+     * evicted here are still on disk and are read back from there.
      */
-    private static final int CACHE_BYTES = 128 * 1024 * 1024;
+    private static final long MIN_CACHE_BYTES = 24L * 1024 * 1024;
+    private static final long MAX_CACHE_BYTES = 64L * 1024 * 1024;
+    /** Disk cache cap; least-recently-read tiles are deleted beyond it. */
+    private static final long DISK_CAP_BYTES = 1024L * 1024 * 1024;
+    /** New tiles written before the disk size is checked again. */
+    private static final int PRUNE_EVERY_WRITES = 50;
     /** Within this distance of the train, full detail; beyond it, the coarse level. */
     /** Levels down for the far field, where the tilt compresses the ground to nothing. */
     /**
@@ -54,16 +60,15 @@ public final class TileLayer {
     static {
         TILE_OPTS.inPreferredConfig = Bitmap.Config.RGB_565;
     }
-    private final LruCache<String, Bitmap> cache =
-            new LruCache<String, Bitmap>(CACHE_BYTES) {
-                @Override
-                protected int sizeOf(String key, Bitmap value) {
-                    return value.getByteCount();
-                }
-            };
+    private final int cacheBytes;
+    private final LruCache<String, Bitmap> cache;
     private final Set<String> pending = new HashSet<String>();
     private final ExecutorService pool = Executors.newFixedThreadPool(6);
     private final File dir;
+    private final java.util.concurrent.atomic.AtomicBoolean pruning =
+            new java.util.concurrent.atomic.AtomicBoolean();
+    private final java.util.concurrent.atomic.AtomicInteger writesSincePrune =
+            new java.util.concurrent.atomic.AtomicInteger();
     private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
     private volatile Runnable onLoaded;
     private int lastZ = -1;
@@ -72,6 +77,17 @@ public final class TileLayer {
     public TileLayer(File cacheDir) {
         dir = new File(cacheDir, "tiles");
         if (!dir.exists()) dir.mkdirs();
+        long heap = Runtime.getRuntime().maxMemory();
+        cacheBytes = (int) Math.max(MIN_CACHE_BYTES, Math.min(MAX_CACHE_BYTES, heap / 2));
+        cache = new LruCache<String, Bitmap>(cacheBytes) {
+            @Override
+            protected int sizeOf(String key, Bitmap value) {
+                return value.getByteCount();
+            }
+        };
+        android.util.Log.d("Tiles", "memory cache " + (cacheBytes >> 20) + " MB (heap "
+                + (heap >> 20) + " MB), disk cap " + (DISK_CAP_BYTES >> 20) + " MB");
+        pruneDiskIfNeeded();
     }
 
     public void setOnLoaded(Runnable r) {
@@ -91,6 +107,69 @@ public final class TileLayer {
      */
     public void trimTo(int bytes) {
         cache.resize(bytes <= 0 ? 1 : bytes);
+    }
+
+    /** Let the cache grow back to its budget after a low-memory trim. */
+    public void restoreMemory() {
+        if (cache.maxSize() < cacheBytes) cache.resize(cacheBytes);
+    }
+
+    /**
+     * Keep the disk cache under its cap, dropping the least recently read tiles.
+     *
+     * <p>Nothing used to delete these, so the folder grew with every journey. Deletion runs
+     * in the download pool, never on the drawing thread, and only one pass runs at a time.
+     */
+    private void pruneDiskIfNeeded() {
+        if (!pruning.compareAndSet(false, true)) return;
+        try {
+            pool.execute(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        pruneDisk();
+                    } finally {
+                        pruning.set(false);
+                    }
+                }
+            });
+        } catch (Exception e) {
+            pruning.set(false);
+        }
+    }
+
+    /** A tile file's size and time, taken once so sorting cannot see them change. */
+    private static final class DiskEntry {
+        final File file;
+        final long at, len;
+        DiskEntry(File f) { file = f; at = f.lastModified(); len = f.length(); }
+    }
+
+    private void pruneDisk() {
+        File[] files = dir.listFiles();
+        if (files == null || files.length == 0) return;
+        java.util.ArrayList<DiskEntry> list = new java.util.ArrayList<>(files.length);
+        long total = 0;
+        for (File f : files) {
+            DiskEntry e = new DiskEntry(f);
+            list.add(e);
+            total += e.len;
+        }
+        if (total <= DISK_CAP_BYTES) return;
+        // A tile being read or written has its timestamp changed by another thread; sorting
+        // on the live value made the comparator inconsistent and TimSort threw.
+        list.sort((a, b) -> Long.compare(a.at, b.at));
+        long target = DISK_CAP_BYTES * 8 / 10;
+        int removed = 0;
+        for (DiskEntry e : list) {
+            if (total <= target) break;
+            if (e.file.delete()) {
+                total -= e.len;
+                removed++;
+            }
+        }
+        android.util.Log.d("Tiles", "disk cache " + (total >> 20) + " MB after pruning "
+                + removed + " tiles");
     }
 
     public void draw(Canvas canvas, String projection, float centreX, float centreY,
@@ -341,6 +420,10 @@ public final class TileLayer {
                 File f = new File(dir, k.replace('/', '_') + ".png");
                 if (f.exists()) {
                     bmp = BitmapFactory.decodeFile(f.getAbsolutePath(), TILE_OPTS);
+                    if (bmp != null) {
+                        //noinspection ResultOfMethodCallIgnored
+                        f.setLastModified(System.currentTimeMillis());   // recently used
+                    }
                 }
                 if (bmp == null) {
                     try {
@@ -362,6 +445,12 @@ public final class TileLayer {
                                 FileOutputStream out = new FileOutputStream(f);
                                 out.write(data);
                                 out.close();
+                                //noinspection ResultOfMethodCallIgnored
+                                f.setLastModified(System.currentTimeMillis());
+                                if (writesSincePrune.incrementAndGet() >= PRUNE_EVERY_WRITES) {
+                                    writesSincePrune.set(0);
+                                    pruneDiskIfNeeded();
+                                }
                             } catch (Exception ignored) {
                             }
                         }

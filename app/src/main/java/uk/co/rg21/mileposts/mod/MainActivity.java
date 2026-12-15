@@ -3599,6 +3599,9 @@ public class MainActivity extends Activity implements LocationListener {
             loadData();
         }
         applyOptions();
+        // A low-memory trim may have shrunk the tile cache; the screen being in front
+        // again means it may have its share back.
+        if (mapView != null) mapView.restoreTileMemory();
         if (RouteHolder.route != null) applyRoute();
         startLocation();
     }

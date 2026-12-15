@@ -979,6 +979,11 @@ public class MapView extends View {
         }
     }
 
+    /** The screen is in front again: let the tile cache grow back to its budget. */
+    public void restoreTileMemory() {
+        if (tiles != null) tiles.restoreMemory();
+    }
+
     public void setSatellite(boolean on) {
         android.util.Log.d("Tiles", "setSatellite " + on);
         satellite = on;
