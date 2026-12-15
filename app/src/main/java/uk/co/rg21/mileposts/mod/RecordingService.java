@@ -286,6 +286,7 @@ public class RecordingService extends Service implements LocationListener {
             s.recorder.attach(this);
             // which stop this is, so the screen files this file and not an older one
             s.recorder.stopId = intent.getStringExtra("stopId");
+            rememberPlaceNames(s, intent.getStringExtra("from"), intent.getStringExtra("to"));
             s.recorder.setDetails(intent.getStringExtra("headcode"),
                     intent.getStringExtra("loco1"), intent.getStringExtra("loco2"),
                     intent.getStringExtra("from"), intent.getStringExtra("to"));
@@ -386,14 +387,47 @@ public class RecordingService extends Service implements LocationListener {
      * "20261205 2056 - Ardwick to Crewe - 3Q81 - 37425": the name the file is known by.
      * Built here because the service owns the recording, and the screen only asks for it.
      */
-    private static String baseNameFor(GpxSession s) {
+    /**
+     * The automatic name for a place, or the name the driver gave that place before.
+     * Matches on the place named (the station or junction) and on the fix position.
+     */
+    private String namedWithAlias(GpxSession s, float x, float y, String automatic) {
+        float[] pc = s.placeCoordNear(x, y);
+        float px = pc == null ? Float.NaN : pc[0];
+        float py = pc == null ? Float.NaN : pc[1];
+        return PlaceAlias.nameAt(this, px, py, x, y, automatic);
+    }
+
+    /**
+     * A From or To the driver changed from the automatic name becomes the name for that
+     * place from now on: remembered by its position, and used when a later recording starts
+     * or ends within 50 m of it.
+     */
+    private void rememberPlaceNames(GpxSession s, String from, String to) {
+        if (from != null && !from.isEmpty() && !from.equals(s.recorder.startPlace)
+                && !Float.isNaN(s.firstX)) {
+            float[] pc = s.placeCoordNear(s.firstX, s.firstY);
+            if (pc != null) PlaceAlias.remember(this, pc[0], pc[1], from);
+            else PlaceAlias.remember(this, s.firstX, s.firstY, from);
+        }
+        if (to != null && !to.isEmpty() && !to.equals(s.recorder.endPlace)
+                && !Float.isNaN(s.lastX)) {
+            float[] pc = s.placeCoordNear(s.lastX, s.lastY);
+            if (pc != null) PlaceAlias.remember(this, pc[0], pc[1], to);
+            else PlaceAlias.remember(this, s.lastX, s.lastY, to);
+        }
+    }
+
+    private String baseNameFor(GpxSession s) {
         java.text.SimpleDateFormat df =
                 new java.text.SimpleDateFormat("yyyyMMdd HHmm", java.util.Locale.UK);
         String when = df.format(new java.util.Date(s.recorder.startMs()));
         String from = s.recorder.startPlace == null || s.recorder.startPlace.isEmpty()
-                ? s.startPlaceName() : s.recorder.startPlace;
+                ? namedWithAlias(s, s.firstX, s.firstY, s.startPlaceName())
+                : s.recorder.startPlace;
         String to = s.recorder.endPlace == null || s.recorder.endPlace.isEmpty()
-                ? s.endPlaceName() : s.recorder.endPlace;
+                ? namedWithAlias(s, s.lastX, s.lastY, s.endPlaceName())
+                : s.recorder.endPlace;
         if (from == null || from.isEmpty()) from = "Start";
         if (to == null || to.isEmpty()) to = "End";
         String locos = s.recorder.loco1 == null ? "" : s.recorder.loco1;
@@ -486,10 +520,16 @@ public class RecordingService extends Service implements LocationListener {
             lastPlaceMs = nowMs;
             if (session.recorder.startPlace == null || session.recorder.startPlace.isEmpty()) {
                 String sp = session.startPlaceName();
-                if (sp != null && !sp.isEmpty()) session.recorder.startPlace = sp;
+                if (sp != null && !sp.isEmpty()) {
+                    session.recorder.startPlace =
+                            namedWithAlias(session, session.firstX, session.firstY, sp);
+                }
             }
             String ep = session.endPlaceName();
-            if (ep != null && !ep.isEmpty()) session.recorder.endPlace = ep;
+            if (ep != null && !ep.isEmpty()) {
+                session.recorder.endPlace =
+                        namedWithAlias(session, session.lastX, session.lastY, ep);
+            }
         }
         if (nowMs - lastPublishMs > 1000L) {
             lastPublishMs = nowMs;

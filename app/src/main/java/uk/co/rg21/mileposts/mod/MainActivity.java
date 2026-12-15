@@ -1522,6 +1522,8 @@ public class MainActivity extends Activity implements LocationListener {
     /** Distance and time of the recording in progress, shown under the buttons. */
     private android.widget.TextView gpxStats;
     private boolean gpxStatsTicking;
+    /** Whether the options menu was last built with a recording running. */
+    private boolean gpxMenuRecording;
     private android.widget.Button gpxStopBtn;
     private final java.util.HashSet<String> gpxPlacesSeen = new java.util.HashSet<>();
     private float gpxFirstX = Float.NaN, gpxFirstY = Float.NaN;
@@ -3893,6 +3895,7 @@ public class MainActivity extends Activity implements LocationListener {
             return;
         }
         gpxPlacesSeen.clear();
+        clearRecordingDetails();          // a new journey starts with a blank form
 
         android.content.Intent i = new android.content.Intent(this, RecordingService.class)
                 .putExtra("action", RecordingService.ACTION_START)
@@ -4015,19 +4018,24 @@ public class MainActivity extends Activity implements LocationListener {
 
         // Where the recording begins and ends, filled in from what the app worked out and
         // editable: a place name is the one part of the title only the driver can be sure of.
-        final android.widget.EditText from =
-                gpxField(box, "From", "e.g. Crewe", rec.startPlace());
-        final android.widget.EditText to =
-                gpxField(box, "To", "e.g. Stafford", rec.endPlace());
+        // Anything entered while recording is filled in here, so the driver confirms it
+        // rather than typing it in again; the places fall back to what the app worked out.
+        final String autoFrom = rec.startPlace() == null ? "" : rec.startPlace().trim();
+        final String autoTo = rec.endPlace() == null ? "" : rec.endPlace().trim();
+        String savedFrom = prefs.getString("recFrom", "").trim();
+        String savedTo = prefs.getString("recTo", "").trim();
+        final android.widget.EditText from = gpxField(box, "From", "e.g. Crewe",
+                savedFrom.isEmpty() ? autoFrom : savedFrom);
+        final android.widget.EditText to = gpxField(box, "To", "e.g. Stafford",
+                savedTo.isEmpty() ? autoTo : savedTo);
 
         // A shift can carry more than one headcode: the box can be added to as often as
         // needed, and the recording keeps them all.
-        final java.util.ArrayList<android.widget.EditText> heads =
-                new java.util.ArrayList<>();
         LinearLayout headBox = new LinearLayout(this);
         headBox.setOrientation(LinearLayout.VERTICAL);
         box.addView(headBox);
-        heads.add(gpxField(headBox, "Headcode", "1Q47"));
+        final java.util.ArrayList<android.widget.EditText> heads =
+                headFields(headBox, prefs.getString("recHead", ""));
 
         android.widget.Button addHead = new android.widget.Button(this);
         addHead.setText("Add another headcode");
@@ -4038,8 +4046,10 @@ public class MainActivity extends Activity implements LocationListener {
         });
         box.addView(addHead);
 
-        final android.widget.EditText l1 = gpxField(box, "Traction", "43303");
-        final android.widget.EditText l2 = gpxField(box, "Second locomotive", "optional");
+        final android.widget.EditText l1 = gpxField(box, "Traction", "43303",
+                prefs.getString("recLoco1", ""));
+        final android.widget.EditText l2 = gpxField(box, "Second locomotive", "optional",
+                prefs.getString("recLoco2", ""));
 
         android.widget.TextView note = new android.widget.TextView(this);
         note.setText(gpxDestinationNote());
@@ -4063,13 +4073,126 @@ public class MainActivity extends Activity implements LocationListener {
                             l2.getText().toString().trim(),
                             from.getText().toString().trim(),
                             to.getText().toString().trim());
+                    clearRecordingDetails();
                 })
                 .setNegativeButton("Discard", (d, w) -> {
                     sendRec(RecordingService.ACTION_DISCARD);   // stop, and write nothing
+                    clearRecordingDetails();
                     resetGpxButtons();
                 })
                 .setCancelable(false)
                 .show();
+    }
+
+    /**
+     * Pre-enter the details normally asked for when stopping, while recording continues.
+     *
+     * <p>Stored in the screen's preferences, not the session: the recorder is another
+     * process, and the details only need to survive until the stop dialog fills them in
+     * (and the screen being recreated in the meantime). Cleared when a recording starts and
+     * after the stop dialog is answered, so a later journey does not inherit them.
+     */
+    private void showRecordingDetails() {
+        if (!rec.isRecording()) {
+            showMessage("No recording is in progress");
+            return;
+        }
+
+        float dp = getResources().getDisplayMetrics().density;
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding((int) (20 * dp), (int) (16 * dp), (int) (20 * dp), (int) (4 * dp));
+
+        android.widget.TextView title = new android.widget.TextView(this);
+        title.setText("Recording details");
+        title.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 22f);
+        title.setTextColor(0xFFEDEFF2);
+        box.addView(title);
+
+        android.widget.TextView sub = new android.widget.TextView(this);
+        sub.setText(rec.pointCount() + " points  \u00b7  "
+                + GpxRecorder.local(rec.startMs())
+                + "\nSaved now and filled in when you stop. The recording continues.");
+        sub.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f);
+        sub.setTextColor(0xFF9AA1A8);
+        sub.setPadding(0, (int) (2 * dp), 0, (int) (14 * dp));
+        box.addView(sub);
+
+        final String autoFrom = rec.startPlace() == null ? "" : rec.startPlace().trim();
+        String savedFrom = prefs.getString("recFrom", "").trim();
+        String savedTo = prefs.getString("recTo", "").trim();
+        final android.widget.EditText from = gpxField(box, "From", "e.g. Crewe",
+                savedFrom.isEmpty() ? autoFrom : savedFrom);
+        // The current place is not the destination: leave To blank unless the driver has
+        // already typed one, and let the stop dialog fill in where the recording ended.
+        final android.widget.EditText to = gpxField(box, "To", "blank = where you finish",
+                savedTo);
+
+        LinearLayout headBox = new LinearLayout(this);
+        headBox.setOrientation(LinearLayout.VERTICAL);
+        box.addView(headBox);
+        final java.util.ArrayList<android.widget.EditText> heads =
+                headFields(headBox, prefs.getString("recHead", ""));
+
+        android.widget.Button addHead = new android.widget.Button(this);
+        addHead.setText("Add another headcode");
+        addHead.setOnClickListener(v -> {
+            android.widget.EditText extra = gpxField(headBox, "Headcode", "3Q99");
+            heads.add(extra);
+            extra.requestFocus();
+        });
+        box.addView(addHead);
+
+        final android.widget.EditText l1 = gpxField(box, "Traction", "43303",
+                prefs.getString("recLoco1", ""));
+        final android.widget.EditText l2 = gpxField(box, "Second locomotive", "optional",
+                prefs.getString("recLoco2", ""));
+
+        new android.app.AlertDialog.Builder(this)
+                .setView(box)
+                .setPositiveButton("Save", (d, w) -> {
+                    StringBuilder codes = new StringBuilder();
+                    for (android.widget.EditText e : heads) {
+                        String c = e.getText().toString().trim();
+                        if (c.isEmpty()) continue;
+                        if (codes.length() > 0) codes.append(", ");
+                        codes.append(c);
+                    }
+                    // A From left as the app named it is not stored, so the stop dialog reads
+                    // the same start the app worked out. To is only what was typed here; left
+                    // blank, the stop dialog fills in where the recording ended.
+                    String fromText = from.getText().toString().trim();
+                    prefs.edit()
+                            .putString("recHead", codes.toString())
+                            .putString("recLoco1", l1.getText().toString().trim())
+                            .putString("recLoco2", l2.getText().toString().trim())
+                            .putString("recFrom", fromText.equals(autoFrom) ? "" : fromText)
+                            .putString("recTo", to.getText().toString().trim())
+                            .apply();
+                    showMessage("Details saved - they will be filled in when you stop.");
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    /** Headcode boxes for a details form, one per saved code, or one blank. */
+    private java.util.ArrayList<android.widget.EditText> headFields(
+            LinearLayout headBox, String saved) {
+        java.util.ArrayList<android.widget.EditText> heads = new java.util.ArrayList<>();
+        if (saved != null && !saved.trim().isEmpty()) {
+            for (String part : saved.split(",")) {
+                String c = part.trim();
+                if (!c.isEmpty()) heads.add(gpxField(headBox, "Headcode", "1Q47", c));
+            }
+        }
+        if (heads.isEmpty()) heads.add(gpxField(headBox, "Headcode", "1Q47"));
+        return heads;
+    }
+
+    /** Forget the details pre-entered for the recording. */
+    private void clearRecordingDetails() {
+        prefs.edit().remove("recHead").remove("recLoco1").remove("recLoco2")
+                .remove("recFrom").remove("recTo").apply();
     }
 
     /** Where this recording will land, in the words of the setting that chose it. */
@@ -4478,6 +4601,10 @@ public class MainActivity extends Activity implements LocationListener {
         if (gpxBtn == null) return;
         boolean recording = rec.isRecording();
         boolean paused = rec.isPaused();
+        if (recording != gpxMenuRecording) {
+            gpxMenuRecording = recording;
+            invalidateOptionsMenu();
+        }
 
         gpxBtn.setState(!recording ? RecButton.IDLE
                 : paused ? RecButton.PAUSED : RecButton.RECORDING);
@@ -7800,6 +7927,7 @@ public class MainActivity extends Activity implements LocationListener {
         if (DEPARTURES_ENABLED) menu.add(0, 16, 6, "Departures\u2026");
         if (mapMode) menu.add(0, 40, 4, "Calibrate line…");
         menu.add(0, 30, 4, "Statistics");
+        if (rec.isRecording()) menu.add(0, 42, 4, "Recording details\u2026");
         menu.add(0, 2, 4, "Settings");
         menu.add(0, 41, 7, "Save app log (last 12 h)");
         return true;
@@ -7816,6 +7944,10 @@ public class MainActivity extends Activity implements LocationListener {
         }
         if (item.getItemId() == 40) {
             showCalibrateLine();
+            return true;
+        }
+        if (item.getItemId() == 42) {
+            showRecordingDetails();
             return true;
         }
         if (item.getItemId() == 41) {

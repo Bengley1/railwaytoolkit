@@ -719,6 +719,36 @@ public final class GpxSession {
         return best == null ? "" : best;
     }
 
+    /**
+     * Where the place named at (x, y) is: its grid position, or null if there is none.
+     *
+     * <p>The same choice {@link #placeNameNear} makes, so the remembered name can be filed
+     * against the place itself rather than against one particular GPS fix.
+     */
+    public float[] placeCoordNear(float x, float y) {
+        if (data == null || Float.isNaN(x) || Float.isNaN(y)) return null;
+        float[] best = null;
+        float bestD = 8000f;
+        for (RailData.Wpt w : data.wpts) {
+            if (!"G01".equals(w.group)) continue;
+            float d = (float) Math.hypot(w.x - x, w.y - y);
+            if (d < bestD) {
+                bestD = d;
+                best = new float[]{w.x, w.y};
+            }
+        }
+        if (junctions != null) {
+            for (JunctionIndex.Junction j : junctions) {
+                float d = (float) Math.hypot(j.x - x, j.y - y);
+                if (d < bestD) {
+                    bestD = d;
+                    best = new float[]{j.x, j.y};
+                }
+            }
+        }
+        return best;
+    }
+
     private static String clean(String s) {
         if (s == null) return "";
         int i = s.indexOf(" [");
