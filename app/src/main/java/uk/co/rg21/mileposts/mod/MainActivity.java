@@ -847,8 +847,11 @@ public class MainActivity extends Activity implements LocationListener {
         // leave the driver wondering where the night went: saved into Downloads under a name
         // that says what it is.
         new Thread(() -> {
-            if (rec.isRecording()) return;                // a session is running: not stale
-            String recovered = rec.recoverInterrupted();
+            // While a recording runs, its working copy is live and not stale - but copies
+            // left by an earlier run still are. Skipping everything while recording is what
+            // kept three hours of 14 December out of sight until the next launch.
+            String recovered = rec.isRecording()
+                    ? rec.recoverLeftovers() : rec.recoverInterrupted();
             if (recovered == null) return;
             runOnUiThread(() -> android.widget.Toast.makeText(this,
                     "Recovered interrupted recording: " + recovered,
@@ -4161,8 +4164,10 @@ public class MainActivity extends Activity implements LocationListener {
             fileFinishedRecording();
             return;
         }
-        if (attempt > 40) {            // twenty seconds: it is a file write, not a render
-            android.util.Log.w("GpxUi", "no finished file after 20 s");
+        // Two minutes: usually a file write, but after Android has killed the recorder the
+        // service first loads the line data and reads the whole journey back in.
+        if (attempt > 240) {
+            android.util.Log.w("GpxUi", "no finished file after 120 s");
             pendingStopId = null;
             showMessage("The recording was stopped but its file did not appear.");
             return;
@@ -4361,6 +4366,54 @@ public class MainActivity extends Activity implements LocationListener {
         gpxStats.setText(String.format(java.util.Locale.UK, "%s\n%.1f mi", time,
                 rec.miles()));
         gpxStats.setVisibility(View.VISIBLE);
+        checkRecorderRestart();
+        checkRecorderAlive();
+    }
+
+    private long lastRevivePokeMs;
+
+    /**
+     * The recorder publishes its state once a second while fixes arrive. If it has said
+     * nothing for two minutes it may have been killed with nothing bringing it back - or the
+     * train is in a tunnel. Asking the service to revive is harmless if it is alive, so ask.
+     */
+    private void checkRecorderAlive() {
+        if (rec.stateAgeMs() < 120000L) return;
+        long now = System.currentTimeMillis();
+        if (now - lastRevivePokeMs < 60000L) return;
+        lastRevivePokeMs = now;
+        android.util.Log.w("GpxUi", "recorder quiet for " + rec.stateAgeMs() / 1000L
+                + " s: asking it to come back if it has gone");
+        android.content.Intent i = new android.content.Intent(this, RecordingService.class)
+                .putExtra("action", RecordingService.ACTION_START)
+                .putExtra(RecordingService.EXTRA_REVIVE, true)
+                .putExtra(RecordingService.EXTRA_REVIVE_BY, "screen")
+                .putExtra(RecordingService.EXTRA_DATASET, dataset);
+        try {
+            startForegroundService(i);
+        } catch (Exception e) {
+            android.util.Log.w("GpxUi", "could not poke the recorder: " + e);
+        }
+    }
+
+    /** Say, once, that Android stopped the recorder and it carried on - and the gap. */
+    private void checkRecorderRestart() {
+        long at = rec.restartedAtMs();
+        if (at <= 0L || prefs.getLong("restartNoticeFor", 0L) == at) return;
+        prefs.edit().putLong("restartNoticeFor", at).apply();
+        java.text.SimpleDateFormat t =
+                new java.text.SimpleDateFormat("HH:mm", java.util.Locale.UK);
+        long from = rec.gapFromMs();
+        String msg = "Android stopped the recorder"
+                + (from > 0L ? " at " + t.format(new java.util.Date(from)) : "")
+                + " and it restarted at " + t.format(new java.util.Date(at)) + ".\n\n"
+                + "The recording carries on as one journey, including everything before the "
+                + "restart. There are no positions for the gap, which is noted in the file.";
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Recording restarted")
+                .setMessage(msg)
+                .setPositiveButton("OK", null)
+                .show();
     }
 
     /** The record button, drawn in whichever of its three states is current. */
@@ -7748,6 +7801,7 @@ public class MainActivity extends Activity implements LocationListener {
         if (mapMode) menu.add(0, 40, 4, "Calibrate line…");
         menu.add(0, 30, 4, "Statistics");
         menu.add(0, 2, 4, "Settings");
+        menu.add(0, 41, 7, "Save app log (last 12 h)");
         return true;
     }
 
@@ -7762,6 +7816,20 @@ public class MainActivity extends Activity implements LocationListener {
         }
         if (item.getItemId() == 40) {
             showCalibrateLine();
+            return true;
+        }
+        if (item.getItemId() == 41) {
+            // twelve hours of log can be tens of megabytes: not on the UI thread
+            new Thread(() -> {
+                String msg;
+                try {
+                    msg = "Saved to Downloads/Railway Toolkit:\n" + LogKeeper.saveCopy(this);
+                } catch (Exception e) {
+                    msg = "Could not save the log: " + e.getMessage();
+                }
+                final String m = msg;
+                runOnUiThread(() -> showMessage(m));
+            }, "save-log").start();
             return true;
         }
         if (item.getItemId() == 22) {

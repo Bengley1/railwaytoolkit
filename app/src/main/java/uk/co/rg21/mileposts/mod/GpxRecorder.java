@@ -178,11 +178,21 @@ public final class GpxRecorder {
      * file behind.
      */
     private void checkpoint() {
-        Context c = ctx();
-        if (c == null) return;
+        if (replaying) return;      // the copy being replayed is the only copy until it ends
         long now = System.currentTimeMillis();
         if (now - lastCheckpointMs < 15000L) return;
-        lastCheckpointMs = now;
+        writeCheckpoint();
+    }
+
+    /** Write the working copy now, whatever the time since the last one. */
+    public boolean checkpointNow() {
+        return writeCheckpoint();
+    }
+
+    private boolean writeCheckpoint() {
+        Context c = ctx();
+        if (c == null) return false;
+        lastCheckpointMs = System.currentTimeMillis();
         try {
             String gpx = buildGpx("Recording in progress");
             java.io.File dir = c.getFilesDir();
@@ -200,8 +210,106 @@ public final class GpxRecorder {
                 tmp.renameTo(live);
             }
             Log.d(TAG, "checkpoint: " + fixes.size() + " points, " + gpx.length() + " bytes");
+            return live.isFile();
         } catch (Exception e) {
             Log.w(TAG, "checkpoint failed: " + e);
+            return false;
+        }
+    }
+
+    // ----- carrying on after Android kills the recorder ---------------------------
+
+    /** True while an earlier copy is being fed back in: no checkpoints until it is all in. */
+    boolean replaying;
+    /** The working copy that start() moved aside, if there was one. */
+    public java.io.File lastKept;
+    /** When the recording was last brought back after a kill, or 0 if it never was. */
+    public long restartedAtMs;
+    /** Fix indices where a new track segment begins: the first fix after each restart. */
+    private final ArrayList<Integer> breaks = new ArrayList<>();
+
+    /** Begin a new track segment at the next fix: positions stopped here and carry on later. */
+    public void markBreak() {
+        if (fixes.isEmpty()) return;
+        int at = fixes.size();
+        if (breaks.isEmpty() || breaks.get(breaks.size() - 1) != at) breaks.add(at);
+    }
+
+    /** Take the start time from the earlier copy, so the run is timed from its real start. */
+    void restoreStart(long ms) {
+        if (ms <= 0L) return;
+        startMs = ms;
+        if (runningSinceMs > 0L) runningSinceMs = ms;
+    }
+
+    /** One track point read back from a file. */
+    static final class SavedFix {
+        double lat, lon, ele = Double.NaN;
+        long timeMs;
+        float speedMps;
+        /** True for the first point of a track segment after the first. */
+        boolean newSegment;
+    }
+
+    private static final java.util.regex.Pattern TRKPT = java.util.regex.Pattern.compile(
+            "<trkpt lat=\"([-0-9.]+)\" lon=\"([-0-9.]+)\">(?:<ele>([-0-9.]+)</ele>)?"
+                    + "<time>([^<]+)</time>(?:<extensions><speed>([-0-9.]+)</speed>)?");
+
+    /** Read the track points of a working copy this recorder wrote, in order. */
+    static ArrayList<SavedFix> readFixes(java.io.File f) {
+        ArrayList<SavedFix> out = new ArrayList<>();
+        if (f == null || !f.isFile()) return out;
+        String text;
+        try {
+            text = new String(java.nio.file.Files.readAllBytes(f.toPath()),
+                    java.nio.charset.StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            Log.w(TAG, "could not read " + f.getName() + ": " + e);
+            return out;
+        }
+        java.text.SimpleDateFormat iso =
+                new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.UK);
+        iso.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
+        int seg = 0;
+        boolean pendingBreak = false;
+        int nextSeg = text.indexOf("<trkseg>");
+        java.util.regex.Matcher m = TRKPT.matcher(text);
+        while (m.find()) {
+            // every <trkseg> after the first one passed marks a restart
+            while (nextSeg >= 0 && nextSeg < m.start()) {
+                if (seg++ > 0) pendingBreak = true;
+                nextSeg = text.indexOf("<trkseg>", nextSeg + 8);
+            }
+            try {
+                SavedFix s = new SavedFix();
+                s.lat = Double.parseDouble(m.group(1));
+                s.lon = Double.parseDouble(m.group(2));
+                if (m.group(3) != null) s.ele = Double.parseDouble(m.group(3));
+                java.util.Date d = iso.parse(m.group(4));
+                if (d == null) continue;
+                s.timeMs = d.getTime();
+                s.speedMps = m.group(5) == null ? 0f : Float.parseFloat(m.group(5));
+                s.newSegment = pendingBreak && !out.isEmpty();
+                pendingBreak = false;
+                out.add(s);
+            } catch (Exception ignored) {
+                // one unreadable point is not a reason to drop the rest
+            }
+        }
+        return out;
+    }
+
+    /** How many track points a file holds. */
+    static int countFixes(java.io.File f) {
+        if (f == null || !f.isFile()) return 0;
+        try {
+            String text = new String(java.nio.file.Files.readAllBytes(f.toPath()),
+                    java.nio.charset.StandardCharsets.UTF_8);
+            int n = 0, i = 0;
+            while ((i = text.indexOf("<trkpt ", i)) >= 0) { n++; i += 7; }
+            return n;
+        } catch (Exception e) {
+            return Integer.MAX_VALUE;       // unreadable: treat it as precious, never delete
         }
     }
 
@@ -247,6 +355,11 @@ public final class GpxRecorder {
         sb.append("loco2=").append(oneLine(loco2)).append('\n');
         sb.append("startPlace=").append(oneLine(startPlace)).append('\n');
         sb.append("endPlace=").append(oneLine(endPlace)).append('\n');
+        // so the screen can say the recorder was killed and brought back
+        if (isRecording() && restartedAtMs > 0L) {
+            sb.append("restartedAtMs=").append(restartedAtMs).append('\n');
+            sb.append("gapFromMs=").append(lastGapFromMs()).append('\n');
+        }
         // Not while a new recording runs, though: a hand-off still lying here then belongs
         // to an earlier run, and carried forward it was filed as this run's save.
         if (isRecording()) kept.clear();
@@ -328,6 +441,18 @@ public final class GpxRecorder {
      * @return the name it was saved as, or null if there was nothing to recover
      */
     public static String recoverToDownloads(Context c) {
+        return recoverToDownloads(c, true, 0L);
+    }
+
+    /**
+     * The same, choosing what counts as left behind.
+     *
+     * @param includeLive also take the working copy itself; false while a recording runs,
+     *                    when that copy is the one being written
+     * @param minAgeMs    leave interrupted copies younger than this: a restarting recorder
+     *                    may be about to read one back in
+     */
+    public static String recoverToDownloads(Context c, boolean includeLive, long minAgeMs) {
         if (c == null) return null;
         // Interrupted sessions first, then any live working copy: each becomes its own file,
         // because a night split across two recordings is better than a night lost.
@@ -338,10 +463,12 @@ public final class GpxRecorder {
         if (kept != null) {
             java.util.Arrays.sort(kept);
             for (java.io.File k : kept) {
+                if (System.currentTimeMillis() - k.lastModified() < minAgeMs) continue;
                 String saved = copyToDownloads(c, k, "Recovered-" + nameStamp(k) + ".gpx");
                 if (saved != null) last = saved;
             }
         }
+        if (!includeLive) return last;
         java.io.File f = new java.io.File(dir, WORK_FILE);
         if (!f.isFile() || f.length() <= 200) return last;
         String stamp = new java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.UK)
@@ -411,16 +538,21 @@ public final class GpxRecorder {
         // way before this one starts checkpointing over it, or the first checkpoint would
         // destroy the very recording we are trying to save.
         Context c0 = ctx();
+        lastKept = null;
         if (c0 != null) {
             java.io.File live = new java.io.File(c0.getFilesDir(), WORK_FILE);
             if (live.isFile() && live.length() > 200) {
                 java.io.File kept = new java.io.File(c0.getFilesDir(),
                         "interrupted-" + live.lastModified() + ".gpx");
                 if (live.renameTo(kept)) {
+                    lastKept = kept;
                     Log.d(TAG, "kept interrupted recording as " + kept.getName());
                 }
             }
         }
+        breaks.clear();
+        restartedAtMs = 0L;
+        replaying = false;
         // The same recorder serves every recording in the service's process, so the last
         // run's details must not carry into this one's file.
         headcode = "";
@@ -463,12 +595,29 @@ public final class GpxRecorder {
         Log.d(TAG, "resumed");
     }
 
-    /** Remove the working copy: the recording has been saved properly. */
+    /**
+     * Remove the working copy: the recording has been saved properly.
+     *
+     * <p>Only if it holds nothing this recorder does not. When Android had killed the
+     * recorder, the copy on disk was the whole journey and the recorder held nothing, and
+     * deleting it here lost the run. A copy with more points than the recorder is moved
+     * aside instead, and comes back as a recovered file next time the app opens.
+     */
     public void clearWorkingCopy() {
         Context c = ctx();
         if (c == null) return;
         java.io.File live = new java.io.File(c.getFilesDir(), WORK_FILE);
-        if (live.isFile() && live.delete()) {
+        if (!live.isFile()) return;
+        int onDisk = countFixes(live);
+        if (onDisk > fixes.size()) {
+            java.io.File kept = new java.io.File(c.getFilesDir(),
+                    "interrupted-" + live.lastModified() + ".gpx");
+            boolean moved = live.renameTo(kept);
+            Log.w(TAG, "working copy has " + onDisk + " points, recorder " + fixes.size()
+                    + ": kept, not deleted (" + (moved ? kept.getName() : "rename failed") + ")");
+            return;
+        }
+        if (live.delete()) {
             Log.d(TAG, "working copy cleared");
         }
     }
@@ -767,7 +916,17 @@ public final class GpxRecorder {
         // data: 222 bytes a point against 126 in a file from another recorder covering the
         // same route. Speed stays in metres per second, which is the GPX standard and what
         // Google Earth uses; anything wanting mph can convert.
-        for (Fix f : fixes) {
+        // A restart closes one segment and opens the next, so the gap is not drawn as a
+        // straight line and the file itself records where positions stopped.
+        int nextBreak = 0;
+        for (int i = 0; i < fixes.size(); i++) {
+            Fix f = fixes.get(i);
+            while (nextBreak < breaks.size() && breaks.get(nextBreak) <= i) {
+                if (breaks.get(nextBreak) == i && i > 0) {
+                    sb.append("    </trkseg>\n    <trkseg>\n");
+                }
+                nextBreak++;
+            }
             sb.append("<trkpt lat=\"").append(coord(f.lat)).append("\" lon=\"")
               .append(coord(f.lon)).append("\">");
             if (f.hasEle) {
@@ -847,7 +1006,33 @@ public final class GpxRecorder {
         sb.append("Recorded ").append(local(startMs));
         if (endMs > 0L) sb.append(" to ").append(local(endMs));
         sb.append(". ").append(fixes.size()).append(" points.");
+        sb.append(gapNote());
         return sb.toString();
+    }
+
+    /**
+     * " Android stopped the recorder: no positions from 21:54:50 to 21:59:04." for each
+     * restart, or "" when there were none. Also used for the CSV.
+     */
+    public String gapNote() {
+        StringBuilder sb = new StringBuilder();
+        java.text.SimpleDateFormat t =
+                new java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.UK);
+        for (int b : breaks) {
+            if (b <= 0 || b > fixes.size()) continue;
+            String from = t.format(new java.util.Date(fixes.get(b - 1).timeMs));
+            String to = b < fixes.size() ? t.format(new java.util.Date(fixes.get(b).timeMs)) : null;
+            sb.append(" Android stopped the recorder: no positions from ").append(from);
+            sb.append(to == null ? " until it restarted." : " to " + to + ".");
+        }
+        return sb.toString();
+    }
+
+    /** Time of the last fix before the latest restart, or 0. */
+    long lastGapFromMs() {
+        if (breaks.isEmpty()) return 0L;
+        int b = breaks.get(breaks.size() - 1);
+        return b > 0 && b <= fixes.size() ? fixes.get(b - 1).timeMs : 0L;
     }
 
     private static String symbolFor(String kind) {

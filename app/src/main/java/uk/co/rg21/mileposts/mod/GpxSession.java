@@ -194,6 +194,40 @@ public final class GpxSession {
         Log.d(TAG, "session started");
     }
 
+    /**
+     * Carry on a recording Android killed: feed its working copy back in, point by point.
+     *
+     * <p>Every fix goes through {@link #update} again with its own time, so the stations,
+     * junctions, stops and ELR mileages are worked out exactly as they were the first time,
+     * and the run continues as one recording instead of the part before the kill being set
+     * aside where nobody would find it. Call after {@link #start()} and once the line data
+     * is set; the caller deletes the old copy once the new one has been written.
+     *
+     * @return how many points were read back
+     */
+    public synchronized int restoreFrom(java.io.File earlier) {
+        if (data == null || earlier == null) return 0;
+        java.util.ArrayList<GpxRecorder.SavedFix> pts = GpxRecorder.readFixes(earlier);
+        if (pts.isEmpty()) return 0;
+        recorder.replaying = true;
+        try {
+            recorder.restoreStart(pts.get(0).timeMs);
+            for (GpxRecorder.SavedFix p : pts) {
+                if (p.newSegment) recorder.markBreak();      // an earlier restart's gap
+                double[] xy = Projection.toGrid(data.projection, p.lon, p.lat);
+                if (xy == null) continue;
+                float x = (float) xy[0], y = (float) xy[1];
+                update(x, y, p.speedMps, Locator.locateXY(data, x, y), p.timeMs, p.ele);
+            }
+        } finally {
+            recorder.replaying = false;
+        }
+        recorder.markBreak();                                // and this one's
+        Log.d(TAG, "restored " + pts.size() + " points from " + earlier.getName()
+                + " -> " + recorder.pointCount() + " in the recording");
+        return pts.size();
+    }
+
     public void pause() {
         recorder.pause();
     }
@@ -574,6 +608,8 @@ public final class GpxSession {
         sb.append("Start location,").append(csv(startPlace)).append('\n');
         sb.append("End location,").append(csv(endPlace)).append('\n');
         sb.append("Track points,").append(recorder.pointCount()).append('\n');
+        String gaps = recorder.gapNote().trim();
+        if (!gaps.isEmpty()) sb.append("Note,").append(csv(gaps)).append('\n');
         sb.append('\n');
 
         sb.append("Type,Name,ELR,Mileage,Date,Arrive,Depart,Stopped,Latitude,Longitude\n");

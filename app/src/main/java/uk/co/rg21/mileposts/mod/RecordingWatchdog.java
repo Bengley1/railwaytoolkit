@@ -58,11 +58,13 @@ public final class RecordingWatchdog extends BroadcastReceiver {
         }
 
         // The process is alive but not recording, or this is a fresh process after a kill:
-        // start the service, which starts a new session and a new working copy.
-        Log.d(TAG, "watchdog: recording is missing - starting it again");
+        // ask the service to carry the same recording on, reading back what was on disk.
+        Log.d(TAG, "watchdog: recording is missing - bringing it back");
         try {
             Intent start = new Intent(context, RecordingService.class)
                     .putExtra("action", RecordingService.ACTION_START)
+                    .putExtra(RecordingService.EXTRA_REVIVE, true)
+                    .putExtra(RecordingService.EXTRA_REVIVE_BY, "watchdog")
                     .putExtra(RecordingService.EXTRA_DATASET, datasetOf(context));
             context.startForegroundService(start);
         } catch (Exception e) {

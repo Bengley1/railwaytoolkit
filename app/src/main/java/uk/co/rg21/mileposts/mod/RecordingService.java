@@ -51,7 +51,7 @@ public class RecordingService extends Service implements LocationListener {
     private long lastPlaceMs;
     private LocationManager lm;
     private PowerManager.WakeLock lock;
-    private RailData data;
+    private volatile RailData data;
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
@@ -59,32 +59,48 @@ public class RecordingService extends Service implements LocationListener {
         // when the process died, start it again by itself: the phone is in a pocket and the
         // driver will not notice a silent stop, so the only useful behaviour is to carry on.
         // The interrupted file is kept for recovery; the new session records into a new one.
+        boolean wasRecording = getSharedPreferences(PREFS, MODE_PRIVATE)
+                .getBoolean("recActive", false);
         if (intent == null && !GpxSession.active()) {
-            boolean wasRecording = getSharedPreferences(PREFS, MODE_PRIVATE)
-                    .getBoolean("recActive", false);
             if (!wasRecording) {
                 Log.d(TAG, "restarted with no session; stopping");
                 stopSelf();
                 return START_NOT_STICKY;
             }
-            Log.d(TAG, "restarted after a kill while recording: resuming");
-            GpxSession fresh = GpxSession.reset();
-            fresh.recorder.attach(this);
-            fresh.start();
-            startInForeground("Recording (resumed)");
-            acquireLock();
-            startLocationService(null);
-            updateNotification("Recording (resumed)");
+            carryOnAfterKill("Android restarted the service", null);
             return START_STICKY;
         }
         String action = intent == null ? ACTION_START : intent.getStringExtra("action");
+        // The watchdog, or the screen noticing the recorder has gone quiet, asking for the
+        // recording to be brought back. Never a fresh start: with no recording wanted it
+        // stands down, and with one alive it only confirms itself.
+        if (intent != null && intent.getBooleanExtra(EXTRA_REVIVE, false)) {
+            // started as a foreground service, so it must go foreground whatever it decides
+            startInForeground("Recording");
+            if (!wasRecording) {
+                Log.d(TAG, "revive asked for with no recording wanted: standing down");
+                if (!GpxSession.active()) {
+                    stopForeground(STOP_FOREGROUND_REMOVE);
+                    stopSelf();
+                }
+                return START_NOT_STICKY;
+            }
+            if (!GpxSession.active() && !restoring) {
+                carryOnAfterKill("revived by " + intent.getStringExtra(EXTRA_REVIVE_BY), null);
+            } else {
+                GpxSession.get().recorder.publishState(this);
+            }
+            return START_STICKY;
+        }
         if (ACTION_SIM_FIX.equals(action)) {
             GpxSession sim = GpxSession.get();
-            if (sim.recorder.isRecording() && data != null) {
+            if (sim.recorder.isRecording() && data != null && !restoring) {
                 float x = intent.getFloatExtra("x", 0f), y = intent.getFloatExtra("y", 0f);
                 Locator.Pos p = Locator.locateXY(data, x, y);
-                sim.update(x, y, intent.getFloatExtra("speed", 0f), p,
-                        System.currentTimeMillis());
+                synchronized (sim) {
+                    sim.update(x, y, intent.getFloatExtra("speed", 0f), p,
+                            System.currentTimeMillis());
+                }
             }
             return START_STICKY;
         }
@@ -92,9 +108,13 @@ public class RecordingService extends Service implements LocationListener {
         // here was never filed, and then turned up as the NEXT recording's save.
         if (intent != null && ACTION_DISCARD.equals(action)) {
             GpxSession s = GpxSession.get();
-            s.stop();
-            s.recorder.clearWorkingCopy();
-            s.recorder.publishState(this);
+            synchronized (s) {
+                s.stop();
+                s.recorder.attach(this);
+                // keeps the copy if it holds a journey this process never saw
+                s.recorder.clearWorkingCopy();
+                s.recorder.publishState(this);
+            }
             getSharedPreferences(PREFS, MODE_PRIVATE).edit()
                     .putBoolean("recActive", false).apply();
             RecordingWatchdog.cancel(this);
@@ -105,23 +125,20 @@ public class RecordingService extends Service implements LocationListener {
         // The details the driver confirmed in the finish dialog arrive with the stop.
         if (intent != null && ACTION_STOP.equals(action)) {
             GpxSession s = GpxSession.get();
-            // which stop this is, so the screen files this file and not an older one
-            s.recorder.stopId = intent.getStringExtra("stopId");
-            s.recorder.setDetails(intent.getStringExtra("headcode"),
-                    intent.getStringExtra("loco1"), intent.getStringExtra("loco2"),
-                    intent.getStringExtra("from"), intent.getStringExtra("to"));
-            String base = baseNameFor(s);
-            s.stop();
-            s.finaliseToFiles(this, base);       // publishes the finished file's details
-            s.recorder.clearWorkingCopy();
-            // No publishState here: it would rewrite the state file and drop the final* keys
-            // that finaliseToFiles has just written, leaving the screen waiting for a file
-            // that exists.
-            getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-                    .putBoolean("recActive", false).apply();
-            RecordingWatchdog.cancel(this);      // nothing left to bring back
-            updateNotification("Saved " + base);
-            stopSelf();
+            if (restoring) {
+                // still reading the earlier part back in: save once that is done
+                pendingStop = intent;
+                Log.d(TAG, "stop asked for while restoring: will save when restored");
+                return START_STICKY;
+            }
+            if (!s.recorder.isRecording() && wasRecording && hasEarlierCopy()) {
+                // Android killed the recorder and nothing brought it back, so this process
+                // has nothing - the journey is only on disk. Read it back, then save it.
+                // Saving straight away wrote an empty file and deleted the journey.
+                carryOnAfterKill("stop pressed after a kill", intent);
+                return START_STICKY;
+            }
+            finishAndSave(intent);
             return START_NOT_STICKY;
         }
         if (action == null) action = ACTION_START;
@@ -162,10 +179,207 @@ public class RecordingService extends Service implements LocationListener {
         return START_STICKY;
     }
 
+    /** Ask the service to bring a recording back if it has died; harmless if it has not. */
+    public static final String EXTRA_REVIVE = "revive";
+    public static final String EXTRA_REVIVE_BY = "reviveBy";
+
+    /** True while an earlier copy is being read back in; fixes wait until it is done. */
+    private volatile boolean restoring;
+    /** The copy to read back once the line data is loaded. Volatile: set on the main thread,
+     * read by the restore thread. */
+    private volatile java.io.File pendingRestore;
+    /** A stop that arrived while restoring, carried out when the restore finishes. */
+    private volatile Intent pendingStop;
+
+    /** Whether this recording's working copy is on disk to be read back. */
+    private boolean hasEarlierCopy() {
+        java.io.File live = new java.io.File(getFilesDir(), GpxRecorder.WORK_FILE);
+        return live.isFile() && live.length() > 200;
+    }
+
+    /**
+     * Android killed the recorder mid-journey: carry the same recording on.
+     *
+     * <p>This used to start a fresh recording and set the old one aside, to be offered back
+     * only when the app was next opened with nothing recording - which, with the recording
+     * running again, never happened. On 14 December that cost three hours of a four-hour
+     * run: the save at the end held only the 20 minutes after the restart. Now the earlier
+     * part is read back in and the recording continues as one, with a marked gap.
+     *
+     * @param stop a stop to carry out once restored, or null to keep recording
+     */
+    private void carryOnAfterKill(String why, Intent stop) {
+        Log.w(TAG, "recording lost its process (" + why + "): carrying it on");
+        GpxSession fresh = GpxSession.reset();
+        fresh.recorder.attach(this);
+        fresh.start();                                // moves the working copy aside
+        // Only the copy this start has just moved aside belongs to this recording. Any other
+        // interrupted file is an earlier journey waiting to be recovered, and reading it back
+        // in here would attach it to this recording.
+        java.io.File earlier = fresh.recorder.lastKept;
+        pendingRestore = earlier;
+        pendingStop = stop;
+        restoring = earlier != null;
+        if (data != null) prepareSession(fresh);
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean("recActive", true).apply();
+        RecordingWatchdog.arm(this);
+        startInForeground("Recording (restarted)");
+        acquireLock();
+        startLocationService(null);
+        if (!restoring) {
+            // nothing on disk to read back after all
+            if (stop != null) finishAndSave(stop);
+            pendingStop = null;
+        } else if (data != null) {
+            // line data already here (the process survived): restore on a thread anyway,
+            // a long run is thousands of points
+            new Thread(this::finishRestore, "rec-restore").start();
+        }
+        // otherwise the line data loader started above restores once it has loaded
+    }
+
+    /** Give the session the line data, junctions and places: a reset session has none. */
+    private void prepareSession(GpxSession s) {
+        if (data == null) return;
+        s.setData(data);
+        s.setJunctions(JunctionIndex.load(this, data));
+        s.setPlaces(PlaceIndex.load(this, data));
+    }
+
+    /** Read the earlier copy back in, then carry out any stop that was waiting. */
+    private void finishRestore() {
+        GpxSession s = GpxSession.get();
+        java.io.File earlier = pendingRestore;
+        pendingRestore = null;
+        if (earlier != null) {
+            prepareSession(s);
+            int n = s.restoreFrom(earlier);
+            s.recorder.restartedAtMs = System.currentTimeMillis();
+            // Only once the new working copy holds everything is the old one let go of.
+            if (n > 0 && s.recorder.checkpointNow()
+                    && GpxRecorder.countFixes(new java.io.File(getFilesDir(),
+                    GpxRecorder.WORK_FILE)) >= n) {
+                //noinspection ResultOfMethodCallIgnored
+                earlier.delete();
+            } else {
+                Log.w(TAG, "restore of " + earlier.getName() + " incomplete (" + n
+                        + " points): left in place for recovery");
+            }
+            s.recorder.publishState(this);
+        }
+        restoring = false;
+        updateNotification("Recording (restarted at " + new java.text.SimpleDateFormat(
+                "HH:mm", java.util.Locale.UK).format(new java.util.Date()) + ")");
+        final Intent stop = pendingStop;
+        pendingStop = null;
+        if (stop != null) {
+            new android.os.Handler(android.os.Looper.getMainLooper())
+                    .post(() -> finishAndSave(stop));
+        }
+    }
+
+    /** Stop, write the finished files for the screen to file, and stand down. */
+    private void finishAndSave(Intent intent) {
+        GpxSession s = GpxSession.get();
+        String base;
+        synchronized (s) {
+            s.recorder.attach(this);
+            // which stop this is, so the screen files this file and not an older one
+            s.recorder.stopId = intent.getStringExtra("stopId");
+            s.recorder.setDetails(intent.getStringExtra("headcode"),
+                    intent.getStringExtra("loco1"), intent.getStringExtra("loco2"),
+                    intent.getStringExtra("from"), intent.getStringExtra("to"));
+            base = baseNameFor(s);
+            s.stop();
+            // publishes the finished file's details; the working copy is only let go of
+            // once that file exists, and even then never if it holds more than the file
+            if (s.finaliseToFiles(this, base) != null) s.recorder.clearWorkingCopy();
+        }
+        // No publishState here: it would rewrite the state file and drop the final* keys
+        // that finaliseToFiles has just written, leaving the screen waiting for a file
+        // that exists.
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                .putBoolean("recActive", false).apply();
+        RecordingWatchdog.cancel(this);      // nothing left to bring back
+        updateNotification("Saved " + base);
+        stopSelf();
+    }
+
     @Override
     public void onCreate() {
         super.onCreate();
         createChannel();
+        heartbeat.postDelayed(beat, 60000L);
+    }
+
+    // ------------------------------------------------------------------ heartbeat
+
+    private final android.os.Handler heartbeat =
+            new android.os.Handler(android.os.Looper.getMainLooper());
+    private volatile long lastFixMs;
+    private volatile float lastFixAccM = -1f;
+
+    /**
+     * Once a minute, how the recorder and the phone are: for the rolling log, so the minutes
+     * before a kill show what the phone was doing - battery, power saving, memory, GPS.
+     */
+    private final Runnable beat = new Runnable() {
+        @Override
+        public void run() {
+            try {
+                Log.i("RecBeat", status());
+            } catch (Exception ignored) {
+            }
+            heartbeat.postDelayed(this, 60000L);
+        }
+    };
+
+    private String status() {
+        GpxSession s = GpxSession.get();
+        StringBuilder sb = new StringBuilder();
+        sb.append(s.recorder.isRecording() ? (s.recorder.isPaused() ? "paused" : "recording")
+                : "not recording");
+        sb.append(", ").append(s.recorder.pointCount()).append(" points, ")
+          .append(String.format(java.util.Locale.UK, "%.1f mi", s.recorder.miles()));
+        if (restoring) sb.append(", RESTORING");
+        sb.append(", last fix ").append(lastFixMs == 0L ? "never"
+                : ((System.currentTimeMillis() - lastFixMs) / 1000L) + " s ago");
+        if (lastFixAccM >= 0f) sb.append(" ±").append(Math.round(lastFixAccM)).append(" m");
+        sb.append(", data ").append(data == null ? "not loaded" : "loaded");
+        try {
+            android.content.Intent b = registerReceiver(null,
+                    new android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED));
+            if (b != null) {
+                int lvl = b.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1);
+                int scale = b.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 100);
+                int plug = b.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0);
+                int temp = b.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, 0);
+                sb.append(", battery ").append(lvl * 100 / Math.max(1, scale)).append('%')
+                  .append(plug != 0 ? " charging" : "")
+                  .append(String.format(java.util.Locale.UK, " %.1f°C", temp / 10f));
+            }
+        } catch (Exception ignored) {
+        }
+        PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+        if (pm != null) {
+            sb.append(", power saver ").append(pm.isPowerSaveMode() ? "ON" : "off");
+            sb.append(", doze ").append(pm.isDeviceIdleMode() ? "ON" : "off");
+            sb.append(", screen ").append(pm.isInteractive() ? "on" : "off");
+            sb.append(", thermal ").append(pm.getCurrentThermalStatus());
+        }
+        sb.append(", wake lock ").append(lock != null && lock.isHeld() ? "held" : "NOT held");
+        Runtime rt = Runtime.getRuntime();
+        sb.append(", heap ").append((rt.totalMemory() - rt.freeMemory()) >> 20).append('/')
+          .append(rt.maxMemory() >> 20).append(" MB");
+        android.app.ActivityManager am =
+                (android.app.ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
+        if (am != null) {
+            android.app.ActivityManager.MemoryInfo mi = new android.app.ActivityManager.MemoryInfo();
+            am.getMemoryInfo(mi);
+            sb.append(", phone free ").append(mi.availMem >> 20).append(" MB")
+              .append(mi.lowMemory ? " LOW" : "");
+        }
+        return sb.toString();
     }
 
     /**
@@ -212,13 +426,26 @@ public class RecordingService extends Service implements LocationListener {
             new Thread(() -> {
                 try {
                     data = RailData.load(RecordingService.this, dataset);
-                    GpxSession.get().setData(data);
-                    GpxSession.get().setJunctions(JunctionIndex.load(RecordingService.this, data));
-                    GpxSession.get().setPlaces(PlaceIndex.load(RecordingService.this, data));
+                    prepareSession(GpxSession.get());
                     Log.d(TAG, "service loaded " + dataset
                             + " (" + data.wpts.size() + " waypoints)");
                 } catch (Exception e) {
                     Log.d(TAG, "service could not load data: " + e.getMessage());
+                }
+                // A recording carried on after a kill is read back in now the data is here.
+                // If the data would not load, the earlier copy stays on disk for recovery.
+                if (restoring) {
+                    if (data != null) {
+                        finishRestore();
+                    } else {
+                        restoring = false;
+                        final Intent stop = pendingStop;
+                        pendingStop = null;
+                        if (stop != null) {
+                            new android.os.Handler(android.os.Looper.getMainLooper())
+                                    .post(() -> finishAndSave(stop));
+                        }
+                    }
                 }
             }, "rec-data").start();
         }
@@ -226,9 +453,11 @@ public class RecordingService extends Service implements LocationListener {
 
     @Override
     public void onLocationChanged(Location loc) {
+        lastFixMs = System.currentTimeMillis();
+        lastFixAccM = loc.hasAccuracy() ? loc.getAccuracy() : -1f;
         GpxSession session = GpxSession.get();
         session.recorder.attach(this);          // so the working copy can be kept
-        if (!session.recorder.isRecording() || data == null) return;
+        if (!session.recorder.isRecording() || data == null || restoring) return;
 
         double[] xy = Projection.toGrid(data.projection, loc.getLongitude(), loc.getLatitude());
         if (xy == null) return;
@@ -245,7 +474,9 @@ public class RecordingService extends Service implements LocationListener {
         }
         // height, when the fix has one: kept for gradients later
         double ele = loc.hasAltitude() ? loc.getAltitude() : Double.NaN;
-        session.update(x, y, speed, pos, System.currentTimeMillis(), ele);
+        synchronized (session) {
+            session.update(x, y, speed, pos, System.currentTimeMillis(), ele);
+        }
         // Keep the screen's copy of the state current, once a second at most.
         long nowMs = System.currentTimeMillis();
         // The place names the stop dialog offers. They used to be worked out by the screen
@@ -345,6 +576,8 @@ public class RecordingService extends Service implements LocationListener {
     @Override
     public void onDestroy() {
         super.onDestroy();
+        heartbeat.removeCallbacks(beat);
+        Log.i("RecBeat", "service destroyed: " + status());
         if (lm != null) {
             try {
                 lm.removeUpdates(this);

@@ -310,4 +310,30 @@ public final class RecordingMirror {
     public String recoverInterrupted() {
         return GpxRecorder.recoverToDownloads(app());
     }
+
+    /**
+     * Recover only copies left by an earlier run, while a recording is going: never the live
+     * working copy, and nothing so new that a restarting recorder may be reading it back.
+     */
+    public String recoverLeftovers() {
+        return GpxRecorder.recoverToDownloads(app(), false, 30L * 60L * 1000L);
+    }
+
+    /** When the recorder was last brought back after Android killed it, or 0. */
+    public long restartedAtMs() {
+        return number("restartedAtMs");
+    }
+
+    /** The last position time before that restart, or 0. */
+    public long gapFromMs() {
+        return number("gapFromMs");
+    }
+
+    /** How long ago the recorder last published its state, in ms (huge if never). */
+    public long stateAgeMs() {
+        Context c = app();
+        if (c == null) return Long.MAX_VALUE;
+        java.io.File f = new java.io.File(c.getFilesDir(), GpxRecorder.STATE_FILE);
+        return f.isFile() ? System.currentTimeMillis() - f.lastModified() : Long.MAX_VALUE;
+    }
 }
